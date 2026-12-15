@@ -165,6 +165,7 @@ def list_jobs(
     else:
         items.sort(
             key=lambda x: (
+                1 if (x["eligibility"] or {}).get("status") == "ineligible" else 0,
                 x["geo_tier"],
                 elig_rank.get((x["eligibility"] or {}).get("status", "unknown"), 2),
                 -(x["match"]["overall_score"] if x["match"] else 0.0),

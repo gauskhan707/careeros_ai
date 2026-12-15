@@ -650,8 +650,8 @@ class GreenhouseDirectAdapter:
                     client,
                     f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs",
                     params={"content": "true"},
-                    timeout=12.0,
-                    max_bytes=10 * 1024 * 1024,
+                    timeout=15.0,
+                    max_bytes=24 * 1024 * 1024,
                 )
                 last_status = status_code
                 if status_code >= 400:

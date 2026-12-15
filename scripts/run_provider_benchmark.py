@@ -24,19 +24,25 @@ from careeros.db.models import (  # noqa: E402
     JobCanonical,
     JobSourceEvidence,
     MatchAssessment,
-    Source,
 )
 from careeros.services.profile_service import seed_sample_profile_and_demo_jobs  # noqa: E402
 
 
 async def run_benchmark() -> dict:
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         db_path = Path(tmp) / "benchmark.db"
         settings = get_settings()
         settings.data_dir = Path(tmp) / "data"
         settings.ensure_directories()
         engine = reset_db_engine(f"sqlite:///{db_path.as_posix()}")
-        Base.metadata.create_all(bind=engine)
+        try:
+            Base.metadata.create_all(bind=engine)
+            return await _run_benchmark_inner()
+        finally:
+            engine.dispose()
+
+
+async def _run_benchmark_inner() -> dict:
 
         factory = get_session_factory()
         with factory() as db:
@@ -130,14 +136,21 @@ async def run_benchmark() -> dict:
             verified_open = db.query(JobCanonical).filter(JobCanonical.verification_status == "verified_open").count()
             probably_open = db.query(JobCanonical).filter(JobCanonical.verification_status == "probably_open").count()
 
-            # Compute Top-20 sample inspection metrics
+            # Compute Top-20 recommended sample inspection metrics (eligible/potentially_eligible prioritized by geo tier)
             matches = (
                 db.query(MatchAssessment, JobCanonical, EligibilityAssessment)
                 .join(JobCanonical, MatchAssessment.job_canonical_id == JobCanonical.id)
                 .join(EligibilityAssessment, MatchAssessment.eligibility_id == EligibilityAssessment.id)
-                .order_by(JobCanonical.geo_tier.asc(), MatchAssessment.overall_score.desc())
-                .limit(20)
                 .all()
+            )
+            elig_rank = {"eligible": 0, "potentially_eligible": 1, "unknown": 2, "ineligible": 3}
+            matches.sort(
+                key=lambda row: (
+                    1 if row[2].status == "ineligible" else 0,
+                    elig_rank.get(row[2].status, 2),
+                    row[1].geo_tier,
+                    -row[0].overall_score,
+                )
             )
             top20 = [
                 {
@@ -151,7 +164,7 @@ async def run_benchmark() -> dict:
                     "score": m.overall_score,
                     "verification": j.verification_status,
                 }
-                for m, j, e in matches
+                for m, j, e in matches[:20]
             ]
 
             return {

@@ -31,6 +31,15 @@ _RESTRICTED_COUNTRIES = (
     "apac excluding india",
 )
 
+_FOREIGN_REMOTE_LOCATIONS = (
+    "united states", "usa", "u.s.", "san francisco", "new york", "seattle", "austin", "boston",
+    "united kingdom", "uk", "london", "canada", "toronto", "vancouver", "germany", "berlin",
+    "munich", "france", "paris", "sweden", "stockholm", "spain", "madrid", "barcelona",
+    "portugal", "lisbon", "serbia", "belgrade", "netherlands", "amsterdam", "ireland", "dublin",
+    "japan", "tokyo", "singapore", "australia", "sydney", "melbourne", "south africa",
+    "europe", "emea", "north america", "latam",
+)
+
 _GLOBAL_OPEN_MARKERS = (
     "worldwide", "work from anywhere", "anywhere in the world", "global remote",
     "remote global", "any location", "india eligible", "accepts india", "open to india",
@@ -255,6 +264,12 @@ def classify_geo_and_remote(
         if any(rc in combined for rc in _RESTRICTED_COUNTRIES):
             return 2, "remote", "country_restricted", "Country-restricted remote posting", city, state, country or "Restricted"
 
+        # If location_raw names a specific foreign country/city alongside Remote without India/Worldwide, mark country_restricted
+        if any(fl in loc_low for fl in _FOREIGN_REMOTE_LOCATIONS) and not any(
+            gm in combined for gm in _GLOBAL_OPEN_MARKERS
+        ) and not in_india:
+            return 2, "remote", "country_restricted", f"Location-scoped remote ({location_raw})", city, state, country or location_raw[:120]
+
         if in_india and ("india" in loc_low or "in" in countries_low or "ist" in combined or "india" in desc_low[:600]):
             return 1, "remote", "india_remote", "Remote within India", city, state, "India"
 
@@ -284,8 +299,8 @@ def classify_geo_and_remote(
     return 9, work_mode, "not_remote", "", city, state, (location_raw or "International")[:120]
 
 
-def extract_experience_bounds(text: str) -> tuple[float | None, float | None, bool]:
-    if not text:
+def extract_experience_bounds(text: str, title: str = "") -> tuple[float | None, float | None, bool]:
+    if not text and not title:
         return None, None, False
     range_m = _EXP_RANGE_RE.search(text)
     if range_m:
@@ -297,7 +312,13 @@ def extract_experience_bounds(text: str) -> tuple[float | None, float | None, bo
         val = float(min_m.group(1) or min_m.group(2))
         strict = bool(_STRICT_EXP_RE.search(text)) or ("+" in min_m.group(0) and not bool(_FLEXIBLE_EXP_RE.search(text)))
         return val, None, strict
-    if any(kw in text.lower() for kw in ("fresher", "entry level", "entry-level", "new grad", "graduate", "0-1 year", "intern")):
+
+    title_low = (title or "").lower()
+    if re.search(r"\b(staff|principal|architect|director|vp|head of)\b", title_low):
+        return 6.0, None, True
+    if re.search(r"\b(senior|sr\.?|lead|manager)\b", title_low):
+        return 4.0, None, False
+    if any(kw in f"{title_low} {text.lower()}" for kw in ("fresher", "entry level", "entry-level", "new grad", "graduate", "0-1 year", "intern")):
         return 0.0, 1.0, False
     return None, None, False
 
@@ -369,7 +390,7 @@ def normalize_candidate(cand: RawJobCandidate) -> NormalizedJob:
         timezone_restrictions=cand.timezone_restrictions,
         work_mode_hint=cand.work_mode_hint,
     )
-    exp_min, exp_max, exp_strict = extract_experience_bounds(f"{cand.title}\n{sanitized.clean_text}")
+    exp_min, exp_max, exp_strict = extract_experience_bounds(f"{cand.title}\n{sanitized.clean_text}", title=cand.title)
     skills = extract_job_skills(f"{cand.title}\n{sanitized.clean_text}", cand.skills_hint)
     emp_type = classify_employment_type(cand.title, cand.employment_type_hint, sanitized.clean_text)
 

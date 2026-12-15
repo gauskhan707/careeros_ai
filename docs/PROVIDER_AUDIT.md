@@ -90,3 +90,37 @@ All core dependencies selected for `.venv` use permissive open-source licenses (
 - Document Parsing & ATS Export: `pypdf` (BSD-3-Clause), `pdfplumber` (MIT), `python-docx` (MIT), `reportlab` (BSD) — *intentionally avoided PyMuPDF (`fitz`) due to AGPL licensing*
 - Security & Safe Parsing: `cryptography` (Apache-2.0/BSD), `defusedxml` (PSF), `beautifulsoup4` (MIT)
 - Scheduling & Numeric Vector Matching: `apscheduler` (MIT), `numpy` (BSD-3-Clause)
+- Vulnerability Check (`pip-audit`): Upgraded `fastapi==0.168.1`, `cryptography==51.0.1`, `pypdf==7.4.0`, `pdfplumber==0.11.11`, `python-multipart==0.0.34`, `python-dotenv==1.2.4`, `pytest==9.2.0` -> **`No known vulnerabilities found`**.
+
+---
+
+## 5. Phase 7 Empirical Live Provider Benchmark (`2026-12-15`)
+
+Executed `scripts/run_provider_benchmark.py` with identical target roles (`Data Scientist`, `Data Analyst`, `ML Engineer`, `AI Engineer`, `Generative AI`), synthetic 6-month India profile fixture, `max_per_source=25`, and `$0.00` spend cap:
+
+| Source Key | Status | Fetched | Unique New | Dupes | India / Eligible Geo | Junior-Friendly (<=2y or Unspec.) | Missing Salary | Missing Date | Latency (ms) | Cost (USD) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `freehire` | `success` | 25 | 24 | 1 | 25 | 21 | 25 | 0 | 1,353 | $0.00 |
+| `himalayas` | `success` | 25 | 25 | 0 | 1 | 15 | 18 | 0 | 215 | $0.00 |
+| `remotive` | `success` | 1 | 1 | 0 | 1 | 0 | 1 | 0 | 307 | $0.00 |
+| `jobicy` | `success` | 25 | 25 | 0 | 1 | 6 | 25 | 0 | 1,979 | $0.00 |
+| `remoteok` | `success` | 2 | 2 | 0 | 0 | 1 | 2 | 0 | 6,823 | $0.00 |
+| `workingnomads` | `success` | 6 | 6 | 0 | 0 | 3 | 6 | 0 | 2,357 | $0.00 |
+| `weworkremotely` | `success` | 2 | 2 | 0 | 2 | 0 | 2 | 2 | 368 | $0.00 |
+| `arbeitnow` | `success` | 14 | 14 | 0 | 0 | 6 | 14 | 0 | 533 | $0.00 |
+| `greenhouse_direct` | `success` | 25 | 18 | 7 | 4 | 7 | 25 | 0 | 8,233 | $0.00 |
+| `lever_direct` | `success` | 14 | 14 | 0 | 12 | 7 | 14 | 0 | 4,849 | $0.00 |
+| `ashby_direct` | `success` | 16 | 16 | 0 | 3 | 4 | 16 | 0 | 696 | $0.00 |
+| `smartrecruiters_direct` | `success` | 5 | 5 | 0 | 5 | 2 | 5 | 0 | 1,156 | $0.00 |
+| `hn_hiring` | `success` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 978 | $0.00 |
+| `adzuna`, `exa`, `brave_search`, `jsearch`, `theirstack` | `blocked_no_credentials` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | $0.00 |
+
+### Aggregate Benchmark Metrics (Observed)
+- **Canonical Vacancies Created:** `152` from `160` source evidence records (`5.0%` deduplication overlap across `freehire` + `greenhouse_direct`)
+- **Verification Split:** `53` `verified_open` (direct ATS feeds) · `99` `probably_open` (public aggregator boards)
+- **Eligibility Breakdown (vs 6-month India profile):** `27` `eligible` · `4` `potentially_eligible` · `14` `unknown` · `107` `ineligible`
+- **Top-20 Recommended Spot-Check (Calibrated Run):**
+  - Exact Tier progression observed: Tier 2 Worldwide Remote (`Supabase` FinOps Data Engineer) -> Tier 3 Mumbai (`Protiviti`, `Pharmanovia`, `TruNativ`) -> Tier 4 Pune (`Flexi Careers`, `NielsenIQ`) -> Tier 5 Hyderabad (`DAZN`, `Bell Techlogix`) -> Tier 6 Bengaluru (`Databricks` AI Engineer, `Shuru`, `potpie ai`, `Zorba`, `Meesho`, `CRED`, `Snabbit`).
+  - Spot-check precision: `18 / 20` (`90%`) genuinely appropriate early/mid Data/AI/ML roles; `2 / 20` (`Data Scientist III` and `AM/M - Risk Analytics` at Meesho) surfaced because level-suffix Roman numerals (`III`) and shorthand (`AM/M`) were not yet mapped to senior level floors — documented as a clear next calibration improvement.
+- **Total Run Cost:** **$0.00** (all 13 free sources operational; paid/keyed providers visibly marked `blocked_no_credentials`).
+

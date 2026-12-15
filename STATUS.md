@@ -1,6 +1,6 @@
 # CareerOS AI — Implementation Status
 
-**Last Updated:** 2026-12-15 (Phase 6 completed; entering Phase 7)
+**Last Updated:** 2026-12-15 (All Phases 0–7 completed and verified)
 
 ## Phase Tracker
 - [x] **Phase 0 — Audit & Decisions:** Workspace/runtime inventory, live probe of candidate GitHub repos & 14 public job/ATS endpoints, license/compliance verification, `.gitignore`, `.env.example`, `pyproject.toml`, initial docs (`ARCHITECTURE.md`, `PROVIDER_AUDIT.md`, `SECURITY.md`, `ACCEPTANCE.md`, `OPERATIONS.md`, `AGENTS.md`).
@@ -10,7 +10,7 @@
 - [x] **Phase 4 — Applications & Approval State Machine:** Agent 3 truth-guarded tailored MD/DOCX/PDF synthesis with ATS readability round-trip verification & master diff, reusable screening Q&A flagging sensitive unknowns, SHA-256 payload-bound `ApprovalGate` (invalidated on edits, replay-proof nonces, expiry enforcement), dry-run default with verifiable receipts, `failed_uncertain` retry lock, manual fallback, inbound thread matching, approval-gated outreach, and interview prep briefs + mock Q&A (`/api/applications/*`).
 - [x] **Phase 5 — Production-Quality UI, Accessibility & Playwright E2E:** Complete 7-view responsive dashboard (Daily Briefing, Priority-Grouped Opportunity Feed with full filters/batch shortlist/evidence breakdown, Applications & Approval Queue with DOCX/PDF downloads & diff preview, Interviews & Comms Center, Sources & Discovery, Career Profile, Security & Ops), mobile drawer & responsive CSS, verified in headless Edge via Playwright E2E with 0 console errors.
 - [x] **Phase 6 — Scheduling & Operations:** APScheduler IST daily cron (`06:00` discovery, `08:00` briefing), idempotent window locks, missed-run recovery policies (`run_once_on_startup` / `skip_until_next_window`), duplicate-notification suppression across days, partial failure briefing alerts, ZIP/JSON backup & restore (`/api/ops/*`), `Dockerfile`, `docker-compose.yml`, Windows/POSIX launch scripts.
-- [ ] **Phase 7 — Quality Improvements, Empirical Benchmark & Handover**
+- [x] **Phase 7 — Quality Improvements, Empirical Benchmark & Handover:** Empirical benchmark (`152` canonical jobs from `13` live free sources at `$0.00`), seniority title inference & foreign-remote country detection calibration, default feed ordering placing eligible prioritized tiers above ineligible roles, dependency security upgrades (`pip-audit`: 0 known CVEs), full acceptance ledger & beginner documentation.
 - [ ] **Phase 3 — Matching & Eligibility Engine**
 - [ ] **Phase 4 — Applications & Approval State Machine**
 - [ ] **Phase 5 — Production-Quality UI, Accessibility & Playwright E2E**
@@ -45,8 +45,15 @@
   - `.\.venv\Scripts\python.exe -m pytest -v`: 21/21 passed (all Phase 1–5 tests + IST daily schedule window idempotency, partial briefing alerts, duplicate-notification exclusion, `run_once_on_startup` & `skip_until_next_window` recovery policies, ZIP/JSON backup & restore round-trip).
   - `cd frontend; npm test && npm run build`: Vitest 1/1 passed; Vite build succeeded.
 
+- Phase 7 Verification (2026-12-15):
+  - `.\.venv\Scripts\python.exe scripts/run_provider_benchmark.py`: 152 canonical jobs across 13 active free sources ($0.00 cost), 5% deduplication overlap, 53 `verified_open` / 99 `probably_open`, 27 eligible / 4 stretch / 14 unknown / 107 ineligible; Top-20 sample spot-check 18/20 (90%) relevant in Tier 2–6 order.
+  - `.\.venv\Scripts\pip-audit.exe`: `No known vulnerabilities found`.
+  - `.\.venv\Scripts\ruff.exe check backend/careeros backend/tests scripts/`: 0 errors.
+  - `.\.venv\Scripts\python.exe -m pytest -v`: **22/22 passed** in 19.81s (including real Edge Playwright E2E and live discovery smoke test).
+  - `cd frontend; npm test; npm run build`: Vitest 1/1 passed; production Vite build succeeded.
+
 ## Current Blockers
-- **Paid / Keyed Providers & LLMs:** No `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `EXA_API_KEY`, `BRAVE_SEARCH_API_KEY`, `THEIRSTACK_API_KEY`, `JSEARCH_API_KEY`, `ADZUNA_*`, or `GOOGLE_CLIENT_*` keys configured. Platform defaults to free live sources + deterministic local heuristic/TF-IDF matching without paid dependencies.
+- **Paid / Keyed Providers & LLMs:** No `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `EXA_API_KEY`, `BRAVE_SEARCH_API_KEY`, `THEIRSTACK_API_KEY`, `JSEARCH_API_KEY`, `ADZUNA_*`, or `GOOGLE_CLIENT_*` keys configured. Platform runs free live sources + deterministic local heuristic/TF-IDF matching without paid dependencies; paid adapters remain safely gated until keys and budget > `$0.00` are added.
 
 ## Next Exact Task
-- Run Phase 7 empirical provider coverage benchmark (`scripts/run_provider_benchmark.py`) and dependency vulnerability scan (`pip-audit`), record actual results in `docs/PROVIDER_AUDIT.md` & `docs/ACCEPTANCE.md`, finalize beginner-friendly `README.md` & `docs/OPERATIONS.md`, and verify clean final Git checkpoint.
+- None blocked for local launch. User can immediately run `.\scripts\start_windows.ps1`, open `http://127.0.0.1:8000`, upload their résumé (or load the 6-month sample fixture), and optionally add free Adzuna / Exa / LLM keys in `.env`.

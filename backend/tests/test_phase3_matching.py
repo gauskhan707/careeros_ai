@@ -120,3 +120,38 @@ def test_project_experience_not_counted_as_employment_and_feedback_calibrates(cl
     after_items = client.get("/api/jobs?q=Strict%20Co").json()["items"]
     assert after_items[0]["match"]["alignment_score"] <= before_align
     assert client.get("/api/matching/metrics").json()["feedback_count"] >= 1
+
+
+def test_senior_architect_title_and_foreign_remote_city_are_not_eligible_for_six_month_india(
+    client: TestClient,
+) -> None:
+    client.post("/api/profile/demo-seed")
+    client.post(
+        "/api/discovery/inspect-url",
+        json={
+            "url": "https://example.com/jobs/senior-architect-global",
+            "title_override": "Senior Independent AI Engineer / Architect",
+            "employer_override": "Global Studio",
+            "location_override": "Remote (Anywhere in the World)",
+            "manual_description": "Design distributed LLM platforms in Python and RAG.",
+        },
+    )
+    client.post(
+        "/api/discovery/inspect-url",
+        json={
+            "url": "https://example.com/jobs/remote-sweden-genai",
+            "title_override": "Generative AI Engineer",
+            "employer_override": "Nordic Co",
+            "location_override": "Remote - Sweden",
+            "manual_description": "Work remotely from Sweden building Python AI systems.",
+        },
+    )
+    client.post("/api/matching/run")
+
+    arch = client.get("/api/jobs?q=Architect").json()["items"][0]
+    assert arch["eligibility"]["status"] == "ineligible"
+
+    sweden = client.get("/api/jobs?q=Nordic%20Co").json()["items"][0]
+    assert sweden["remote_scope"] == "country_restricted"
+    assert sweden["eligibility"]["status"] == "ineligible"
+
