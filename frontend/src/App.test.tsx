@@ -1,9 +1,9 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 
-describe('CareerOS App shell', () => {
-  it('renders Career Profile workspace and clearly displays status badges', async () => {
+describe('CareerOS App dashboard', () => {
+  it('renders navigation tabs, briefing metrics, and switches to Career Profile cleanly', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes('/api/system/status')) {
@@ -79,10 +79,7 @@ describe('CareerOS App shell', () => {
         );
       }
       if (url.includes('/api/jobs')) {
-        return new Response(JSON.stringify({ total: 0, items: [] }), { status: 200 });
-      }
-      if (url.includes('/api/discovery/sources')) {
-        return new Response(JSON.stringify([]), { status: 200 });
+        return new Response(JSON.stringify({ total: 0, limit: 100, offset: 0, items: [] }), { status: 200 });
       }
       return new Response(JSON.stringify([]), { status: 200 });
     });
@@ -91,9 +88,14 @@ describe('CareerOS App shell', () => {
     render(<App />);
     expect(screen.getByText(/CareerOS AI/i)).toBeInTheDocument();
     await waitFor(() => {
-      expect(screen.getByDisplayValue(/Aarav Sharma/i)).toBeInTheDocument();
+      expect(screen.getByText(/Eligible Matches/i)).toBeInTheDocument();
     });
     expect(screen.getByText(/Sample 6M Fixture/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Career Profile/i }));
+    await waitFor(() => {
+      expect(screen.getByDisplayValue(/Aarav Sharma/i)).toBeInTheDocument();
+    });
     vi.unstubAllGlobals();
   });
 });

@@ -1,0 +1,192 @@
+import React, { useState } from 'react';
+import { Calendar, Mail, Send } from 'lucide-react';
+import { api } from '../api';
+import type { ApplicationData, CommunicationData } from '../types';
+
+interface Props {
+  applications: ApplicationData[];
+  communications: CommunicationData[];
+  onRefresh: () => Promise<void>;
+}
+
+export const InterviewsCommsView: React.FC<Props> = ({ applications, communications, onRefresh }) => {
+  const [selectedAppId, setSelectedAppId] = useState<number>(applications[0]?.id ?? 0);
+  const [roundName, setRoundName] = useState('Technical Screening');
+  const [inboundSubj, setInboundSubj] = useState('');
+  const [inboundFrom, setInboundFrom] = useState('');
+  const [inboundBody, setInboundBody] = useState('');
+  const [outTo, setOutTo] = useState('');
+  const [outSubj, setOutSubj] = useState('');
+  const [outBody, setOutBody] = useState('');
+  const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+
+  const activeAppId = selectedAppId || applications[0]?.id || 0;
+
+  const handleScheduleInterview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeAppId) return;
+    setError('');
+    try {
+      await api.scheduleInterview(activeAppId, { round_name: roundName, mode: 'video' });
+      await onRefresh();
+      setMsg('Scheduled interview and generated tailored prep brief & mock Q&A.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to schedule interview');
+    }
+  };
+
+  const handleIngestInbound = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    try {
+      const res = await api.ingestInboundComm({
+        subject: inboundSubj,
+        counterparty: inboundFrom,
+        body_text: inboundBody,
+      });
+      setInboundSubj('');
+      setInboundFrom('');
+      setInboundBody('');
+      await onRefresh();
+      setMsg(`Logged inbound message (matched application: ${String(res.matched_application_id ?? 'unmatched')}).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to ingest message');
+    }
+  };
+
+  const handleOutreach = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeAppId) return;
+    setError('');
+    try {
+      const req = await api.requestOutreachApproval(activeAppId, {
+        recipient: outTo,
+        subject: outSubj,
+        body: outBody,
+      });
+      setMsg(`Created approval-gated outreach draft (#${String(req.communication_id)}). Approve before sending.`);
+      setOutTo('');
+      setOutSubj('');
+      setOutBody('');
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Outreach request failed');
+    }
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      {error && <div className="banner banner-error" role="alert">{error}</div>}
+      {msg && <div className="banner banner-info" role="status">{msg}</div>}
+
+      <div className="grid-2">
+        <section className="card">
+          <h2 className="card-title" style={{ marginBottom: '10px' }}>
+            <Calendar size={16} style={{ verticalAlign: 'middle' }} /> Schedule Interview & Prep Brief
+          </h2>
+          {applications.length === 0 ? (
+            <p style={{ color: 'var(--text-muted)' }}>Shortlist an application first to schedule interview prep.</p>
+          ) : (
+            <form onSubmit={handleScheduleInterview} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div className="field">
+                <label htmlFor="iv-app">Application</label>
+                <select
+                  id="iv-app"
+                  value={activeAppId}
+                  onChange={(e) => setSelectedAppId(Number(e.target.value))}
+                >
+                  {applications.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.job_title} — {a.employer_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="iv-round">Round Name</label>
+                <input id="iv-round" value={roundName} onChange={(e) => setRoundName(e.target.value)} required />
+              </div>
+              <button type="submit" className="btn btn-primary">Generate Interview Brief</button>
+            </form>
+          )}
+        </section>
+
+        <section className="card">
+          <h2 className="card-title" style={{ marginBottom: '10px' }}>
+            <Mail size={16} style={{ verticalAlign: 'middle' }} /> Log Inbound Email / Portal Reply
+          </h2>
+          <form onSubmit={handleIngestInbound} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div className="field">
+              <label htmlFor="in-from">Sender</label>
+              <input id="in-from" required value={inboundFrom} onChange={(e) => setInboundFrom(e.target.value)} placeholder="recruiter@company.com" />
+            </div>
+            <div className="field">
+              <label htmlFor="in-subj">Subject</label>
+              <input id="in-subj" required value={inboundSubj} onChange={(e) => setInboundSubj(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="in-body">Message Text (Sanitized Against Prompt Injection)</label>
+              <textarea id="in-body" rows={2} required value={inboundBody} onChange={(e) => setInboundBody(e.target.value)} />
+            </div>
+            <button type="submit" className="btn">Match & Log Inbound Message</button>
+          </form>
+        </section>
+      </div>
+
+      <section className="card">
+        <h3 className="card-title" style={{ marginBottom: '10px' }}>
+          <Send size={15} style={{ verticalAlign: 'middle' }} /> Draft Approval-Gated Targeted Outreach
+        </h3>
+        {applications.length > 0 && (
+          <form onSubmit={handleOutreach} className="grid-3">
+            <div className="field">
+              <label htmlFor="out-to">Recipient</label>
+              <input id="out-to" required value={outTo} onChange={(e) => setOutTo(e.target.value)} placeholder="recruiter@company.com" />
+            </div>
+            <div className="field">
+              <label htmlFor="out-subj">Subject</label>
+              <input id="out-subj" required value={outSubj} onChange={(e) => setOutSubj(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="out-body">Draft Message</label>
+              <input id="out-body" required value={outBody} onChange={(e) => setOutBody(e.target.value)} />
+            </div>
+            <div>
+              <button type="submit" className="btn btn-primary">Queue for Approval</button>
+            </div>
+          </form>
+        )}
+      </section>
+
+      <section className="card">
+        <h3 className="card-title" style={{ marginBottom: '10px' }}>Scheduled Interviews & Communications</h3>
+        {applications.flatMap((a) => a.interviews).map((iv) => (
+          <div key={iv.id} style={{ padding: '10px', border: '1px solid var(--border)', borderRadius: '8px', marginBottom: '8px' }}>
+            <strong>{iv.round_name}</strong> ({iv.mode})
+            <div style={{ fontSize: '0.84rem', marginTop: '4px' }}>
+              <strong>Topics:</strong> {((iv.prep_brief?.key_topics as string[]) || []).join(', ')}
+            </div>
+            <ul style={{ paddingLeft: '18px', margin: '6px 0 0', fontSize: '0.82rem' }}>
+              {iv.mock_questions.map((q, idx) => (
+                <li key={idx}>{q.question}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
+        {communications.map((c) => (
+          <div key={c.id} style={{ padding: '10px', border: '1px solid var(--border)', borderRadius: '8px', marginBottom: '8px', fontSize: '0.85rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+              <span><strong>[{c.direction}] {c.subject}</strong> — {c.counterparty}</span>
+              <span className="badge badge-neutral">{c.status}</span>
+            </div>
+            <p style={{ margin: '4px 0 0', color: 'var(--text-muted)' }}>{c.body_sanitized}</p>
+          </div>
+        ))}
+        {communications.length === 0 && applications.every((a) => a.interviews.length === 0) && (
+          <p style={{ margin: 0, color: 'var(--text-muted)' }}>No interviews or messages logged yet.</p>
+        )}
+      </section>
+    </div>
+  );
+};

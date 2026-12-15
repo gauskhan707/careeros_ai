@@ -137,7 +137,7 @@ export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryComplete
       <section className="card">
         <h3 className="card-title" style={{ marginBottom: '10px' }}>Source Registry ({sources.length})</h3>
         <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+          <table style={{ width: '100%', minWidth: '680px', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
             <thead>
               <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border)' }}>
                 <th style={{ padding: '8px' }}>Source</th>
@@ -146,6 +146,7 @@ export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryComplete
                 <th style={{ padding: '8px' }}>Yield</th>
                 <th style={{ padding: '8px' }}>Latency</th>
                 <th style={{ padding: '8px' }}>Notes</th>
+                <th style={{ padding: '8px' }}>Action</th>
               </tr>
             </thead>
             <tbody>
@@ -164,7 +165,26 @@ export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryComplete
                   </td>
                   <td style={{ padding: '8px' }}>{String(s.yield_count ?? 0)}</td>
                   <td style={{ padding: '8px' }}>{String(s.avg_latency_ms ?? 0)} ms</td>
-                  <td style={{ padding: '8px', color: 'var(--text-muted)', maxWidth: '340px' }}>{String(s.terms_notes || '')}</td>
+                  <td style={{ padding: '8px', color: 'var(--text-muted)', maxWidth: '300px' }}>{String(s.terms_notes || '')}</td>
+                  <td style={{ padding: '8px' }}>
+                    {s.status === 'quarantined' && (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={async () => {
+                          const req = await api.updateSourceStatus(Number(s.id), 'approve_quarantined');
+                          const apId = Number(req.approval_id);
+                          if (apId && window.confirm(`Approve discovered source ${String(s.name)}?`)) {
+                            await api.decideSourceApproval(apId, true);
+                            await api.updateSourceStatus(Number(s.id), 'approve_quarantined', apId);
+                            await onDiscoveryCompleted();
+                          }
+                        }}
+                      >
+                        Review & Approve
+                      </button>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

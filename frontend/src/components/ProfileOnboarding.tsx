@@ -465,15 +465,7 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
             {evidence.map((ev, idx) => (
               <div
                 key={`${ev.category}-${idx}`}
-                style={{
-                  border: '1px solid var(--border)',
-                  borderRadius: '10px',
-                  padding: '12px',
-                  display: 'grid',
-                  gridTemplateColumns: '130px 1fr 1fr 90px auto',
-                  gap: '10px',
-                  alignItems: 'center',
-                }}
+                className="evidence-row"
               >
                 <span className="badge badge-neutral" style={{ textTransform: 'capitalize', justifyContent: 'center' }}>
                   {ev.category}

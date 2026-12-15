@@ -1,5 +1,13 @@
 import React, { useState } from 'react';
-import { ExternalLink, MapPin, ShieldAlert } from 'lucide-react';
+import {
+  BookmarkPlus,
+  ExternalLink,
+  MapPin,
+  ShieldAlert,
+  ThumbsDown,
+  ThumbsUp,
+} from 'lucide-react';
+import { api } from '../api';
 import type { JobItem } from '../types';
 
 interface Props {
@@ -9,7 +17,16 @@ interface Props {
   onToggleDemo: (next: boolean) => void;
   searchQuery: string;
   onSearchChange: (q: string) => void;
+  eligibilityFilter: string;
+  onEligibilityFilterChange: (val: string) => void;
+  geoTierFilter: string;
+  onGeoTierFilterChange: (val: string) => void;
+  workModeFilter: string;
+  onWorkModeFilterChange: (val: string) => void;
+  sortBy: 'geo_priority' | 'relevance';
+  onSortByChange: (val: 'geo_priority' | 'relevance') => void;
   onRefresh: () => Promise<void>;
+  onShortlisted: () => Promise<void>;
 }
 
 const GEO_TIER_LABELS: Record<number, string> = {
@@ -31,124 +48,310 @@ export const OpportunityFeed: React.FC<Props> = ({
   onToggleDemo,
   searchQuery,
   onSearchChange,
+  eligibilityFilter,
+  onEligibilityFilterChange,
+  geoTierFilter,
+  onGeoTierFilterChange,
+  workModeFilter,
+  onWorkModeFilterChange,
+  sortBy,
+  onSortByChange,
   onRefresh,
+  onShortlisted,
 }) => {
   const [selectedJob, setSelectedJob] = useState<JobItem | null>(null);
+  const [batchIds, setBatchIds] = useState<number[]>([]);
+  const [page, setPage] = useState(0);
+  const [actionMsg, setActionMsg] = useState('');
+  const pageSize = 15;
+
+  const pagedJobs = jobs.slice(page * pageSize, (page + 1) * pageSize);
+  const totalPages = Math.max(1, Math.ceil(jobs.length / pageSize));
+
+  const toggleBatch = (id: number) => {
+    setBatchIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const handleShortlist = async (ids: number[]) => {
+    if (ids.length === 0) return;
+    for (const id of ids) {
+      await api.shortlistJob(id);
+    }
+    setBatchIds([]);
+    setActionMsg(`Shortlisted ${ids.length} role(s) into Applications queue.`);
+    await onShortlisted();
+  };
+
+  const handleFeedback = async (jobId: number, signal: string) => {
+    await api.sendFeedback(jobId, signal);
+    await api.runMatching();
+    await onRefresh();
+    setActionMsg(`Recorded feedback (${signal}) and updated matching calibration.`);
+  };
+
+  const formatGeoBadge = (job: JobItem): string => {
+  if (job.geo_tier === 2) {
+    if (job.remote_scope === 'country_restricted') return 'Tier 2 · Remote (Country Restricted)';
+    if (job.remote_scope === 'timezone_restricted') return 'Tier 2 · Remote (Timezone Restricted)';
+    if (job.remote_scope === 'unknown') return 'Tier 2 · Remote (Eligibility Unknown)';
+    return 'Tier 2 · Intl Remote (India Eligible)';
+  }
+  return GEO_TIER_LABELS[job.geo_tier] || `Tier ${job.geo_tier}`;
+};
+  const renderJobCard = (job: JobItem) => {
+    const isChecked = batchIds.includes(job.id);
+    return (
+      <article
+        key={job.id}
+        className="card"
+        style={{
+          cursor: 'pointer',
+          borderColor: selectedJob?.id === job.id ? 'var(--primary)' : undefined,
+        }}
+        onClick={() => setSelectedJob(job)}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
+            <input
+              type="checkbox"
+              aria-label={`Select ${job.canonical_title}`}
+              checked={isChecked}
+              onClick={(e) => e.stopPropagation()}
+              onChange={() => toggleBatch(job.id)}
+              style={{ marginTop: '5px' }}
+            />
+            <div>
+              <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap', marginBottom: '6px' }}>
+                <span className={`badge ${job.is_demo ? 'badge-demo' : 'badge-live'}`}>
+                  {job.is_demo ? 'DEMO FIXTURE' : 'LIVE SOURCE'}
+                </span>
+                <span className="badge badge-neutral">
+                  {formatGeoBadge(job)}
+                </span>
+                <span className="badge badge-neutral" style={{ textTransform: 'capitalize' }}>
+                  {job.work_mode}
+                </span>
+                {job.eligibility && (
+                  <span
+                    className={`badge ${
+                      job.eligibility.status === 'eligible'
+                        ? 'badge-live'
+                        : job.eligibility.status === 'ineligible'
+                          ? 'badge-danger'
+                          : 'badge-warn'
+                    }`}
+                  >
+                    {job.eligibility.status.replace('_', ' ')}
+                    {job.eligibility.is_stretch_role ? ' · stretch' : ''}
+                  </span>
+                )}
+              </div>
+              <h3 style={{ margin: '0 0 2px', fontSize: '1.03rem' }}>{job.canonical_title}</h3>
+              <div style={{ fontSize: '0.88rem', color: 'var(--text-muted)', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+                <span>{job.employer_name}</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                  <MapPin size={14} /> {job.location_raw || 'Unknown location'}
+                </span>
+              </div>
+              {job.match && (
+                <p style={{ margin: '6px 0 0', fontSize: '0.83rem', color: 'var(--text-muted)' }}>
+                  <strong>Matched:</strong> {job.match.matched_skills.slice(0, 5).join(', ') || 'None'}
+                  {job.match.skill_gaps.length > 0 && ` · Gaps: ${job.match.skill_gaps.slice(0, 3).join(', ')}`}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
+            {job.match ? (
+              <div>
+                <div style={{ fontSize: '1.3rem', fontWeight: 750, color: 'var(--primary)' }}>
+                  {Math.round(job.match.overall_score)}%
+                </div>
+                <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>Heuristic Fit</div>
+              </div>
+            ) : (
+              <span className="badge badge-neutral">Unscored</span>
+            )}
+            <button
+              type="button"
+              className="btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleShortlist([job.id]);
+              }}
+            >
+              <BookmarkPlus size={14} /> Shortlist
+            </button>
+          </div>
+        </div>
+      </article>
+    );
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      {actionMsg && (
+        <div className="banner banner-info" role="status">
+          <span>{actionMsg}</span>
+        </div>
+      )}
+
       <section className="card">
         <div className="card-header">
           <div>
-            <h2 className="card-title">Opportunity Feed (India-First 9-Tier Priority Order)</h2>
-            <p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: '0.86rem' }}>
-              Demo fixtures are clearly labeled and never mixed silently with live vacancies.
+            <h2 className="card-title">Opportunity Feed ({jobs.length} matching filters)</h2>
+            <p style={{ margin: '3px 0 0', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+              Default view prioritizes India-first geographic tiers 1–9 before heuristic score.
             </p>
           </div>
-          <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            {batchIds.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void handleShortlist(batchIds)}
+              >
+                <BookmarkPlus size={15} /> Batch Shortlist ({batchIds.length})
+              </button>
+            )}
+            <button type="button" className="btn" onClick={() => void onRefresh()} disabled={loading}>
+              Refresh Feed
+            </button>
+          </div>
+        </div>
+
+        <div className="grid-3" style={{ marginTop: '10px' }}>
+          <div className="field">
+            <label htmlFor="feed-search">Search Role / Employer / City</label>
             <input
+              id="feed-search"
               type="search"
-              aria-label="Filter jobs"
-              placeholder="Search title, employer, city..."
+              placeholder="Data Scientist, RAG, Mumbai..."
               value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-              style={{ padding: '8px 11px', border: '1px solid var(--border)', borderRadius: '8px', minWidth: '220px' }}
+              onChange={(e) => {
+                setPage(0);
+                onSearchChange(e.target.value);
+              }}
             />
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.88rem' }}>
+          </div>
+          <div className="field">
+            <label htmlFor="feed-elig">Eligibility Filter</label>
+            <select
+              id="feed-elig"
+              value={eligibilityFilter}
+              onChange={(e) => {
+                setPage(0);
+                onEligibilityFilterChange(e.target.value);
+              }}
+            >
+              <option value="">All Eligibility States</option>
+              <option value="eligible">Eligible</option>
+              <option value="potentially_eligible">Potentially Eligible / Stretch</option>
+              <option value="unknown">Unknown Eligibility</option>
+              <option value="ineligible">Ineligible (Flagged)</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="feed-tier">Geographic Priority Tier</label>
+            <select
+              id="feed-tier"
+              value={geoTierFilter}
+              onChange={(e) => {
+                setPage(0);
+                onGeoTierFilterChange(e.target.value);
+              }}
+            >
+              <option value="">All Tiers (1–9)</option>
+              {Object.entries(GEO_TIER_LABELS).map(([k, lbl]) => (
+                <option key={k} value={k}>
+                  {lbl}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="feed-mode">Work Mode</label>
+            <select
+              id="feed-mode"
+              value={workModeFilter}
+              onChange={(e) => {
+                setPage(0);
+                onWorkModeFilterChange(e.target.value);
+              }}
+            >
+              <option value="">All Modes</option>
+              <option value="remote">Remote</option>
+              <option value="hybrid">Hybrid</option>
+              <option value="onsite">Onsite</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="feed-sort">Sort Order</label>
+            <select
+              id="feed-sort"
+              value={sortBy}
+              onChange={(e) => onSortByChange(e.target.value as 'geo_priority' | 'relevance')}
+            >
+              <option value="geo_priority">Priority Tier Order (Default)</option>
+              <option value="relevance">Overall Relevance Score</option>
+            </select>
+          </div>
+          <div className="field" style={{ justifyContent: 'flex-end' }}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', cursor: 'pointer', paddingBottom: '8px' }}>
               <input
                 type="checkbox"
                 checked={includeDemo}
                 onChange={(e) => onToggleDemo(e.target.checked)}
               />
-              Show Demo Fixtures
+              Include Demo Fixtures
             </label>
-            <button type="button" className="btn btn-primary" onClick={onRefresh} disabled={loading}>
-              Refresh
-            </button>
           </div>
         </div>
       </section>
 
       {loading ? (
         <div className="card" role="status">Loading opportunities...</div>
-      ) : jobs.length === 0 ? (
+      ) : pagedJobs.length === 0 ? (
         <div className="card">
           <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-            No opportunities match your current filters. Load the 6-month sample fixture in Profile or run Live Discovery in Phase 2+.
+            No opportunities match your filters. Load the 6-month sample fixture in Profile or run Live Discovery in Sources.
           </p>
         </div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: selectedJob ? '1fr 420px' : '1fr', gap: '16px' }}>
+        <div className={`feed-layout ${selectedJob ? 'with-detail' : ''}`}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            {jobs.map((job) => (
-              <article
-                key={job.id}
-                className="card"
-                style={{ cursor: 'pointer', borderColor: selectedJob?.id === job.id ? 'var(--primary)' : undefined }}
-                onClick={() => setSelectedJob(job)}
+            {pagedJobs.map(renderJobCard)}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '6px' }}>
+              <button type="button" className="btn" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
+                Previous
+              </button>
+              <span style={{ fontSize: '0.86rem', color: 'var(--text-muted)' }}>
+                Page {page + 1} of {totalPages}
+              </span>
+              <button
+                type="button"
+                className="btn"
+                disabled={page + 1 >= totalPages}
+                onClick={() => setPage((p) => p + 1)}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
-                  <div>
-                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', marginBottom: '6px' }}>
-                      <span className={`badge ${job.is_demo ? 'badge-demo' : 'badge-live'}`}>
-                        {job.is_demo ? 'DEMO FIXTURE' : 'LIVE SOURCE'}
-                      </span>
-                      <span className="badge badge-neutral">
-                        {GEO_TIER_LABELS[job.geo_tier] || `Tier ${job.geo_tier}`}
-                      </span>
-                      <span className="badge badge-neutral" style={{ textTransform: 'capitalize' }}>
-                        {job.work_mode}
-                      </span>
-                      {job.eligibility && (
-                        <span
-                          className={`badge ${
-                            job.eligibility.status === 'eligible'
-                              ? 'badge-live'
-                              : job.eligibility.status === 'ineligible'
-                                ? 'badge-danger'
-                                : 'badge-warn'
-                          }`}
-                        >
-                          {job.eligibility.status.replace('_', ' ')}
-                        </span>
-                      )}
-                    </div>
-                    <h3 style={{ margin: '0 0 2px', fontSize: '1.05rem' }}>{job.canonical_title}</h3>
-                    <div style={{ fontSize: '0.9rem', color: 'var(--text-muted)', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-                      <span>{job.employer_name}</span>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                        <MapPin size={14} /> {job.location_raw || 'Unknown location'}
-                      </span>
-                    </div>
-                  </div>
-                  <div style={{ textAlign: 'right' }}>
-                    {job.match ? (
-                      <div>
-                        <div style={{ fontSize: '1.35rem', fontWeight: 700, color: 'var(--primary)' }}>
-                          {Math.round(job.match.overall_score)}%
-                        </div>
-                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Heuristic Fit</div>
-                      </div>
-                    ) : (
-                      <span className="badge badge-neutral">Unscored</span>
-                    )}
-                  </div>
-                </div>
-              </article>
-            ))}
+                Next
+              </button>
+            </div>
           </div>
 
           {selectedJob && (
-            <aside className="card" aria-label="Selected job details">
+            <aside className="card" aria-label="Selected job evidence panel">
               <div className="card-header">
                 <h3 className="card-title">{selectedJob.canonical_title}</h3>
                 <button type="button" className="btn" onClick={() => setSelectedJob(null)}>
                   Close
                 </button>
               </div>
-              <p style={{ marginTop: 0, color: 'var(--text-muted)' }}>
+              <p style={{ marginTop: 0, color: 'var(--text-muted)', fontSize: '0.9rem' }}>
                 {selectedJob.employer_name} · {selectedJob.location_raw}
               </p>
+
               {selectedJob.injection_flags.length > 0 && (
                 <div className="banner banner-error" style={{ marginBottom: '12px' }}>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
@@ -156,16 +359,97 @@ export const OpportunityFeed: React.FC<Props> = ({
                   </span>
                 </div>
               )}
-              <p style={{ fontSize: '0.9rem', whiteSpace: 'pre-wrap' }}>{selectedJob.description_sanitized}</p>
-              <div style={{ marginTop: '12px' }}>
-                <strong>Required Skills:</strong>{' '}
-                {selectedJob.required_skills.length ? selectedJob.required_skills.join(', ') : 'Not explicitly listed'}
+
+              {selectedJob.match && (
+                <div style={{ marginBottom: '14px', padding: '12px', background: 'var(--surface-muted)', borderRadius: '10px' }}>
+                  <div style={{ fontWeight: 700, marginBottom: '8px' }}>
+                    Heuristic Breakdown ({Math.round(selectedJob.match.overall_score)}% · {selectedJob.match.score_version})
+                  </div>
+                  {(
+                    [
+                      ['Skills (30%)', selectedJob.match.skills_score],
+                      ['Experience (25%)', selectedJob.match.experience_score],
+                      ['Location (20%)', selectedJob.match.location_score],
+                      ['Portfolio (15%)', selectedJob.match.portfolio_score],
+                      ['Alignment (10%)', selectedJob.match.alignment_score],
+                    ] as Array<[string, number]>
+                  ).map(([lbl, val]) => (
+                    <div key={lbl} style={{ marginBottom: '6px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem' }}>
+                        <span>{lbl}</span>
+                        <span>{Math.round(val)}%</span>
+                      </div>
+                      <div className="score-bar-track">
+                        <div className="score-bar-fill" style={{ width: `${Math.min(100, val)}%` }} />
+                      </div>
+                    </div>
+                  ))}
+                  <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '8px' }}>
+                    {selectedJob.match.salary_uncertainty_note}
+                  </div>
+                  <div style={{ fontSize: '0.82rem', marginTop: '6px' }}>
+                    <strong>Next Action:</strong> {selectedJob.match.next_action}
+                  </div>
+                </div>
+              )}
+
+              {selectedJob.eligibility && (
+                <div style={{ marginBottom: '12px' }}>
+                  <strong style={{ fontSize: '0.88rem' }}>Mandatory Eligibility Checks & Evidence:</strong>
+                  <ul style={{ paddingLeft: '18px', margin: '6px 0', fontSize: '0.83rem' }}>
+                    {selectedJob.eligibility.mandatory_checks.map((c, idx) => (
+                      <li key={idx}>
+                        <strong>{c.constraint}:</strong> {c.outcome} — <em>"{c.evidence_quote}"</em>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {selectedJob.match && selectedJob.match.learning_recommendations.length > 0 && (
+                <div style={{ marginBottom: '12px' }}>
+                  <strong style={{ fontSize: '0.88rem' }}>Gap Recommendations (No Credential Inflation):</strong>
+                  <ul style={{ paddingLeft: '18px', margin: '6px 0', fontSize: '0.83rem' }}>
+                    {selectedJob.match.learning_recommendations.map((lr, idx) => (
+                      <li key={idx}>{lr}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void handleShortlist([selectedJob.id])}
+                >
+                  <BookmarkPlus size={14} /> Shortlist & Prepare
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  aria-label="Thumbs up match"
+                  onClick={() => void handleFeedback(selectedJob.id, 'thumbs_up')}
+                >
+                  <ThumbsUp size={14} /> Good Fit
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  aria-label="Thumbs down match"
+                  onClick={() => void handleFeedback(selectedJob.id, 'thumbs_down')}
+                >
+                  <ThumbsDown size={14} /> Poor Fit
+                </button>
               </div>
-              <div style={{ marginTop: '12px' }}>
-                <strong>Sources & Attribution:</strong>
-                <ul style={{ paddingLeft: '18px', margin: '6px 0' }}>
+
+              <p style={{ fontSize: '0.86rem', whiteSpace: 'pre-wrap' }}>{selectedJob.description_sanitized}</p>
+
+              <div style={{ marginTop: '10px', fontSize: '0.84rem' }}>
+                <strong>Sources ({selectedJob.sources.length}):</strong>
+                <ul style={{ paddingLeft: '18px', margin: '4px 0' }}>
                   {selectedJob.sources.map((s, i) => (
-                    <li key={i} style={{ fontSize: '0.86rem' }}>
+                    <li key={i}>
                       {s.source_name} —{' '}
                       <a href={s.apply_url} target="_blank" rel="noreferrer">
                         Original Link <ExternalLink size={12} />
