@@ -1,0 +1,42 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+.coverage
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+playwright-report/
+test-results/
+
+# Secrets & local config (NEVER commit real keys or personal data)
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Private CareerOS runtime data (profiles, resumes, DB, exports, backups, logs)
+data/
+*.db
+*.sqlite
+*.sqlite3
+uploads/
+exports/
+backups/
+logs/
+*.log
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
