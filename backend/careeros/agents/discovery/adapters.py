@@ -1,0 +1,1105 @@
+"""Modular live source adapters for India portals, remote boards, and direct ATS feeds."""
+
+from __future__ import annotations
+
+import json
+import time
+from datetime import datetime, timezone
+from typing import Any
+
+import defusedxml.ElementTree as ET
+import httpx
+
+from careeros.agents.discovery.base import AdapterResult, DiscoveryAdapter, DiscoveryQuery
+from careeros.agents.discovery.normalizer import RawJobCandidate
+from careeros.config import Settings, get_settings
+from careeros.security.url_guard import UnsafeURLError, safe_fetch_bytes
+
+
+def _parse_iso_dt(value: Any) -> datetime | None:
+    if not value:
+        return None
+    if isinstance(value, (int, float)):
+        try:
+            # Handle millisecond vs second epoch safely
+            ts = float(value)
+            if ts > 1e12:
+                ts /= 1000.0
+            return datetime.fromtimestamp(ts, tz=timezone.utc)
+        except Exception:
+            return None
+    if isinstance(value, str):
+        cleaned = value.strip().replace("Z", "+00:00")
+        try:
+            dt = datetime.fromisoformat(cleaned)
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    return None
+
+
+def _matches_role_keywords(text: str, query: DiscoveryQuery) -> bool:
+    terms = [t.lower().strip() for t in (query.target_roles + query.role_synonyms) if t.strip()]
+    if not terms:
+        return True
+    low = text.lower()
+    core_tokens = {
+        "data scientist", "data science", "data analyst", "analytics", "machine learning",
+        "ml engineer", "ai engineer", "artificial intelligence", "generative ai", "genai",
+        "llm", "rag", "nlp", "computer vision", "applied scientist", "ai/ml", "ml/ai",
+    }
+    for t in terms:
+        if t in low:
+            return True
+    return any(tok in low for tok in core_tokens)
+
+
+class FreehireIndiaAdapter:
+    """Worker 1: Freehire public API querying India (countries=in) direct career & board postings."""
+
+    source_key = "freehire"
+
+    async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
+        t0 = time.perf_counter()
+        search_terms = query.target_roles[:3] or ["Data Scientist", "AI Engineer", "Machine Learning"]
+        per_term = max(5, min(20, query.max_per_source // max(1, len(search_terms)) + 3))
+        candidates: list[RawJobCandidate] = []
+        seen_ids: set[str] = set()
+        last_status: int | None = None
+
+        try:
+            for term in search_terms:
+                url = "https://freehire.me/api/v1/jobs/search"
+                status_code, final_url, raw, _ = await safe_fetch_bytes(
+                    client,
+                    url,
+                    params={"q": term, "countries": "in", "limit": per_term},
+                    timeout=15.0,
+                )
+                last_status = status_code
+                if status_code == 429:
+                    return AdapterResult(
+                        source_key=self.source_key,
+                        status="rate_limited",
+                        http_status=429,
+                        duration_ms=int((time.perf_counter() - t0) * 1000),
+                        error_message="Freehire rate limited (HTTP 429)",
+                    )
+                if status_code >= 400:
+                    return AdapterResult(
+                        source_key=self.source_key,
+                        status="failed",
+                        http_status=status_code,
+                        duration_ms=int((time.perf_counter() - t0) * 1000),
+                        error_message=f"Freehire returned HTTP {status_code}",
+                    )
+                payload = json.loads(raw.decode("utf-8", errors="replace"))
+                for item in payload.get("data", []):
+                    ext_id = str(item.get("public_slug") or item.get("external_id") or item.get("apply_url") or "")
+                    if not ext_id or ext_id in seen_ids:
+                        continue
+                    seen_ids.add(ext_id)
+                    job_url = item.get("url") or item.get("apply_url") or final_url
+                    apply_url = item.get("apply_url") or job_url
+                    candidates.append(
+                        RawJobCandidate(
+                            source_key=self.source_key,
+                            external_id=ext_id,
+                            source_url=str(job_url),
+                            apply_url=str(apply_url),
+                            title=str(item.get("title") or ""),
+                            employer_name=str(item.get("company") or "Unknown"),
+                            location_raw=str(item.get("location") or ", ".join(item.get("cities") or []) or "India"),
+                            countries=[str(c) for c in (item.get("countries") or [])],
+                            description_html_or_text=str(item.get("description") or ""),
+                            skills_hint=[str(s) for s in (item.get("skills") or [])],
+                            posted_at=_parse_iso_dt(item.get("posted_at")),
+                            is_closed=item.get("closed_at") is not None,
+                            attribution_text=f"via Freehire ({item.get('source', 'direct')})",
+                            raw_payload=item,
+                        )
+                    )
+            return AdapterResult(
+                source_key=self.source_key,
+                status="success",
+                candidates=candidates[: query.max_per_source],
+                http_status=last_status or 200,
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+            )
+        except (UnsafeURLError, httpx.HTTPError, json.JSONDecodeError, ValueError) as exc:
+            return AdapterResult(
+                source_key=self.source_key,
+                status="failed",
+                http_status=last_status,
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+                error_message=str(exc),
+            )
+
+
+class HimalayasAdapter:
+    """Worker 3: Himalayas remote jobs API with structured location & timezone restrictions."""
+
+    source_key = "himalayas"
+
+    async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
+        t0 = time.perf_counter()
+        terms = query.target_roles[:2] or ["Data Scientist", "AI Engineer"]
+        candidates: list[RawJobCandidate] = []
+        seen: set[str] = set()
+        last_status: int | None = None
+        try:
+            for term in terms:
+                status_code, final_url, raw, _ = await safe_fetch_bytes(
+                    client,
+                    "https://himalayas.app/jobs/api/search",
+                    params={"q": term, "limit": min(20, query.max_per_source)},
+                    timeout=15.0,
+                )
+                last_status = status_code
+                if status_code == 429:
+                    return AdapterResult(
+                        source_key=self.source_key,
+                        status="rate_limited",
+                        http_status=429,
+                        duration_ms=int((time.perf_counter() - t0) * 1000),
+                        error_message="Himalayas rate limited (HTTP 429)",
+                    )
+                if status_code >= 400:
+                    return AdapterResult(
+                        source_key=self.source_key,
+                        status="failed",
+                        http_status=status_code,
+                        duration_ms=int((time.perf_counter() - t0) * 1000),
+                        error_message=f"Himalayas HTTP {status_code}",
+                    )
+                data = json.loads(raw.decode("utf-8", errors="replace"))
+                for item in data.get("jobs", []):
+                    ext_id = str(item.get("guid") or item.get("applicationLink") or "")
+                    if not ext_id or ext_id in seen:
+                        continue
+                    seen.add(ext_id)
+                    loc_restr = [str(x) for x in (item.get("locationRestrictions") or [])]
+                    tz_restr = [str(x) for x in (item.get("timezoneRestrictions") or [])]
+                    loc_raw = f"Remote ({', '.join(loc_restr)})" if loc_restr else "Remote"
+                    candidates.append(
+                        RawJobCandidate(
+                            source_key=self.source_key,
+                            external_id=ext_id,
+                            source_url=str(item.get("applicationLink") or final_url),
+                            apply_url=str(item.get("applicationLink") or final_url),
+                            title=str(item.get("title") or ""),
+                            employer_name=str(item.get("companyName") or "Unknown"),
+                            location_raw=loc_raw,
+                            location_restrictions=loc_restr,
+                            timezone_restrictions=tz_restr,
+                            work_mode_hint="remote",
+                            employment_type_hint=str(item.get("employmentType") or ""),
+                            description_html_or_text=str(item.get("description") or item.get("excerpt") or ""),
+                            salary_min=item.get("minSalary"),
+                            salary_max=item.get("maxSalary"),
+                            salary_currency=str(item.get("currency") or ""),
+                            salary_period=str(item.get("salaryPeriod") or ""),
+                            posted_at=_parse_iso_dt(item.get("pubDate")),
+                            expires_at=_parse_iso_dt(item.get("expiryDate")),
+                            attribution_text="Himalayas Remote Jobs API",
+                            raw_payload=item,
+                        )
+                    )
+            return AdapterResult(
+                source_key=self.source_key,
+                status="success",
+                candidates=candidates[: query.max_per_source],
+                http_status=last_status or 200,
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+            )
+        except Exception as exc:
+            return AdapterResult(
+                source_key=self.source_key,
+                status="failed",
+                http_status=last_status,
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+                error_message=str(exc),
+            )
+
+
+class RemotiveAdapter:
+    """Worker 3: Remotive public remote jobs API (attribution required, low-frequency cached)."""
+
+    source_key = "remotive"
+
+    async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
+        t0 = time.perf_counter()
+        try:
+            status_code, final_url, raw, _ = await safe_fetch_bytes(
+                client,
+                "https://remotive.com/api/remote-jobs",
+                params={"category": "data", "limit": min(30, query.max_per_source)},
+                timeout=15.0,
+            )
+            if status_code >= 400:
+                return AdapterResult(
+                    source_key=self.source_key,
+                    status="rate_limited" if status_code == 429 else "failed",
+                    http_status=status_code,
+                    duration_ms=int((time.perf_counter() - t0) * 1000),
+                    error_message=f"Remotive HTTP {status_code}",
+                )
+            data = json.loads(raw.decode("utf-8", errors="replace"))
+            candidates: list[RawJobCandidate] = []
+            for item in data.get("jobs", []):
+                title = str(item.get("title") or "")
+                desc = str(item.get("description") or "")
+                if not _matches_role_keywords(f"{title} {desc[:400]}", query):
+                    continue
+                req_loc = str(item.get("candidate_required_location") or "")
+                candidates.append(
+                    RawJobCandidate(
+                        source_key=self.source_key,
+                        external_id=str(item.get("id") or item.get("url")),
+                        source_url=str(item.get("url") or final_url),
+                        apply_url=str(item.get("url") or final_url),
+                        title=title,
+                        employer_name=str(item.get("company_name") or "Unknown"),
+                        location_raw=f"Remote ({req_loc})" if req_loc else "Remote",
+                        location_restrictions=[req_loc] if req_loc else [],
+                        work_mode_hint="remote",
+                        employment_type_hint=str(item.get("job_type") or ""),
+                        description_html_or_text=desc,
+                        skills_hint=[str(t) for t in (item.get("tags") or [])],
+                        posted_at=_parse_iso_dt(item.get("publication_date")),
+                        attribution_text="Remotive (source link required)",
+                        raw_payload=item,
+                    )
+                )
+            return AdapterResult(
+                source_key=self.source_key,
+                status="success",
+                candidates=candidates[: query.max_per_source],
+                http_status=status_code,
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+            )
+        except Exception as exc:
+            return AdapterResult(
+                source_key=self.source_key,
+                status="failed",
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+                error_message=str(exc),
+            )
+
+
+class JobicyAdapter:
+    """Worker 3: Jobicy v2 public remote API."""
+
+    source_key = "jobicy"
+
+    async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
+        t0 = time.perf_counter()
+        try:
+            status_code, final_url, raw, _ = await safe_fetch_bytes(
+                client,
+                "https://jobicy.com/api/v2/remote-jobs",
+                params={"count": min(30, query.max_per_source), "industry": "data-science"},
+                timeout=15.0,
+            )
+            if status_code >= 400:
+                return AdapterResult(
+                    source_key=self.source_key,
+                    status="rate_limited" if status_code == 429 else "failed",
+                    http_status=status_code,
+                    duration_ms=int((time.perf_counter() - t0) * 1000),
+                    error_message=f"Jobicy HTTP {status_code}",
+                )
+            data = json.loads(raw.decode("utf-8", errors="replace"))
+            candidates: list[RawJobCandidate] = []
+            for item in data.get("jobs", []):
+                geo = str(item.get("jobGeo") or "")
+                candidates.append(
+                    RawJobCandidate(
+                        source_key=self.source_key,
+                        external_id=str(item.get("id") or item.get("url")),
+                        source_url=str(item.get("url") or final_url),
+                        apply_url=str(item.get("url") or final_url),
+                        title=str(item.get("jobTitle") or ""),
+                        employer_name=str(item.get("companyName") or "Unknown"),
+                        location_raw=f"Remote ({geo})" if geo else "Remote",
+                        location_restrictions=[geo] if geo else [],
+                        work_mode_hint="remote",
+                        employment_type_hint=", ".join(item.get("jobType") or []),
+                        description_html_or_text=str(item.get("jobDescription") or item.get("jobExcerpt") or ""),
+                        posted_at=_parse_iso_dt(item.get("pubDate")),
+                        expires_at=_parse_iso_dt(item.get("expiryDate")),
+                        attribution_text="Jobicy API v2",
+                        raw_payload=item,
+                    )
+                )
+            return AdapterResult(
+                source_key=self.source_key,
+                status="success",
+                candidates=candidates[: query.max_per_source],
+                http_status=status_code,
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+            )
+        except Exception as exc:
+            return AdapterResult(
+                source_key=self.source_key,
+                status="failed",
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+                error_message=str(exc),
+            )
+
+
+class RemoteOKAdapter:
+    """Worker 3: Remote OK public JSON API (index 0 is legal notice)."""
+
+    source_key = "remoteok"
+
+    async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
+        t0 = time.perf_counter()
+        try:
+            status_code, final_url, raw, _ = await safe_fetch_bytes(
+                client, "https://remoteok.com/api", timeout=15.0
+            )
+            if status_code >= 400:
+                return AdapterResult(
+                    source_key=self.source_key,
+                    status="rate_limited" if status_code == 429 else "failed",
+                    http_status=status_code,
+                    duration_ms=int((time.perf_counter() - t0) * 1000),
+                    error_message=f"RemoteOK HTTP {status_code}",
+                )
+            items = json.loads(raw.decode("utf-8", errors="replace"))
+            candidates: list[RawJobCandidate] = []
+            for item in items[1:] if isinstance(items, list) else []:
+                title = str(item.get("position") or "")
+                tags = [str(t) for t in (item.get("tags") or [])]
+                if not _matches_role_keywords(f"{title} {' '.join(tags)}", query):
+                    continue
+                loc = str(item.get("location") or "")
+                candidates.append(
+                    RawJobCandidate(
+                        source_key=self.source_key,
+                        external_id=str(item.get("id") or item.get("slug") or item.get("url")),
+                        source_url=str(item.get("url") or final_url),
+                        apply_url=str(item.get("apply_url") or item.get("url") or final_url),
+                        title=title,
+                        employer_name=str(item.get("company") or "Unknown"),
+                        location_raw=f"Remote ({loc})" if loc else "Remote",
+                        location_restrictions=[loc] if loc else [],
+                        work_mode_hint="remote",
+                        description_html_or_text=str(item.get("description") or ""),
+                        skills_hint=tags,
+                        salary_min=item.get("salary_min") or None,
+                        salary_max=item.get("salary_max") or None,
+                        salary_currency="USD" if item.get("salary_min") else "",
+                        salary_period="annual" if item.get("salary_min") else "",
+                        posted_at=_parse_iso_dt(item.get("date") or item.get("epoch")),
+                        attribution_text="Remote OK (follow link required)",
+                        raw_payload=item,
+                    )
+                )
+            return AdapterResult(
+                source_key=self.source_key,
+                status="success",
+                candidates=candidates[: query.max_per_source],
+                http_status=status_code,
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+            )
+        except Exception as exc:
+            return AdapterResult(
+                source_key=self.source_key,
+                status="failed",
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+                error_message=str(exc),
+            )
+
+
+class WorkingNomadsAdapter:
+    """Worker 3: Working Nomads public exposed_jobs API."""
+
+    source_key = "workingnomads"
+
+    async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
+        t0 = time.perf_counter()
+        try:
+            status_code, final_url, raw, _ = await safe_fetch_bytes(
+                client, "https://www.workingnomads.com/api/exposed_jobs/", timeout=15.0
+            )
+            if status_code >= 400:
+                return AdapterResult(
+                    source_key=self.source_key,
+                    status="failed",
+                    http_status=status_code,
+                    duration_ms=int((time.perf_counter() - t0) * 1000),
+                    error_message=f"WorkingNomads HTTP {status_code}",
+                )
+            items = json.loads(raw.decode("utf-8", errors="replace"))
+            candidates: list[RawJobCandidate] = []
+            for item in items if isinstance(items, list) else []:
+                title = str(item.get("title") or "")
+                desc = str(item.get("description") or "")
+                if not _matches_role_keywords(f"{title} {item.get('category_name', '')}", query):
+                    continue
+                loc = str(item.get("location") or "")
+                candidates.append(
+                    RawJobCandidate(
+                        source_key=self.source_key,
+                        external_id=str(item.get("url") or title),
+                        source_url=str(item.get("url") or final_url),
+                        apply_url=str(item.get("url") or final_url),
+                        title=title,
+                        employer_name=str(item.get("company_name") or "Unknown"),
+                        location_raw=f"Remote ({loc})" if loc else "Remote",
+                        location_restrictions=[loc] if loc else [],
+                        work_mode_hint="remote",
+                        description_html_or_text=desc,
+                        posted_at=_parse_iso_dt(item.get("pub_date")),
+                        attribution_text="Working Nomads",
+                        raw_payload=item,
+                    )
+                )
+            return AdapterResult(
+                source_key=self.source_key,
+                status="success",
+                candidates=candidates[: query.max_per_source],
+                http_status=status_code,
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+            )
+        except Exception as exc:
+            return AdapterResult(
+                source_key=self.source_key,
+                status="failed",
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+                error_message=str(exc),
+            )
+
+
+class WeWorkRemotelyRSSAdapter:
+    """Worker 3: We Work Remotely public RSS parsed via XXE-safe defusedxml."""
+
+    source_key = "weworkremotely"
+
+    async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
+        t0 = time.perf_counter()
+        try:
+            status_code, final_url, raw, _ = await safe_fetch_bytes(
+                client, "https://weworkremotely.com/remote-jobs.rss", timeout=15.0, max_bytes=8 * 1024 * 1024
+            )
+            if status_code >= 400:
+                return AdapterResult(
+                    source_key=self.source_key,
+                    status="failed",
+                    http_status=status_code,
+                    duration_ms=int((time.perf_counter() - t0) * 1000),
+                    error_message=f"WeWorkRemotely RSS HTTP {status_code}",
+                )
+            root = ET.fromstring(raw.decode("utf-8", errors="replace"))
+            candidates: list[RawJobCandidate] = []
+            for item in root.findall("./channel/item"):
+                raw_title = (item.findtext("title") or "").strip()
+                desc = item.findtext("description") or ""
+                if not _matches_role_keywords(raw_title, query):
+                    continue
+                if ":" in raw_title:
+                    company, title = [p.strip() for p in raw_title.split(":", 1)]
+                else:
+                    company, title = "Unknown", raw_title
+                region = (item.findtext("region") or "").strip()
+                link = (item.findtext("link") or final_url).strip()
+                candidates.append(
+                    RawJobCandidate(
+                        source_key=self.source_key,
+                        external_id=link,
+                        source_url=link,
+                        apply_url=link,
+                        title=title,
+                        employer_name=company,
+                        location_raw=f"Remote ({region})" if region else "Remote",
+                        location_restrictions=[region] if region else [],
+                        work_mode_hint="remote",
+                        description_html_or_text=desc,
+                        attribution_text="We Work Remotely RSS",
+                    )
+                )
+            return AdapterResult(
+                source_key=self.source_key,
+                status="success",
+                candidates=candidates[: query.max_per_source],
+                http_status=status_code,
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+            )
+        except Exception as exc:
+            return AdapterResult(
+                source_key=self.source_key,
+                status="failed",
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+                error_message=str(exc),
+            )
+
+
+class ArbeitnowAdapter:
+    """Worker 2: Arbeitnow public API (EU/Germany relocation & remote opportunities)."""
+
+    source_key = "arbeitnow"
+
+    async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
+        t0 = time.perf_counter()
+        try:
+            status_code, final_url, raw, _ = await safe_fetch_bytes(
+                client, "https://www.arbeitnow.com/api/job-board-api", timeout=15.0
+            )
+            if status_code >= 400:
+                return AdapterResult(
+                    source_key=self.source_key,
+                    status="failed",
+                    http_status=status_code,
+                    duration_ms=int((time.perf_counter() - t0) * 1000),
+                    error_message=f"Arbeitnow HTTP {status_code}",
+                )
+            data = json.loads(raw.decode("utf-8", errors="replace"))
+            candidates: list[RawJobCandidate] = []
+            for item in data.get("data", []):
+                title = str(item.get("title") or "")
+                tags = [str(t) for t in (item.get("tags") or [])]
+                if not _matches_role_keywords(f"{title} {' '.join(tags)}", query):
+                    continue
+                loc = str(item.get("location") or "")
+                is_remote = bool(item.get("remote"))
+                candidates.append(
+                    RawJobCandidate(
+                        source_key=self.source_key,
+                        external_id=str(item.get("slug") or item.get("url")),
+                        source_url=str(item.get("url") or final_url),
+                        apply_url=str(item.get("url") or final_url),
+                        title=title,
+                        employer_name=str(item.get("company_name") or "Unknown"),
+                        location_raw=f"{loc} (Remote)" if is_remote and loc else (loc or "Europe"),
+                        work_mode_hint="remote" if is_remote else "onsite",
+                        description_html_or_text=str(item.get("description") or ""),
+                        skills_hint=tags,
+                        posted_at=_parse_iso_dt(item.get("created_at")),
+                        attribution_text="Arbeitnow (Tier 9 EU / Relocation)",
+                        raw_payload=item,
+                    )
+                )
+            return AdapterResult(
+                source_key=self.source_key,
+                status="success",
+                candidates=candidates[: query.max_per_source],
+                http_status=status_code,
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+            )
+        except Exception as exc:
+            return AdapterResult(
+                source_key=self.source_key,
+                status="failed",
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+                error_message=str(exc),
+            )
+
+
+DEFAULT_GREENHOUSE_BOARDS = [
+    ("groww", "Groww"),
+    ("databricks", "Databricks"),
+    ("stripe", "Stripe"),
+    ("anthropic", "Anthropic"),
+    ("scaleai", "Scale AI"),
+    ("airtable", "Airtable"),
+    ("coinbase", "Coinbase"),
+    ("cloudflare", "Cloudflare"),
+    ("mongodb", "MongoDB"),
+    ("gitlab", "GitLab"),
+]
+
+DEFAULT_LEVER_BOARDS = [
+    ("meesho", "Meesho"),
+    ("cred", "CRED"),
+    ("paytm", "Paytm"),
+    ("palantir", "Palantir"),
+]
+
+DEFAULT_ASHBY_BOARDS = [
+    ("sarvam", "Sarvam AI"),
+    ("elevenlabs", "ElevenLabs"),
+    ("perplexity", "Perplexity AI"),
+    ("cohere", "Cohere"),
+]
+
+DEFAULT_SMARTRECRUITERS_BOARDS = [
+    ("BoschGroup", "Bosch Global India"),
+    ("NielsenIQ", "NielsenIQ"),
+]
+
+
+class GreenhouseDirectAdapter:
+    """Worker 4: Official public Greenhouse Job Board JSON API."""
+
+    source_key = "greenhouse_direct"
+
+    async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
+        t0 = time.perf_counter()
+        boards = DEFAULT_GREENHOUSE_BOARDS
+        if query.ats_boards_override and "greenhouse" in query.ats_boards_override:
+            boards = [(s, s.title()) for s in query.ats_boards_override["greenhouse"]]
+
+        candidates: list[RawJobCandidate] = []
+        errors: list[str] = []
+        last_status = 200
+        for slug, company in boards:
+            try:
+                status_code, final_url, raw, _ = await safe_fetch_bytes(
+                    client,
+                    f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs",
+                    params={"content": "true"},
+                    timeout=12.0,
+                    max_bytes=10 * 1024 * 1024,
+                )
+                last_status = status_code
+                if status_code >= 400:
+                    errors.append(f"{slug}:HTTP {status_code}")
+                    continue
+                data = json.loads(raw.decode("utf-8", errors="replace"))
+                for item in data.get("jobs", []):
+                    title = str(item.get("title") or "")
+                    if not _matches_role_keywords(title, query):
+                        continue
+                    loc_name = str((item.get("location") or {}).get("name") or "")
+                    req_id = str(item.get("requisition_id") or item.get("id") or "")
+                    job_url = str(item.get("absolute_url") or final_url)
+                    candidates.append(
+                        RawJobCandidate(
+                            source_key=self.source_key,
+                            external_id=str(item.get("id") or job_url),
+                            requisition_id=req_id,
+                            source_url=job_url,
+                            apply_url=job_url,
+                            title=title,
+                            employer_name=company,
+                            location_raw=loc_name,
+                            description_html_or_text=str(item.get("content") or ""),
+                            posted_at=_parse_iso_dt(item.get("updated_at")),
+                            is_direct_ats=True,
+                            attribution_text=f"Greenhouse ATS ({company})",
+                            raw_payload={"id": item.get("id"), "board": slug, "location": loc_name},
+                        )
+                    )
+            except Exception as exc:
+                errors.append(f"{slug}:{exc}")
+
+        if not candidates and errors:
+            return AdapterResult(
+                source_key=self.source_key,
+                status="failed",
+                http_status=last_status,
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+                error_message="; ".join(errors[:3]),
+            )
+        return AdapterResult(
+            source_key=self.source_key,
+            status="success",
+            candidates=candidates[: query.max_per_source],
+            http_status=200,
+            duration_ms=int((time.perf_counter() - t0) * 1000),
+            error_message="; ".join(errors[:2]) if errors else "",
+        )
+
+
+class LeverDirectAdapter:
+    """Worker 4: Official public Lever Postings JSON API."""
+
+    source_key = "lever_direct"
+
+    async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
+        t0 = time.perf_counter()
+        boards = DEFAULT_LEVER_BOARDS
+        if query.ats_boards_override and "lever" in query.ats_boards_override:
+            boards = [(s, s.title()) for s in query.ats_boards_override["lever"]]
+        candidates: list[RawJobCandidate] = []
+        errors: list[str] = []
+        for slug, company in boards:
+            try:
+                status_code, final_url, raw, _ = await safe_fetch_bytes(
+                    client,
+                    f"https://api.lever.co/v0/postings/{slug}",
+                    params={"mode": "json"},
+                    timeout=12.0,
+                    max_bytes=8 * 1024 * 1024,
+                )
+                if status_code >= 400:
+                    errors.append(f"{slug}:HTTP {status_code}")
+                    continue
+                items = json.loads(raw.decode("utf-8", errors="replace"))
+                for item in items if isinstance(items, list) else []:
+                    title = str(item.get("text") or "")
+                    if not _matches_role_keywords(title, query):
+                        continue
+                    cats = item.get("categories") or {}
+                    loc = str(cats.get("location") or "")
+                    wtype = str(item.get("workplaceType") or "")
+                    job_url = str(item.get("hostedUrl") or final_url)
+                    candidates.append(
+                        RawJobCandidate(
+                            source_key=self.source_key,
+                            external_id=str(item.get("id") or job_url),
+                            requisition_id=str(item.get("id") or ""),
+                            source_url=job_url,
+                            apply_url=str(item.get("applyUrl") or job_url),
+                            title=title,
+                            employer_name=company,
+                            location_raw=loc,
+                            work_mode_hint=wtype,
+                            employment_type_hint=str(cats.get("commitment") or ""),
+                            description_html_or_text=str(item.get("descriptionPlain") or item.get("description") or ""),
+                            posted_at=_parse_iso_dt(item.get("createdAt")),
+                            is_direct_ats=True,
+                            attribution_text=f"Lever ATS ({company})",
+                            raw_payload={"id": item.get("id"), "board": slug},
+                        )
+                    )
+            except Exception as exc:
+                errors.append(f"{slug}:{exc}")
+
+        if not candidates and errors:
+            return AdapterResult(
+                source_key=self.source_key,
+                status="failed",
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+                error_message="; ".join(errors[:3]),
+            )
+        return AdapterResult(
+            source_key=self.source_key,
+            status="success",
+            candidates=candidates[: query.max_per_source],
+            http_status=200,
+            duration_ms=int((time.perf_counter() - t0) * 1000),
+        )
+
+
+class AshbyDirectAdapter:
+    """Worker 4: Official public Ashby Job Board JSON API."""
+
+    source_key = "ashby_direct"
+
+    async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
+        t0 = time.perf_counter()
+        boards = DEFAULT_ASHBY_BOARDS
+        if query.ats_boards_override and "ashby" in query.ats_boards_override:
+            boards = [(s, s.title()) for s in query.ats_boards_override["ashby"]]
+        candidates: list[RawJobCandidate] = []
+        errors: list[str] = []
+        for slug, company in boards:
+            try:
+                status_code, final_url, raw, _ = await safe_fetch_bytes(
+                    client,
+                    f"https://api.ashbyhq.com/posting-api/job-board/{slug}",
+                    timeout=12.0,
+                    max_bytes=8 * 1024 * 1024,
+                )
+                if status_code >= 400:
+                    errors.append(f"{slug}:HTTP {status_code}")
+                    continue
+                data = json.loads(raw.decode("utf-8", errors="replace"))
+                for item in data.get("jobs", []):
+                    title = str(item.get("title") or "")
+                    if not _matches_role_keywords(title, query):
+                        continue
+                    loc = str(item.get("location") or "")
+                    is_remote = bool(item.get("isRemote"))
+                    job_url = str(item.get("jobUrl") or item.get("applyUrl") or final_url)
+                    candidates.append(
+                        RawJobCandidate(
+                            source_key=self.source_key,
+                            external_id=str(item.get("id") or job_url),
+                            requisition_id=str(item.get("id") or ""),
+                            source_url=job_url,
+                            apply_url=str(item.get("applyUrl") or job_url),
+                            title=title,
+                            employer_name=company,
+                            location_raw=f"{loc} (Remote)" if is_remote and loc else (loc or ("Remote" if is_remote else "")),
+                            work_mode_hint="remote" if is_remote else str(item.get("workplaceType") or ""),
+                            employment_type_hint=str(item.get("employmentType") or ""),
+                            description_html_or_text=str(item.get("descriptionPlain") or item.get("descriptionHtml") or ""),
+                            posted_at=_parse_iso_dt(item.get("publishedAt")),
+                            is_direct_ats=True,
+                            attribution_text=f"Ashby ATS ({company})",
+                            raw_payload={"id": item.get("id"), "board": slug},
+                        )
+                    )
+            except Exception as exc:
+                errors.append(f"{slug}:{exc}")
+
+        if not candidates and errors:
+            return AdapterResult(
+                source_key=self.source_key,
+                status="failed",
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+                error_message="; ".join(errors[:3]),
+            )
+        return AdapterResult(
+            source_key=self.source_key,
+            status="success",
+            candidates=candidates[: query.max_per_source],
+            http_status=200,
+            duration_ms=int((time.perf_counter() - t0) * 1000),
+        )
+
+
+class SmartRecruitersDirectAdapter:
+    """Worker 4: Official public SmartRecruiters Posting API filtered for India (country=in)."""
+
+    source_key = "smartrecruiters_direct"
+
+    async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
+        t0 = time.perf_counter()
+        boards = DEFAULT_SMARTRECRUITERS_BOARDS
+        candidates: list[RawJobCandidate] = []
+        errors: list[str] = []
+        for slug, company in boards:
+            try:
+                status_code, final_url, raw, _ = await safe_fetch_bytes(
+                    client,
+                    f"https://api.smartrecruiters.com/v1/companies/{slug}/postings",
+                    params={"country": "in", "limit": 40},
+                    timeout=12.0,
+                )
+                if status_code >= 400:
+                    errors.append(f"{slug}:HTTP {status_code}")
+                    continue
+                data = json.loads(raw.decode("utf-8", errors="replace"))
+                for item in data.get("content", []):
+                    title = str(item.get("name") or "")
+                    if not _matches_role_keywords(title, query):
+                        continue
+                    loc = item.get("location") or {}
+                    city = str(loc.get("city") or "")
+                    country = str(loc.get("country") or "in").upper()
+                    loc_raw = f"{city}, India" if city else "India"
+                    pid = str(item.get("id") or "")
+                    job_url = f"https://jobs.smartrecruiters.com/{slug}/{pid}" if pid else final_url
+                    candidates.append(
+                        RawJobCandidate(
+                            source_key=self.source_key,
+                            external_id=pid or job_url,
+                            requisition_id=str(item.get("refNumber") or pid),
+                            source_url=job_url,
+                            apply_url=job_url,
+                            title=title,
+                            employer_name=company,
+                            location_raw=loc_raw,
+                            countries=[country.lower()],
+                            work_mode_hint="remote" if loc.get("remote") else "",
+                            employment_type_hint=str((item.get("typeOfEmployment") or {}).get("label") or ""),
+                            posted_at=_parse_iso_dt(item.get("releasedDate")),
+                            is_direct_ats=True,
+                            attribution_text=f"SmartRecruiters ({company})",
+                            raw_payload={"id": pid, "board": slug},
+                        )
+                    )
+            except Exception as exc:
+                errors.append(f"{slug}:{exc}")
+
+        if not candidates and errors:
+            return AdapterResult(
+                source_key=self.source_key,
+                status="failed",
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+                error_message="; ".join(errors[:3]),
+            )
+        return AdapterResult(
+            source_key=self.source_key,
+            status="success",
+            candidates=candidates[: query.max_per_source],
+            http_status=200,
+            duration_ms=int((time.perf_counter() - t0) * 1000),
+        )
+
+
+class HNHiringAdapter:
+    """Worker 5: Startup & AI engineering hiring threads via public Algolia Hacker News API."""
+
+    source_key = "hn_hiring"
+
+    async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
+        t0 = time.perf_counter()
+        try:
+            status_code, final_url, raw, _ = await safe_fetch_bytes(
+                client,
+                "https://hn.algolia.com/api/v1/search_by_date",
+                params={"query": "Ask HN: Who is hiring", "tags": "story", "hitsPerPage": 1},
+                timeout=12.0,
+            )
+            if status_code >= 400:
+                return AdapterResult(
+                    source_key=self.source_key,
+                    status="failed",
+                    http_status=status_code,
+                    duration_ms=int((time.perf_counter() - t0) * 1000),
+                    error_message=f"HN Algolia HTTP {status_code}",
+                )
+            stories = json.loads(raw.decode("utf-8", errors="replace")).get("hits", [])
+            if not stories:
+                return AdapterResult(source_key=self.source_key, status="success", http_status=200)
+            story_id = stories[0].get("objectID")
+            c_status, _, c_raw, _ = await safe_fetch_bytes(
+                client,
+                "https://hn.algolia.com/api/v1/search_by_date",
+                params={"tags": f"comment,story_{story_id}", "hitsPerPage": 40},
+                timeout=12.0,
+            )
+            if c_status >= 400:
+                return AdapterResult(
+                    source_key=self.source_key,
+                    status="failed",
+                    http_status=c_status,
+                    duration_ms=int((time.perf_counter() - t0) * 1000),
+                    error_message=f"HN comments HTTP {c_status}",
+                )
+            comments = json.loads(c_raw.decode("utf-8", errors="replace")).get("hits", [])
+            candidates: list[RawJobCandidate] = []
+            for item in comments:
+                text = str(item.get("comment_text") or "")
+                if not _matches_role_keywords(text, query):
+                    continue
+                first_line = text.split("<p>")[0].replace("&#x27;", "'")
+                parts = [p.strip() for p in first_line.split("|")]
+                company = parts[0][:120] if parts else "HN Startup"
+                role = parts[1][:180] if len(parts) > 1 else "AI / Data Engineer (HN Who is Hiring)"
+                loc = parts[2][:120] if len(parts) > 2 else "Startup / Check Posting"
+                oid = str(item.get("objectID") or "")
+                hn_url = f"https://news.ycombinator.com/item?id={oid}"
+                candidates.append(
+                    RawJobCandidate(
+                        source_key=self.source_key,
+                        external_id=oid,
+                        source_url=hn_url,
+                        apply_url=hn_url,
+                        title=role,
+                        employer_name=company,
+                        location_raw=loc,
+                        description_html_or_text=text,
+                        posted_at=_parse_iso_dt(item.get("created_at")),
+                        attribution_text="Hacker News Who Is Hiring",
+                    )
+                )
+            return AdapterResult(
+                source_key=self.source_key,
+                status="success",
+                candidates=candidates[: query.max_per_source],
+                http_status=c_status,
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+            )
+        except Exception as exc:
+            return AdapterResult(
+                source_key=self.source_key,
+                status="failed",
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+                error_message=str(exc),
+            )
+
+
+class OptionalKeyedAdapter:
+    """Gated adapter template for optional keyed providers (Adzuna, Exa, Brave, JSearch, TheirStack)."""
+
+    def __init__(self, source_key: str, settings: Settings | None = None) -> None:
+        self.source_key = source_key
+        self.settings = settings or get_settings()
+
+    async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
+        t0 = time.perf_counter()
+        flags = self.settings.capability_flags()
+        if not flags.get(self.source_key, False):
+            return AdapterResult(
+                source_key=self.source_key,
+                status="blocked_auth",
+                duration_ms=int((time.perf_counter() - t0) * 1000),
+                error_message=f"Credentials missing for {self.source_key}; add key in .env to enable.",
+            )
+
+        if self.source_key == "adzuna":
+            try:
+                q_str = " ".join(query.target_roles[:2]) or "Data Scientist"
+                status_code, final_url, raw, _ = await safe_fetch_bytes(
+                    client,
+                    "https://api.adzuna.com/v1/api/jobs/in/search/1",
+                    params={
+                        "app_id": self.settings.adzuna_app_id,
+                        "app_key": self.settings.adzuna_app_key,
+                        "what": q_str,
+                        "results_per_page": min(25, query.max_per_source),
+                    },
+                    timeout=15.0,
+                )
+                if status_code >= 400:
+                    return AdapterResult(
+                        source_key=self.source_key,
+                        status="failed",
+                        http_status=status_code,
+                        duration_ms=int((time.perf_counter() - t0) * 1000),
+                        error_message=f"Adzuna HTTP {status_code}",
+                    )
+                data = json.loads(raw.decode("utf-8", errors="replace"))
+                candidates = [
+                    RawJobCandidate(
+                        source_key=self.source_key,
+                        external_id=str(item.get("id")),
+                        source_url=str(item.get("redirect_url") or final_url),
+                        apply_url=str(item.get("redirect_url") or final_url),
+                        title=str(item.get("title") or ""),
+                        employer_name=str((item.get("company") or {}).get("display_name") or "Unknown"),
+                        location_raw=str((item.get("location") or {}).get("display_name") or "India"),
+                        countries=["in"],
+                        description_html_or_text=str(item.get("description") or ""),
+                        salary_min=item.get("salary_min"),
+                        salary_max=item.get("salary_max"),
+                        salary_currency="INR" if item.get("salary_min") else "",
+                        salary_period="annual" if item.get("salary_min") else "",
+                        posted_at=_parse_iso_dt(item.get("created")),
+                        attribution_text="Adzuna India API",
+                    )
+                    for item in data.get("results", [])
+                ]
+                return AdapterResult(
+                    source_key=self.source_key,
+                    status="success",
+                    candidates=candidates,
+                    http_status=status_code,
+                    duration_ms=int((time.perf_counter() - t0) * 1000),
+                )
+            except Exception as exc:
+                return AdapterResult(
+                    source_key=self.source_key,
+                    status="failed",
+                    duration_ms=int((time.perf_counter() - t0) * 1000),
+                    error_message=str(exc),
+                )
+
+        # Keyed search adapters (Exa, Brave, JSearch, TheirStack) remain safe & budget-gated
+        return AdapterResult(
+            source_key=self.source_key,
+            status="blocked_auth",
+            duration_ms=int((time.perf_counter() - t0) * 1000),
+            error_message=f"Optional paid provider {self.source_key} requires explicit user spend approval > $0.00.",
+        )
+
+
+def build_adapter_registry(settings: Settings | None = None) -> dict[str, DiscoveryAdapter]:
+    cfg = settings or get_settings()
+    return {
+        "freehire": FreehireIndiaAdapter(),
+        "himalayas": HimalayasAdapter(),
+        "remotive": RemotiveAdapter(),
+        "jobicy": JobicyAdapter(),
+        "remoteok": RemoteOKAdapter(),
+        "workingnomads": WorkingNomadsAdapter(),
+        "weworkremotely": WeWorkRemotelyRSSAdapter(),
+        "arbeitnow": ArbeitnowAdapter(),
+        "greenhouse_direct": GreenhouseDirectAdapter(),
+        "lever_direct": LeverDirectAdapter(),
+        "ashby_direct": AshbyDirectAdapter(),
+        "smartrecruiters_direct": SmartRecruitersDirectAdapter(),
+        "hn_hiring": HNHiringAdapter(),
+        "adzuna": OptionalKeyedAdapter("adzuna", cfg),
+        "exa": OptionalKeyedAdapter("exa", cfg),
+        "brave_search": OptionalKeyedAdapter("brave_search", cfg),
+        "jsearch": OptionalKeyedAdapter("jsearch", cfg),
+        "theirstack": OptionalKeyedAdapter("theirstack", cfg),
+    }

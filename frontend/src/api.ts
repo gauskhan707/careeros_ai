@@ -62,4 +62,20 @@ export const api = {
     });
     return request<{ total: number; items: JobItem[] }>(`/api/jobs?${qs.toString()}`);
   },
+  listSources: () => request<Array<Record<string, unknown>>>('/api/discovery/sources'),
+  runDiscovery: (sourceKeys?: string[], maxPerSource = 12) =>
+    request<{ task_run_id: number; status: string; summary: Record<string, unknown> }>(
+      '/api/discovery/run',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source_keys: sourceKeys || null, max_per_source: maxPerSource }),
+      },
+    ),
+  inspectUrl: (payload: Record<string, string>) =>
+    request<Record<string, unknown>>('/api/discovery/inspect-url', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
 };

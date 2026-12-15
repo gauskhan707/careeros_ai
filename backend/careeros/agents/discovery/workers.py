@@ -1,0 +1,543 @@
+"""Specialized discovery workers: source registry seeding, employer intel, deep URL inspect, and quarantined source discovery."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+from bs4 import BeautifulSoup
+from sqlalchemy.orm import Session
+
+from careeros.agents.discovery.normalizer import (
+    RawJobCandidate,
+    normalize_candidate,
+    normalize_employer_slug,
+)
+from careeros.config import get_settings
+from careeros.db.models import Employer, Source, utcnow
+from careeros.security.sanitizer import sanitize_untrusted_text
+from careeros.security.url_guard import UnsafeURLError, safe_fetch_bytes
+from careeros.services.audit_service import log_audit_event
+
+DEFAULT_SOURCES_CATALOG: list[dict[str, Any]] = [
+    {
+        "name": "Freehire (India & Global Direct Career Index)",
+        "adapter_key": "freehire",
+        "category": "india_portal",
+        "base_url": "https://freehire.me/api/v1/jobs/search",
+        "regions_json": ["IN", "GLOBAL"],
+        "capabilities_json": ["india_jobs", "search_q", "country_filter", "direct_career_links"],
+        "access_method": "public_api",
+        "status": "active",
+        "requires_credentials": False,
+        "cost_per_call_usd": 0.0,
+        "rate_limit_rpm": 30,
+        "attribution_required": True,
+        "terms_notes": "MIT open-source aggregator (strelov1/freehire); aggregates hirist/jibe/ATS feeds via public JSON API.",
+    },
+    {
+        "name": "Himalayas Remote Jobs",
+        "adapter_key": "himalayas",
+        "category": "remote_board",
+        "base_url": "https://himalayas.app/jobs/api/search",
+        "regions_json": ["GLOBAL", "IN"],
+        "capabilities_json": ["remote_jobs", "location_restrictions", "timezone_restrictions"],
+        "access_method": "public_api",
+        "status": "active",
+        "requires_credentials": False,
+        "cost_per_call_usd": 0.0,
+        "rate_limit_rpm": 20,
+        "attribution_required": True,
+        "terms_notes": "Public JSON API without auth; structured locationRestrictions & timezoneRestrictions.",
+    },
+    {
+        "name": "Remotive Remote Jobs",
+        "adapter_key": "remotive",
+        "category": "remote_board",
+        "base_url": "https://remotive.com/api/remote-jobs",
+        "regions_json": ["GLOBAL", "IN"],
+        "capabilities_json": ["remote_jobs", "data_category"],
+        "access_method": "public_api",
+        "status": "active",
+        "requires_credentials": False,
+        "cost_per_call_usd": 0.0,
+        "rate_limit_rpm": 2,
+        "attribution_required": True,
+        "terms_notes": "Must link back and credit Remotive; <= 4 runs/day, never > 2 req/min; no third-party board republication.",
+    },
+    {
+        "name": "Jobicy Remote Jobs v2",
+        "adapter_key": "jobicy",
+        "category": "remote_board",
+        "base_url": "https://jobicy.com/api/v2/remote-jobs",
+        "regions_json": ["GLOBAL", "APAC"],
+        "capabilities_json": ["remote_jobs", "geo_tag"],
+        "access_method": "public_api",
+        "status": "active",
+        "requires_credentials": False,
+        "cost_per_call_usd": 0.0,
+        "rate_limit_rpm": 15,
+        "attribution_required": True,
+        "terms_notes": "Credit Jobicy and link to original URL; verify jobGeo explicitly.",
+    },
+    {
+        "name": "Remote OK Feed",
+        "adapter_key": "remoteok",
+        "category": "remote_board",
+        "base_url": "https://remoteok.com/api",
+        "regions_json": ["GLOBAL"],
+        "capabilities_json": ["remote_jobs", "tags"],
+        "access_method": "public_api",
+        "status": "active",
+        "requires_credentials": False,
+        "cost_per_call_usd": 0.0,
+        "rate_limit_rpm": 6,
+        "attribution_required": True,
+        "terms_notes": "Must display followed link back and mention Remote OK; do not use Remote OK logo.",
+    },
+    {
+        "name": "Working Nomads Feed",
+        "adapter_key": "workingnomads",
+        "category": "remote_board",
+        "base_url": "https://www.workingnomads.com/api/exposed_jobs/",
+        "regions_json": ["GLOBAL"],
+        "capabilities_json": ["remote_jobs"],
+        "access_method": "public_api",
+        "status": "active",
+        "requires_credentials": False,
+        "cost_per_call_usd": 0.0,
+        "rate_limit_rpm": 10,
+        "attribution_required": True,
+        "terms_notes": "Public exposed JSON feed; cache and link back.",
+    },
+    {
+        "name": "We Work Remotely RSS",
+        "adapter_key": "weworkremotely",
+        "category": "remote_board",
+        "base_url": "https://weworkremotely.com/remote-jobs.rss",
+        "regions_json": ["GLOBAL"],
+        "capabilities_json": ["remote_jobs", "rss"],
+        "access_method": "rss",
+        "status": "active",
+        "requires_credentials": False,
+        "cost_per_call_usd": 0.0,
+        "rate_limit_rpm": 10,
+        "attribution_required": True,
+        "terms_notes": "Public RSS parsed with defusedxml.",
+    },
+    {
+        "name": "Arbeitnow (EU Relocation & Visa)",
+        "adapter_key": "arbeitnow",
+        "category": "international_portal",
+        "base_url": "https://www.arbeitnow.com/api/job-board-api",
+        "regions_json": ["EU", "DE"],
+        "capabilities_json": ["relocation_jobs", "visa_sponsorship"],
+        "access_method": "public_api",
+        "status": "active",
+        "requires_credentials": False,
+        "cost_per_call_usd": 0.0,
+        "rate_limit_rpm": 20,
+        "attribution_required": True,
+        "terms_notes": "Public job board API; tagged Tier 9 EU relocation unless India-remote verified.",
+    },
+    {
+        "name": "Greenhouse Direct Employer Boards",
+        "adapter_key": "greenhouse_direct",
+        "category": "ats_direct",
+        "base_url": "https://boards-api.greenhouse.io/v1/boards",
+        "regions_json": ["IN", "GLOBAL"],
+        "capabilities_json": ["direct_ats", "requisition_ids", "verified_open"],
+        "access_method": "public_api",
+        "status": "active",
+        "requires_credentials": False,
+        "cost_per_call_usd": 0.0,
+        "rate_limit_rpm": 40,
+        "attribution_required": False,
+        "terms_notes": "Official Greenhouse public Job Board JSON API (read-only discovery; application requires separate approval).",
+    },
+    {
+        "name": "Lever Direct Employer Boards",
+        "adapter_key": "lever_direct",
+        "category": "ats_direct",
+        "base_url": "https://api.lever.co/v0/postings",
+        "regions_json": ["IN", "GLOBAL"],
+        "capabilities_json": ["direct_ats", "verified_open"],
+        "access_method": "public_api",
+        "status": "active",
+        "requires_credentials": False,
+        "cost_per_call_usd": 0.0,
+        "rate_limit_rpm": 40,
+        "attribution_required": False,
+        "terms_notes": "Official Lever public Postings JSON API (Meesho, CRED, Paytm, Palantir).",
+    },
+    {
+        "name": "Ashby Direct Employer Boards",
+        "adapter_key": "ashby_direct",
+        "category": "ats_direct",
+        "base_url": "https://api.ashbyhq.com/posting-api/job-board",
+        "regions_json": ["IN", "GLOBAL"],
+        "capabilities_json": ["direct_ats", "ai_startups", "verified_open"],
+        "access_method": "public_api",
+        "status": "active",
+        "requires_credentials": False,
+        "cost_per_call_usd": 0.0,
+        "rate_limit_rpm": 40,
+        "attribution_required": False,
+        "terms_notes": "Official Ashby public Job Board API (Sarvam AI, ElevenLabs, Perplexity, Cohere).",
+    },
+    {
+        "name": "SmartRecruiters India Boards",
+        "adapter_key": "smartrecruiters_direct",
+        "category": "ats_direct",
+        "base_url": "https://api.smartrecruiters.com/v1/companies",
+        "regions_json": ["IN"],
+        "capabilities_json": ["direct_ats", "country_in_filter", "verified_open"],
+        "access_method": "public_api",
+        "status": "active",
+        "requires_credentials": False,
+        "cost_per_call_usd": 0.0,
+        "rate_limit_rpm": 30,
+        "attribution_required": False,
+        "terms_notes": "Official SmartRecruiters public Posting API with country=in filter.",
+    },
+    {
+        "name": "Hacker News Who Is Hiring (Algolia)",
+        "adapter_key": "hn_hiring",
+        "category": "deep_research",
+        "base_url": "https://hn.algolia.com/api/v1/search_by_date",
+        "regions_json": ["GLOBAL", "STARTUP"],
+        "capabilities_json": ["startup_signals", "remote_startups"],
+        "access_method": "public_api",
+        "status": "active",
+        "requires_credentials": False,
+        "cost_per_call_usd": 0.0,
+        "rate_limit_rpm": 30,
+        "attribution_required": True,
+        "terms_notes": "Public Algolia HN Search API; eligibility marked unknown unless stated.",
+    },
+    # Optional Keyed Providers (Disabled until user adds keys / budget)
+    {
+        "name": "Adzuna India API (Keyed)",
+        "adapter_key": "adzuna",
+        "category": "india_portal",
+        "base_url": "https://api.adzuna.com/v1/api/jobs/in/search/1",
+        "regions_json": ["IN"],
+        "capabilities_json": ["india_jobs", "salary_histograms"],
+        "access_method": "keyed_api",
+        "status": "disabled",
+        "requires_credentials": True,
+        "cost_per_call_usd": 0.0,
+        "rate_limit_rpm": 25,
+        "attribution_required": True,
+        "terms_notes": "Free personal eval key (ADZUNA_APP_ID + ADZUNA_APP_KEY); disabled until configured.",
+    },
+    {
+        "name": "Exa Deep Web Search (Keyed)",
+        "adapter_key": "exa",
+        "category": "deep_research",
+        "base_url": "https://api.exa.ai/search",
+        "regions_json": ["GLOBAL", "IN"],
+        "capabilities_json": ["deep_web_discovery", "company_research"],
+        "access_method": "keyed_api",
+        "status": "disabled",
+        "requires_credentials": True,
+        "cost_per_call_usd": 0.004,
+        "rate_limit_rpm": 60,
+        "attribution_required": False,
+        "terms_notes": "$10/mo free starter credits; disabled until EXA_API_KEY and budget > $0 set.",
+    },
+    {
+        "name": "Brave Search API (Keyed)",
+        "adapter_key": "brave_search",
+        "category": "web_search",
+        "base_url": "https://api.search.brave.com/res/v1/web/search",
+        "regions_json": ["GLOBAL", "IN"],
+        "capabilities_json": ["web_search"],
+        "access_method": "keyed_api",
+        "status": "disabled",
+        "requires_credentials": True,
+        "cost_per_call_usd": 0.005,
+        "rate_limit_rpm": 20,
+        "attribution_required": False,
+        "terms_notes": "Requires credit card at sign-up for $5/mo credit; disabled until BRAVE_SEARCH_API_KEY set.",
+    },
+    {
+        "name": "JSearch API (Keyed)",
+        "adapter_key": "jsearch",
+        "category": "india_portal",
+        "base_url": "https://jsearch.p.rapidapi.com/search",
+        "regions_json": ["IN", "GLOBAL"],
+        "capabilities_json": ["google_for_jobs_wrapper"],
+        "access_method": "keyed_api",
+        "status": "disabled",
+        "requires_credentials": True,
+        "cost_per_call_usd": 0.01,
+        "rate_limit_rpm": 10,
+        "attribution_required": False,
+        "terms_notes": "RapidAPI trial ~200 req/mo; disabled until JSEARCH_API_KEY set.",
+    },
+    {
+        "name": "TheirStack API (Keyed)",
+        "adapter_key": "theirstack",
+        "category": "international_portal",
+        "base_url": "https://api.theirstack.com/v1/jobs/search",
+        "regions_json": ["IN", "GLOBAL"],
+        "capabilities_json": ["technographics", "ats_index"],
+        "access_method": "keyed_api",
+        "status": "disabled",
+        "requires_credentials": True,
+        "cost_per_call_usd": 0.013,
+        "rate_limit_rpm": 20,
+        "attribution_required": False,
+        "terms_notes": "Paid credit API ($19/mo+); disabled until THEIRSTACK_API_KEY set.",
+    },
+    # Policy-Disabled Restricted Portals (No unsupported scraping / anti-bot bypass)
+    {
+        "name": "Restricted India & Global Portals (Naukri / LinkedIn / Indeed / Internshala / Unstop)",
+        "adapter_key": "restricted_portals_policy",
+        "category": "india_portal",
+        "base_url": "https://www.naukri.com",
+        "regions_json": ["IN"],
+        "capabilities_json": ["manual_url_import_only"],
+        "access_method": "disabled_restricted",
+        "status": "disabled",
+        "requires_credentials": False,
+        "cost_per_call_usd": 0.0,
+        "rate_limit_rpm": 0,
+        "attribution_required": True,
+        "terms_notes": "Automated scraping disabled by CareerOS compliance policy (WAF/ToS/no open search API). Paste individual URLs via Manual URL Inspector instead.",
+    },
+]
+
+
+def ensure_default_sources(db: Session) -> list[Source]:
+    """Ensure canonical source registry entries exist with accurate credential flags."""
+    settings = get_settings()
+    flags = settings.capability_flags()
+    rows: list[Source] = []
+    for entry in DEFAULT_SOURCES_CATALOG:
+        key = entry["adapter_key"]
+        existing = db.query(Source).filter(Source.adapter_key == key).first()
+        creds_ok = True if not entry["requires_credentials"] else bool(flags.get(key, False))
+        if existing is None:
+            src = Source(
+                name=entry["name"],
+                adapter_key=key,
+                category=entry["category"],
+                base_url=entry["base_url"],
+                regions_json=entry["regions_json"],
+                capabilities_json=entry["capabilities_json"],
+                access_method=entry["access_method"],
+                status="active" if (entry["requires_credentials"] and creds_ok) else entry["status"],
+                requires_credentials=entry["requires_credentials"],
+                credentials_configured=creds_ok,
+                cost_per_call_usd=entry["cost_per_call_usd"],
+                rate_limit_rpm=entry["rate_limit_rpm"],
+                attribution_required=entry["attribution_required"],
+                terms_notes=entry["terms_notes"],
+                approved_by_user=True,
+            )
+            db.add(src)
+            rows.append(src)
+        else:
+            existing.credentials_configured = creds_ok
+            rows.append(existing)
+    db.commit()
+    return db.query(Source).order_by(Source.id.asc()).all()
+
+
+def enrich_employer_from_candidate(db: Session, cand: RawJobCandidate) -> Employer:
+    """Worker 5: Maintain normalized Employer profiles with ATS & India presence intelligence."""
+    slug = normalize_employer_slug(cand.employer_name)
+    emp = db.query(Employer).filter(Employer.normalized_slug == slug).first()
+
+    ats_platform = ""
+    ats_slug = ""
+    url_low = (cand.apply_url or cand.source_url or "").lower()
+    if "greenhouse.io/" in url_low:
+        ats_platform = "greenhouse"
+    elif "lever.co/" in url_low:
+        ats_platform = "lever"
+    elif "ashbyhq.com/" in url_low:
+        ats_platform = "ashby"
+    elif "smartrecruiters.com/" in url_low:
+        ats_platform = "smartrecruiters"
+
+    india_present = (
+        "in" in [c.lower() for c in cand.countries]
+        or any(
+            k in cand.location_raw.lower()
+            for k in ("india", "mumbai", "pune", "hyderabad", "bangalore", "bengaluru", "delhi", "noida", "gurgaon", "gurugram")
+        )
+    )
+
+    if emp is None:
+        emp = Employer(
+            canonical_name=cand.employer_name.strip()[:240] or "Unknown Employer",
+            normalized_slug=slug,
+            ats_platform=ats_platform,
+            ats_slug=ats_slug,
+            india_presence=True if india_present else None,
+            intel_json={"observed_sources": [cand.source_key]},
+        )
+        db.add(emp)
+        db.flush()
+    else:
+        if ats_platform and not emp.ats_platform:
+            emp.ats_platform = ats_platform
+        if india_present:
+            emp.india_presence = True
+        sources_seen = set((emp.intel_json or {}).get("observed_sources", []))
+        sources_seen.add(cand.source_key)
+        emp.intel_json = {**(emp.intel_json or {}), "observed_sources": sorted(sources_seen)}
+    return emp
+
+
+def discover_new_sources_quarantined(db: Session, candidates: list[RawJobCandidate]) -> list[str]:
+    """Worker 7: Register newly spotted external career/ATS domains into quarantined state for human approval."""
+    known_hosts = {urlparse(s.base_url).netloc.lower() for s in db.query(Source).all()}
+    known_hosts.update({"freehire.me", "himalayas.app", "remotive.com", "jobicy.com", "remoteok.com", "www.workingnomads.com", "weworkremotely.com", "www.arbeitnow.com", "boards-api.greenhouse.io", "job-boards.greenhouse.io", "boards.greenhouse.io", "jobs.lever.co", "api.lever.co", "jobs.ashbyhq.com", "api.ashbyhq.com", "jobs.smartrecruiters.com", "api.smartrecruiters.com", "news.ycombinator.com", "demo.careeros.invalid"})
+
+    newly_quarantined: list[str] = []
+    for cand in candidates:
+        for url in (cand.source_url, cand.apply_url):
+            if not url:
+                continue
+            parsed = urlparse(url)
+            host = parsed.netloc.lower()
+            if not host or host in known_hosts:
+                continue
+            # Look for direct ATS / career subdomains worth reviewing
+            if any(marker in host for marker in ("careers.", "jobs.", "apply.", "workable.com", "myworkdayjobs.com", "recruitee.com")):
+                adapter_key = f"discovered_{re.sub(r'[^a-z0-9]+', '_', host)[:50]}"
+                if not db.query(Source).filter(Source.adapter_key == adapter_key).first():
+                    src = Source(
+                        name=f"Discovered Domain ({host})",
+                        adapter_key=adapter_key,
+                        category="discovered",
+                        base_url=f"{parsed.scheme}://{host}",
+                        regions_json=["UNKNOWN"],
+                        capabilities_json=["quarantined_candidate"],
+                        access_method="quarantined",
+                        status="quarantined",
+                        requires_credentials=False,
+                        credentials_configured=False,
+                        cost_per_call_usd=0.0,
+                        rate_limit_rpm=5,
+                        attribution_required=True,
+                        terms_notes="Auto-discovered career domain held in quarantine pending SSRF/ToS verification and explicit user approval.",
+                        approved_by_user=False,
+                    )
+                    db.add(src)
+                    newly_quarantined.append(host)
+                    known_hosts.add(host)
+    if newly_quarantined:
+        db.commit()
+        log_audit_event(
+            db,
+            event_type="source_discovered_quarantined",
+            actor="agent1_discovery",
+            action="discover_new_sources",
+            outcome="info",
+            details={"quarantined_hosts": newly_quarantined[:10]},
+        )
+    return newly_quarantined
+
+
+async def inspect_public_job_url(
+    db: Session,
+    *,
+    url: str,
+    title_override: str = "",
+    employer_override: str = "",
+    location_override: str = "",
+    manual_description: str = "",
+) -> dict[str, Any]:
+    """Worker 6 + 8: Safely fetch a single public job URL (or use pasted JD if site blocks bots) and verify status."""
+    settings = get_settings()
+    fetched_status: int | None = None
+    final_url = url
+    extracted_title = title_override
+    extracted_desc = manual_description
+    fetch_error = ""
+
+    if not manual_description.strip():
+        try:
+            async with httpx.AsyncClient() as client:
+                fetched_status, final_url, raw, _ = await safe_fetch_bytes(client, url, timeout=12.0)
+            if fetched_status < 400:
+                html_text = raw.decode("utf-8", errors="replace")
+                soup = BeautifulSoup(html_text, "html.parser")
+                if not extracted_title and soup.title and soup.title.string:
+                    extracted_title = soup.title.string.strip()[:220]
+                extracted_desc = sanitize_untrusted_text(html_text).clean_text
+            else:
+                fetch_error = f"HTTP {fetched_status} returned (site may restrict automated fetches; paste JD manually if needed)."
+        except (UnsafeURLError, httpx.HTTPError) as exc:
+            fetch_error = str(exc)
+
+    if not extracted_desc and fetch_error:
+        return {
+            "ok": False,
+            "url": url,
+            "http_status": fetched_status,
+            "verification_status": "unknown",
+            "error": fetch_error,
+        }
+
+    host = urlparse(final_url).netloc or "Manual URL"
+    cand = RawJobCandidate(
+        source_key="manual_url_inspector",
+        external_id=final_url,
+        source_url=final_url,
+        apply_url=final_url,
+        title=extracted_title or "Inspected Job Posting",
+        employer_name=employer_override or host,
+        location_raw=location_override,
+        description_html_or_text=extracted_desc,
+        is_direct_ats=(fetched_status == 200 and not fetch_error),
+        attribution_text="Manual URL Inspector",
+    )
+    norm = normalize_candidate(cand)
+    # Note: HTTP 200 alone never guarantees open if explicit closed markers appear (handled by normalize_candidate)
+    if fetched_status is None and manual_description:
+        norm.verification_status = "unknown"
+
+    # Persist into manual source entry
+    manual_src = db.query(Source).filter(Source.adapter_key == "manual_url_inspector").first()
+    if manual_src is None:
+        manual_src = Source(
+            name="Manual URL & JD Inspector",
+            adapter_key="manual_url_inspector",
+            category="deep_research",
+            base_url="https://localhost/manual",
+            regions_json=["IN", "GLOBAL"],
+            capabilities_json=["manual_url_import"],
+            access_method="public_api",
+            status="active",
+            requires_credentials=False,
+            credentials_configured=True,
+            approved_by_user=True,
+            last_successful_run_at=utcnow(),
+        )
+        db.add(manual_src)
+        db.flush()
+
+    from careeros.agents.discovery.persistence import upsert_normalized_job
+
+    job, created = upsert_normalized_job(db, source=manual_src, provider_run_id=None, cand=cand, norm=norm)
+    db.commit()
+    return {
+        "ok": True,
+        "created": created,
+        "job_id": job.id,
+        "canonical_title": job.canonical_title,
+        "geo_tier": job.geo_tier,
+        "remote_scope": job.remote_scope,
+        "verification_status": job.verification_status,
+        "injection_flags": job.injection_flags_json,
+        "http_status": fetched_status,
+        "data_dir_mode": settings.careeros_env,
+    }

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Briefcase, Compass, Menu, Settings, Shield, UserCheck, X } from 'lucide-react';
+import { Briefcase, Compass, Menu, Radar, Settings, Shield, UserCheck, X } from 'lucide-react';
 import { api } from './api';
+import { DiscoverySources } from './components/DiscoverySources';
 import { OpportunityFeed } from './components/OpportunityFeed';
 import { ProfileOnboarding } from './components/ProfileOnboarding';
 import { SystemSettings } from './components/SystemSettings';
 import type { JobItem, ProfileData, SystemStatus } from './types';
 
-type Tab = 'feed' | 'profile' | 'settings';
+type Tab = 'feed' | 'discovery' | 'profile' | 'settings';
 
 export function App() {
   const [tab, setTab] = useState<Tab>('profile');
@@ -14,6 +15,7 @@ export function App() {
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [jobs, setJobs] = useState<JobItem[]>([]);
+  const [sources, setSources] = useState<Array<Record<string, unknown>>>([]);
   const [auditEvents, setAuditEvents] = useState<Array<Record<string, unknown>>>([]);
   const [includeDemo, setIncludeDemo] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
@@ -24,15 +26,17 @@ export function App() {
     setLoading(true);
     setError('');
     try {
-      const [st, prof, jobResp, audits] = await Promise.all([
+      const [st, prof, jobResp, srcs, audits] = await Promise.all([
         api.getStatus(),
         api.getProfile(),
         api.listJobs({ include_demo: includeDemo, q: searchQuery || undefined }),
+        api.listSources(),
         api.getAudit(),
       ]);
       setStatus(st);
       setProfile(prof);
       setJobs(jobResp.items);
+      setSources(srcs);
       setAuditEvents(audits);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to connect to CareerOS API');
@@ -47,6 +51,7 @@ export function App() {
 
   const navItems: Array<{ id: Tab; label: string; icon: typeof Briefcase }> = [
     { id: 'feed', label: 'Opportunity Feed', icon: Compass },
+    { id: 'discovery', label: 'Sources & Discovery', icon: Radar },
     { id: 'profile', label: 'Career Profile', icon: UserCheck },
     { id: 'settings', label: 'Security & Ops', icon: Settings },
   ];
@@ -152,6 +157,8 @@ export function App() {
               onRefresh={loadAll}
             />
           )}
+
+          {tab === 'discovery' && <DiscoverySources sources={sources} onDiscoveryCompleted={loadAll} />}
 
           {tab === 'settings' && <SystemSettings status={status} auditEvents={auditEvents} />}
         </main>

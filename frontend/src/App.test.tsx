@@ -81,6 +81,9 @@ describe('CareerOS App shell', () => {
       if (url.includes('/api/jobs')) {
         return new Response(JSON.stringify({ total: 0, items: [] }), { status: 200 });
       }
+      if (url.includes('/api/discovery/sources')) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
       return new Response(JSON.stringify([]), { status: 200 });
     });
 
