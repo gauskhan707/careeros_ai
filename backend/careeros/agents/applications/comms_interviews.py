@@ -178,10 +178,10 @@ def schedule_interview_with_prep(
         meeting_link=meeting_link,
         prep_brief_json=prep_brief,
         mock_questions_json=mock_qs,
-        status="scheduled",
+        status="scheduled" if scheduled_at else "prep",
     )
     db.add(iv)
-    if app.status in {"prepared", "approved", "submitted", "awaiting"}:
+    if scheduled_at and app.status in {"submitted", "awaiting"}:
         app.status = "interview"
     db.commit()
     db.refresh(iv)

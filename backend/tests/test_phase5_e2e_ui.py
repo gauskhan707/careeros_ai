@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import json
 import re
 import socket
 import subprocess
@@ -130,6 +131,37 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
             page.get_by_role("button", name="Close navigation").wait_for()
             page.screenshot(path=str(SCREENSHOT_DIR / "ui_mobile_drawer.png"))
 
+            page.get_by_role("button",name="Close navigation").click()
+            axe = ROOT_DIR / "frontend/node_modules/axe-core/axe.min.js"
+            page.add_script_tag(path=str(axe))
+            violations={}
+            for width,height,mode in [(1440,900,"desktop"),(390,844,"mobile")]:
+                page.set_viewport_size({"width":width,"height":height})
+                for i,key in enumerate(("briefing","feed","applications","comms","discovery","profile","settings")):
+                    if mode=="mobile":
+                        menu_btn.click()
+                    page.locator(".nav-btn").nth(i).click()
+                    page.locator("main .card").first.wait_for()
+                    page.evaluate("window.scrollTo(0,0)")
+                    page.wait_for_timeout(320)
+                    page.screenshot(path=str(SCREENSHOT_DIR/f"{mode}_{key}.png"),full_page=True)
+                    errors=page.evaluate("""async () => {
+                       const report = await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});
+                       return report.violations.map(v=>[v.id,v.nodes.map(n=>n.target).slice(0,4)])
+                    }""")
+                    overflow=page.evaluate("document.documentElement.scrollWidth-window.innerWidth")
+                    if overflow>1:
+                        errors.append(["overflow",overflow])
+                    if errors:
+                        violations[mode+"_"+key]=errors
+            (SCREENSHOT_DIR/"accessibility.json").write_text(json.dumps(violations,indent=2),encoding="utf8")
+            if os.getenv("CAREEROS_LIGHTHOUSE")=="1":
+                node_file=ROOT_DIR/"frontend/node_modules/lighthouse/cli/index.js"
+                subprocess.run(["node",str(node_file),base_url,"--quiet","--output=json",
+                    "--output-path="+str(SCREENSHOT_DIR/"lighthouse.json"),
+                    "--only-categories=accessibility,performance,best-practices","--chrome-flags=--headless --disable-extensions"],
+                    check=True,timeout=120)
+            assert violations=={},violations
             assert console_errors == [], f"Unexpected browser console errors: {console_errors}"
             browser.close()
     finally:

@@ -4,15 +4,22 @@ import { api } from '../api';
 import type { SystemStatus } from '../types';
 
 interface Props {
+  profile:import("../types").ProfileData|null; onRefresh:()=>Promise<void>;
   status: SystemStatus | null;
   auditEvents: Array<Record<string, unknown>>;
 }
 
-export const SystemSettings: React.FC<Props> = ({ status, auditEvents }) => {
+export const SystemSettings: React.FC<Props> = ({ status, auditEvents,profile,onRefresh }) => {
   const [opsMsg, setOpsMsg] = useState('');
   const [opsErr, setOpsErr] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const [scheduler,setScheduler]=useState<Record<string,unknown>>({})
+  React.useEffect(()=>{api.getSchedulerStatus().then(setScheduler).catch(e=>setOpsErr(String(e)))},[profile])
+  const toggle=async(enabled:boolean,notifications:boolean)=>{
+    setBusy(true)
+    try{await api.configureScheduler(enabled,notifications);await onRefresh()}catch(e){setOpsErr(String(e))}finally{setBusy(false)}
+  }
   if (!status) {
     return <div className="card">Loading system settings...</div>;
   }
@@ -39,13 +46,13 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents }) => {
 
   const handleRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || !window.confirm('Replace profile facts and answers with this snapshot? You will need to confirm the restored facts.')) return;
     setBusy(true);
     setOpsErr('');
     try {
       const text = await file.text();
       const parsed = JSON.parse(text) as Record<string, unknown>;
-      const res = await api.restoreBackup(parsed);
+      const res = await api.restoreBackup(parsed); await onRefresh();
       setOpsMsg(`Restored profile #${String(res.profile_id)} (${String(res.evidence_count)} evidence entries).`);
     } catch (err) {
       setOpsErr(err instanceof Error ? err.message : 'Invalid backup JSON file');
@@ -58,7 +65,7 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents }) => {
     setBusy(true);
     setOpsErr('');
     try {
-      const res = await api.runDailyWindow();
+      const res = await api.runDailyWindow(); await onRefresh();
       setOpsMsg(`Daily window executed: briefing #${String(res.briefing_id)} (${String(res.briefing_status)}).`);
     } catch (err) {
       setOpsErr(err instanceof Error ? err.message : 'Daily window trigger failed');
@@ -107,15 +114,18 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents }) => {
           </div>
         </div>
         <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <label className="check"><input type="checkbox" checked={Boolean(scheduler.scheduler_running)} disabled={busy} onChange={e=>void toggle(e.target.checked,!!profile?.preferences.notifications_enabled)}/>Daily schedule</label>
+          <label className="check"><input type="checkbox" checked={!!profile?.preferences.notifications_enabled} disabled={busy} onChange={e=>void toggle(Boolean(scheduler.scheduler_running),e.target.checked)}/>In-app alerts</label>
+          <small>{scheduler.next_run_time?'Next discovery · '+String(scheduler.next_run_time):'Schedule stopped'}</small>
           <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void handleRunDailyWindow()}>
             <Play size={14} /> Run Today's Window Now
           </button>
           <button type="button" className="btn" disabled={busy} onClick={() => void handleBackupDownload()}>
-            <Download size={14} /> Export Backup (ZIP + JSON)
+            <Download size={14} /> Export profile backup
           </button>
           <label className="btn" style={{ cursor: 'pointer' }}>
             <Upload size={14} /> Restore Snapshot JSON
-            <input type="file" accept=".json" onChange={handleRestoreFile} style={{ display: 'none' }} disabled={busy} />
+            <input type="file" accept=".json" onChange={handleRestoreFile} className="file-input" disabled={busy} />
           </label>
         </div>
       </section>
@@ -136,7 +146,7 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents }) => {
         {auditEvents.length === 0 ? (
           <p style={{ color: 'var(--text-muted)', margin: 0 }}>No audit events recorded yet.</p>
         ) : (
-          <div style={{ overflowX: 'auto' }}>
+          <div tabIndex={0} aria-label="Audit events" role="region" style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', minWidth: '520px', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
               <thead>
                 <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border)' }}>

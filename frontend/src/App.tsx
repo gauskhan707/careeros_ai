@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import {
   Briefcase,
   Compass,
@@ -52,31 +52,53 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
+  const [page,setPage]=useState(0)
+  const [total,setTotal]=useState(0)
+  const [filters,setFilters]=useState<Record<string,string>>({})
+  const [revision,refresh]=useState(0)
+  const [briefJobs,setBriefJobs]=useState<JobItem[]>([])
+  const [metrics,setMetrics]=useState<Record<string,number>>({})
+  const menu=useRef<HTMLButtonElement>(null)
+  useEffect(()=>{
+    if(!mobileOpen)return
+    document.querySelector<HTMLButtonElement>('.sidebar .btn')?.focus()
+    const close=(e:KeyboardEvent)=>{if(e.key==='Escape'){setMobileOpen(false);menu.current?.focus()}}
+    window.addEventListener('keydown',close)
+    return ()=>window.removeEventListener('keydown',close)
+  },[mobileOpen])
+  useEffect(()=>{
+    if(tab!=='feed') return
+    let active=true
+    setLoading(true)
+    const timer=setTimeout(()=>{
+      api.listJobs({include_demo:includeDemo,q:searchQuery,eligibility:eligibilityFilter,
+        geo_tier:geoTierFilter,work_mode:workModeFilter,sort_by:sortBy,offset:page*15,limit:15,...filters})
+        .then(res=>{if(active){setJobs(res.items);setTotal(res.total)}})
+        .catch(e=>{if(active)setError(e.message)})
+        .finally(()=>{if(active)setLoading(false)})
+    },160)
+    return ()=>{active=false;clearTimeout(timer)}
+  },[tab,revision,includeDemo,searchQuery,eligibilityFilter,geoTierFilter,workModeFilter,sortBy,page,filters])
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const [st, prof, jobResp, apps, comms, srcs, audits, brfs] = await Promise.all([
+      const [st, prof, jobResp, apps, comms, srcs, audits, brfs,metrics] = await Promise.all([
         api.getStatus(),
         api.getProfile(),
-        api.listJobs({
-          include_demo: includeDemo,
-          q: searchQuery || undefined,
-          eligibility: eligibilityFilter || undefined,
-          geo_tier: geoTierFilter ? Number(geoTierFilter) : undefined,
-          work_mode: workModeFilter || undefined,
-          sort_by: sortBy,
-          limit: 100,
-        }),
+        api.listJobs({eligibility:'eligible',limit:5}),
         api.listApplications(),
         api.listCommunications(),
         api.listSources(),
         api.getAudit(),
-        api.getBriefings(),
+        api.getBriefings(),api.getMatchingMetrics(),
       ]);
       setStatus(st);
       setProfile(prof);
-      setJobs(jobResp.items);
+      setBriefJobs(jobResp.items);
+      setMetrics({eligible:jobResp.total,stretch:Number(metrics.stretch_roles||0)})
+      refresh(r=>r+1)
       setApplications(apps);
       setCommunications(comms);
       setSources(srcs);
@@ -87,7 +109,7 @@ export function App() {
     } finally {
       setLoading(false);
     }
-  }, [includeDemo, searchQuery, eligibilityFilter, geoTierFilter, workModeFilter, sortBy]);
+  }, []);
 
   useEffect(() => {
     void loadAll();
@@ -95,7 +117,7 @@ export function App() {
 
   const navItems: Array<{ id: Tab; label: string; icon: typeof Briefcase; count?: number }> = [
     { id: 'briefing', label: 'Daily Briefing', icon: Sparkles },
-    { id: 'feed', label: 'Opportunity Feed', icon: Compass, count: jobs.length },
+    { id: 'feed', label: 'Opportunity Feed', icon: Compass, count: tab==="feed"?total:status?.counts.jobs_canonical },
     { id: 'applications', label: 'Applications & Approvals', icon: FileCheck2, count: applications.length },
     { id: 'comms', label: 'Interviews & Comms', icon: MessageSquareMore, count: communications.length },
     { id: 'discovery', label: 'Sources & Discovery', icon: Radar, count: sources.length },
@@ -105,6 +127,8 @@ export function App() {
 
   return (
     <div className="app-shell">
+      <a href="#workspace" className="skip">Skip to workspace</a>
+      {mobileOpen && <button aria-label="Dismiss menu" className="scrim" onClick={()=>setMobileOpen(false)}/>}
       <aside className={`sidebar ${mobileOpen ? 'open' : ''}`} aria-label="Primary navigation">
         <div className="brand">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -130,11 +154,11 @@ export function App() {
             const Icon = item.icon;
             return (
               <button
-                key={item.id}
+                key={item.id} aria-current={tab===item.id?'page':undefined}
                 type="button"
                 className={`nav-btn ${tab === item.id ? 'active' : ''}`}
                 onClick={() => {
-                  setTab(item.id);
+                  setTab(item.id); window.scrollTo?.(0,0);
                   setMobileOpen(false);
                 }}
               >
@@ -150,7 +174,7 @@ export function App() {
 
         <div className="sidebar-footer">
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 600 }}>
-            <Shield size={15} /> Safe Local Mode
+            <Shield size={15} /> Application safety
           </div>
           <div>Dry-run default: {status?.dry_run_default ? 'Enabled' : 'Disabled'}</div>
           <div>
@@ -159,13 +183,13 @@ export function App() {
         </div>
       </aside>
 
-      <div className="main-area">
+      <div className="main-area" inert={mobileOpen}>
         <header className="topbar">
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <button
               type="button"
               className="btn mobile-menu-btn"
-              aria-label="Open navigation menu"
+              ref={menu} aria-expanded={mobileOpen} aria-label="Open navigation menu"
               onClick={() => setMobileOpen(true)}
             >
               <Menu size={18} />
@@ -178,27 +202,29 @@ export function App() {
             {profile?.source_mode === 'sample_fixture' ? (
               <span className="badge badge-demo">Sample 6M Fixture</span>
             ) : (
-              <span className="badge badge-live">Live Profile</span>
+              <span className="badge badge-live">{profile?.confirmed_by_user_at?'Confirmed profile':'Profile incomplete'}</span>
             )}
-            <span className="badge badge-neutral">IST ({status?.timezone || 'Asia/Kolkata'})</span>
+            <span className="badge badge-neutral">India · IST</span>
           </div>
         </header>
 
-        <main className="content">
+        <main id="workspace" className="content" tabIndex={-1}>
+          {loading && !profile && <div className="loading" role="status">Loading your workspace…</div>}
           {error && (
             <div className="banner banner-error" role="alert">
               <span>{error}</span>
+              {error.includes('authentication token') && <form onSubmit={e=>{e.preventDefault();sessionStorage.setItem('careeros_auth_token',String(new FormData(e.currentTarget).get('token')));void loadAll()}}><input type="password" aria-label="Access token" name="token" required/><button className="btn">Unlock</button></form>}
               <button type="button" className="btn" onClick={() => void loadAll()}>
                 Retry
               </button>
             </div>
           )}
 
-          {tab === 'briefing' && (
+          {tab === 'briefing' && profile && (
             <BriefingView
               status={status}
               profile={profile}
-              jobs={jobs}
+              jobs={briefJobs} metrics={metrics}
               applications={applications}
               briefings={briefings}
               onNavigate={(t) => setTab(t)}
@@ -216,10 +242,10 @@ export function App() {
 
           {tab === 'feed' && (
             <OpportunityFeed
-              jobs={jobs}
+              jobs={jobs} total={total} page={page} setPage={setPage} filters={filters} setFilters={setFilters}
               loading={loading}
               includeDemo={includeDemo}
-              onToggleDemo={setIncludeDemo}
+              onToggleDemo={v=>{setPage(0);setIncludeDemo(v)}}
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
               eligibilityFilter={eligibilityFilter}
@@ -229,7 +255,7 @@ export function App() {
               workModeFilter={workModeFilter}
               onWorkModeFilterChange={setWorkModeFilter}
               sortBy={sortBy}
-              onSortByChange={setSortBy}
+              onSortByChange={v=>{setPage(0);setSortBy(v)}}
               onRefresh={loadAll}
               onShortlisted={loadAll}
             />
@@ -251,7 +277,7 @@ export function App() {
             <ProfileOnboarding profile={profile} onUpdated={setProfile} onReloadAll={loadAll} />
           )}
 
-          {tab === 'settings' && <SystemSettings status={status} auditEvents={auditEvents} />}
+          {tab === 'settings' && <SystemSettings status={status} auditEvents={auditEvents} profile={profile} onRefresh={loadAll} />}
         </main>
       </div>
     </div>

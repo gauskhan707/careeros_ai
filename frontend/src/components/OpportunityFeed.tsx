@@ -12,6 +12,8 @@ import type { JobItem } from '../types';
 
 interface Props {
   jobs: JobItem[];
+  page:number; total:number; setPage:React.Dispatch<React.SetStateAction<number>>;
+  filters:Record<string,string>;setFilters:(value:Record<string,string>)=>void;
   loading: boolean;
   includeDemo: boolean;
   onToggleDemo: (next: boolean) => void;
@@ -42,7 +44,7 @@ const GEO_TIER_LABELS: Record<number, string> = {
 };
 
 export const OpportunityFeed: React.FC<Props> = ({
-  jobs,
+  jobs, total,page,setPage,filters,setFilters,
   loading,
   includeDemo,
   onToggleDemo,
@@ -59,14 +61,17 @@ export const OpportunityFeed: React.FC<Props> = ({
   onRefresh,
   onShortlisted,
 }) => {
-  const [selectedJob, setSelectedJob] = useState<JobItem | null>(null);
+  const [selection,setSelectedJob]=useState<JobItem|null>(null)
+  const selectedJob=jobs.find(job=>job.id===selection?.id)
+  const details=React.useRef<HTMLElement>(null)
+  React.useEffect(()=>{if(selectedJob)details.current?.focus()},[selectedJob?.id])
   const [batchIds, setBatchIds] = useState<number[]>([]);
-  const [page, setPage] = useState(0);
+
   const [actionMsg, setActionMsg] = useState('');
   const pageSize = 15;
 
-  const pagedJobs = jobs.slice(page * pageSize, (page + 1) * pageSize);
-  const totalPages = Math.max(1, Math.ceil(jobs.length / pageSize));
+  const pagedJobs = jobs;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   const toggleBatch = (id: number) => {
     setBatchIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -74,12 +79,12 @@ export const OpportunityFeed: React.FC<Props> = ({
 
   const handleShortlist = async (ids: number[]) => {
     if (ids.length === 0) return;
-    for (const id of ids) {
+    try { for (const id of ids) {
       await api.shortlistJob(id);
     }
     setBatchIds([]);
     setActionMsg(`Shortlisted ${ids.length} role(s) into Applications queue.`);
-    await onShortlisted();
+    await onShortlisted(); }catch(e){setActionMsg(String(e))}
   };
 
   const handleFeedback = async (jobId: number, signal: string) => {
@@ -103,7 +108,7 @@ export const OpportunityFeed: React.FC<Props> = ({
     return (
       <article
         key={job.id}
-        className="card"
+        className="card job-card"
         style={{
           cursor: 'pointer',
           borderColor: selectedJob?.id === job.id ? 'var(--primary)' : undefined,
@@ -146,7 +151,8 @@ export const OpportunityFeed: React.FC<Props> = ({
                   </span>
                 )}
               </div>
-              <h3 style={{ margin: '0 0 2px', fontSize: '1.03rem' }}>{job.canonical_title}</h3>
+              <h3 style={{ margin: '0 0 2px', fontSize: '1.03rem' }}><button className="title-btn" onClick={()=>setSelectedJob(job)}>{job.canonical_title}</button></h3>
+              <small>{job.verification_status.replaceAll('_',' ')} · {job.posted_at?new Date(job.posted_at).toLocaleDateString('en-IN'):'Posting date unknown'} · {job.employment_type.replaceAll('_',' ')}</small>
               <div style={{ fontSize: '0.88rem', color: 'var(--text-muted)', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
                 <span>{job.employer_name}</span>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
@@ -200,7 +206,7 @@ export const OpportunityFeed: React.FC<Props> = ({
       <section className="card">
         <div className="card-header">
           <div>
-            <h2 className="card-title">Opportunity Feed ({jobs.length} matching filters)</h2>
+            <h2 className="card-title">Opportunity Feed ({total} results)</h2>
             <p style={{ margin: '3px 0 0', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
               Default view prioritizes India-first geographic tiers 1–9 before heuristic score.
             </p>
@@ -221,7 +227,7 @@ export const OpportunityFeed: React.FC<Props> = ({
           </div>
         </div>
 
-        <div className="grid-3" style={{ marginTop: '10px' }}>
+        <div className="filter-grid" style={{ marginTop: '10px' }}>
           <div className="field">
             <label htmlFor="feed-search">Search Role / Employer / City</label>
             <input
@@ -308,6 +314,14 @@ export const OpportunityFeed: React.FC<Props> = ({
             </label>
           </div>
         </div>
+        <div className="filter-grid">
+          {Object.entries({employment_type:['Job type','full_time','internship','contract','freelance'],max_years:['Required experience','0','1','2','3','5'],freshness_days:['Posted within','1','7','14','30']}).map(([key,[label,...values]])=>
+            <div className="field" key={key}><label htmlFor={key}>{label}</label>
+              <select id={key} value={filters[key]||''} onChange={e=>{setPage(0);setFilters({...filters,[key]:e.target.value})}}>
+              <option value="">Any</option>{values.map(v=><option key={v} value={v}>{key==='freshness_days'?v+' days':key==='max_years'?'Up to '+v+' years':v.replaceAll('_',' ')}</option>)}
+              </select></div>)}
+          {['salary_known','verified_only'].map(k=><label key={k} className="check"><input type="checkbox" checked={!!filters[k]} onChange={e=>{setPage(0);setFilters({...filters,[k]:e.target.checked?'true':''})}}/>{k==='salary_known'?'Salary disclosed':'Verified open'}</label>)}
+        </div>
       </section>
 
       {loading ? (
@@ -321,7 +335,7 @@ export const OpportunityFeed: React.FC<Props> = ({
       ) : (
         <div className={`feed-layout ${selectedJob ? 'with-detail' : ''}`}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            {pagedJobs.map(renderJobCard)}
+            {pagedJobs.map((job,i)=><React.Fragment key={job.id}>{sortBy==='geo_priority' && job.geo_tier!==jobs[i-1]?.geo_tier && <h3 className="group-title">{job.geo_tier===2?'Tier 2 · International remote — check restrictions':GEO_TIER_LABELS[job.geo_tier]}</h3>}{renderJobCard(job)}</React.Fragment>)}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '6px' }}>
               <button type="button" className="btn" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
                 Previous
@@ -341,7 +355,7 @@ export const OpportunityFeed: React.FC<Props> = ({
           </div>
 
           {selectedJob && (
-            <aside className="card" aria-label="Selected job evidence panel">
+            <aside ref={details} tabIndex={-1} className="card detail" aria-label="Selected job evidence panel">
               <div className="card-header">
                 <h3 className="card-title">{selectedJob.canonical_title}</h3>
                 <button type="button" className="btn" onClick={() => setSelectedJob(null)}>
@@ -352,6 +366,15 @@ export const OpportunityFeed: React.FC<Props> = ({
                 {selectedJob.employer_name} · {selectedJob.location_raw}
               </p>
 
+              <div className="fact-box">
+                <strong>{selectedJob.verification_status.replaceAll('_',' ')}</strong>
+                <div>{selectedJob.verified_at?'Checked '+new Date(selectedJob.verified_at).toLocaleDateString('en-IN'):'Confirm availability on the source page'}</div>
+                <div>{selectedJob.salary_known?[selectedJob.salary_currency,selectedJob.salary_min,'–',selectedJob.salary_max,selectedJob.salary_period].join(' '):'Pay undisclosed'}</div>
+                {selectedJob.match?.skill_gaps.length ? <p>Skill gaps · {selectedJob.match.skill_gaps.join(', ')}</p>:null}
+                {selectedJob.eligibility?.missing_requirements.map(r=><p key={r}>{r}</p>)}
+                {selectedJob.eligibility?.uncertain_fields.map(r=><p key={r}>{r}</p>)}
+                {selectedJob.match?.evidence_citations.map((c,i)=><div key={i}>{c.claim} · {c.source}</div>)}
+              </div>
               {selectedJob.injection_flags.length > 0 && (
                 <div className="banner banner-error" style={{ marginBottom: '12px' }}>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
@@ -451,7 +474,7 @@ export const OpportunityFeed: React.FC<Props> = ({
                   {selectedJob.sources.map((s, i) => (
                     <li key={i}>
                       {s.source_name} —{' '}
-                      <a href={s.apply_url} target="_blank" rel="noreferrer">
+                      <a href={s.source_url} target="_blank" rel="noreferrer">
                         Original Link <ExternalLink size={12} />
                       </a>
                     </li>

@@ -1,8 +1,8 @@
-import React from 'react';
-import { AlertTriangle, CheckCircle2, Compass, Play, Sparkles } from 'lucide-react';
-import type { ApplicationData, DailyBriefingData, JobItem, ProfileData, SystemStatus } from '../types';
-
+import React, {useState} from 'react'
+import {ArrowUpRight, Radar, RefreshCw, Sparkles, BookmarkCheck, Layers3, Target, Briefcase, MapPin} from 'lucide-react'
+import type {ApplicationData,DailyBriefingData,JobItem,ProfileData,SystemStatus} from '../types'
 interface Props {
+  metrics:Record<string,number>;
   status: SystemStatus | null;
   profile: ProfileData | null;
   jobs: JobItem[];
@@ -14,7 +14,7 @@ interface Props {
 }
 
 export const BriefingView: React.FC<Props> = ({
-  status,
+  status,metrics,
   profile,
   jobs,
   applications,
@@ -23,129 +23,51 @@ export const BriefingView: React.FC<Props> = ({
   onRunMatching,
   onSeedDemo,
 }) => {
-  const eligible = jobs.filter((j) => j.eligibility?.status === 'eligible');
-  const stretch = jobs.filter((j) => j.eligibility?.is_stretch_role);
-  const pendingApprovals = applications.filter((a) =>
-    a.approvals.some((ap) => ap.status === 'pending' || ap.status === 'approved'),
-  );
-  const latestBriefing = briefings[0] || null;
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-      <section className="card">
-        <div className="card-header">
-          <div>
-            <h2 className="card-title">Daily Career Briefing ({status?.timezone || 'Asia/Kolkata'})</h2>
-            <p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-              Verified snapshot of your opportunities, eligibility matches, and pending approvals. Zero fabricated metrics.
-            </p>
-          </div>
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-primary" onClick={() => void onRunMatching()}>
-              <Play size={15} /> Re-Evaluate Matches
-            </button>
-            <button type="button" className="btn" onClick={() => onNavigate('feed')}>
-              <Compass size={15} /> Open Priority Feed
-            </button>
-            {jobs.length === 0 && (
-              <button type="button" className="btn" onClick={() => void onSeedDemo()}>
-                <Sparkles size={15} /> Load 6M Sample Scenario
-              </button>
-            )}
-          </div>
-        </div>
-
-        {latestBriefing && (
-          <div className="banner banner-info" style={{ marginTop: '10px' }}>
-            <div>
-              <strong>Briefing ({latestBriefing.briefing_date}):</strong> {latestBriefing.summary_text}
-              {latestBriefing.partial_warnings.length > 0 && (
-                <div style={{ marginTop: '4px', color: 'var(--warn)', fontSize: '0.84rem' }}>
-                  <AlertTriangle size={14} style={{ verticalAlign: 'middle' }} /> Partial warnings:{' '}
-                  {latestBriefing.partial_warnings.join('; ')}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-      </section>
-
-      <div className="kpi-grid">
-        <div className="kpi-card">
-          <div className="kpi-label">Eligible Matches</div>
-          <div className="kpi-value" style={{ color: 'var(--success)' }}>{eligible.length}</div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Verified mandatory constraints</div>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-label">Stretch Opportunities</div>
-          <div className="kpi-value" style={{ color: 'var(--warn)' }}>{stretch.length}</div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Flexible experience band</div>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-label">Active Applications</div>
-          <div className="kpi-value">{applications.length}</div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-            {pendingApprovals.length} awaiting approval/action
-          </div>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-label">Stored Jobs (Live / Demo)</div>
-          <div className="kpi-value">
-            {status?.counts?.jobs_live ?? 0} / {status?.counts?.jobs_demo ?? 0}
-          </div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-            Profile mode: {profile?.source_mode === 'sample_fixture' ? '6M Sample' : 'Live'}
-          </div>
-        </div>
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const run = async (fn:()=>Promise<void>)=>{setBusy(true);setError('');try{await fn()}catch(e){setError(String(e))}finally{setBusy(false)}}
+  const pending=applications.filter(a=>a.approvals.some(p=>p.status==='pending')).length
+  const latest=briefings[0]
+  const date=new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',timeZone:'Asia/Kolkata'})
+  const cards=[
+    {title:'Eligible Matches',value:metrics.eligible,icon:Target,tab:'feed'},
+    {title:'Stretch roles',value:metrics.stretch,icon:Layers3,tab:'feed'},
+    {title:'Applications',value:applications.length,icon:Briefcase,tab:'applications'},
+    {title:'Pending reviews',value:pending,icon:BookmarkCheck,tab:'applications'},
+  ] as const
+  return <>
+    <section className="welcome card">
+      <div className="eyebrow">{date}</div>
+      <h2>{profile?.confirmed_by_user_at?'Your search at a glance':'Start with your career profile'}</h2>
+      <p>{profile?.confirmed_by_user_at?
+        `${status?.counts.jobs_live ?? 0} live listings stored · ${status?.counts.jobs_demo ?? 0} sample listings · ${status?.scheduler_enabled?'Daily search enabled':'Daily search off'}`:
+        'Upload a résumé, check the extracted details and choose which roles to look for.'}</p>
+      <div className="actions">
+        <button className="btn btn-primary" onClick={()=>onNavigate(profile?.confirmed_by_user_at?'discovery':'profile')}><Radar size={16}/>{profile?.confirmed_by_user_at?'Find new roles':'Set up profile'}</button>
+        {profile?.confirmed_by_user_at && <button className="btn" disabled={busy} onClick={()=>void run(onRunMatching)}><RefreshCw size={15}/> Refresh matches</button>}
+        {!profile?.confirmed_by_user_at && profile?.version===1 && !profile.resumes.length && <button className="btn" disabled={busy} onClick={()=>void run(onSeedDemo)}><Sparkles size={15}/> Load 6M Sample Scenario</button>}
       </div>
-
-      <section className="card">
-        <div className="card-header">
-          <h3 className="card-title">Top Priority Matches (Sorted by India-First Geo Tiers)</h3>
-          <button type="button" className="btn" onClick={() => onNavigate('feed')}>
-            View All ({jobs.length})
-          </button>
-        </div>
-        {eligible.length === 0 ? (
-          <p style={{ color: 'var(--text-muted)', margin: 0 }}>
-            No eligible roles scored yet. Seed the 6-month sample fixture or run Live Discovery & Matching.
-          </p>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            {eligible.slice(0, 5).map((job) => (
-              <div
-                key={job.id}
-                style={{
-                  border: '1px solid var(--border)',
-                  borderRadius: '10px',
-                  padding: '12px 14px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: '12px',
-                  flexWrap: 'wrap',
-                }}
-              >
-                <div>
-                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '4px' }}>
-                    <span className={`badge ${job.is_demo ? 'badge-demo' : 'badge-live'}`}>
-                      {job.is_demo ? 'DEMO' : 'LIVE'}
-                    </span>
-                    <span className="badge badge-neutral">Tier {job.geo_tier}</span>
-                    <span className="badge badge-live">
-                      <CheckCircle2 size={12} /> Eligible
-                    </span>
-                  </div>
-                  <strong>{job.canonical_title}</strong> · {job.employer_name} ({job.location_raw})
-                </div>
-                <div style={{ fontWeight: 700, color: 'var(--primary)' }}>
-                  {job.match ? `${Math.round(job.match.overall_score)}% Fit` : 'Unscored'}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-    </div>
-  );
-};
+      <svg className="orbit" aria-hidden="true" viewBox="0 0 300 210">
+        <g stroke="currentColor" fill="none">{[45,70,95,120,145].map(r=><circle key={r} cx="155" cy="105" r={r}/>)}
+        <path d="M0 168 Q65 15 162 117 T304 32" strokeDasharray="5 4" strokeWidth="2"/></g>
+        <g transform="translate(155,105) rotate(32)"><circle r="40" fill="#fff"/><path d="M0 -35L-13 0 0 35 13 0Z" fill="#10796c"/><path d="M0 35L-13 0H13Z" fill="#a2d6c8"/><circle r="5" fill="#fff"/></g>
+        <circle cx="62" cy="87" r="7" fill="#ec9d5b"/><circle cx="245" cy="135" r="5" fill="#10796c"/>
+      </svg>
+    </section>
+    {error&&<div className="banner banner-error" role="alert">{error}</div>}
+    {latest&&<div role="status" className="banner banner-info">{latest.summary_text} {latest.partial_warnings.join(' · ')}</div>}
+    <div className="kpi-grid">{cards.map(c=><button key={c.title} className="kpi-card" onClick={()=>onNavigate(c.tab)}>
+      <c.icon size={20}/><span className="kpi-label">{c.title}</span><strong className="kpi-value">{c.value}</strong></button>)}</div>
+    <section className="card shortlist">
+      <div className="card-header"><div><h2 className="card-title">Priority matches</h2><small>Grouped by location preference · Fit scores are estimates</small></div>
+      <button className="btn" onClick={()=>onNavigate('feed')}>Open feed <ArrowUpRight size={16}/></button></div>
+      {!jobs.length && <p>No priority matches yet. Confirm your profile and run discovery to start reviewing roles.</p>}
+      {jobs.map(j=><button key={j.id} className="match-row" onClick={()=>onNavigate('feed')}>
+        <span className="monogram">{j.employer_name.slice(0,2).toUpperCase()}</span>
+        <span><strong>{j.canonical_title}</strong><small>{j.employer_name} · {j.is_demo?'Demo':j.verification_status.replaceAll('_',' ')}</small></span>
+        <span className="where"><MapPin size={14}/> {j.location_raw||'Location unknown'} · Tier {j.geo_tier}</span>
+        <span className="fit">{Math.round(j.match?.overall_score||0)}% fit</span>
+      </button>)}
+    </section>
+  </>
+}

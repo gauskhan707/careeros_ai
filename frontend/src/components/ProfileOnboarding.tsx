@@ -10,6 +10,9 @@ interface Props {
 }
 
 export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloadAll }) => {
+  const [repos,setRepos]=useState<Awaited<ReturnType<typeof api.previewGitHub>>>([])
+  const [extra,setExtra]=useState({auth:profile.authorized_countries.join(', '),period:profile.preferences.salary_period,types:profile.preferences.employment_types.join(', '),modes:profile.preferences.work_modes.join(', '),maxYears:profile.preferences.experience_max_years,stretch:profile.preferences.include_stretch_roles})
+  const csv=(value:string)=>value.split(',').map(v=>v.trim()).filter(Boolean)
   const [form, setForm] = useState({
     full_name: profile.full_name,
     email: profile.email,
@@ -19,7 +22,7 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
     city: profile.city,
     state: profile.state,
     country: profile.country,
-    notice_period_days: profile.notice_period_days ?? 0,
+    notice_period_days: profile.notice_period_days ?? '',
     experience_months_verified: profile.experience_months_verified,
     needs_sponsorship: profile.needs_sponsorship,
     visa_notes: profile.visa_notes,
@@ -46,7 +49,7 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
       city: p.city,
       state: p.state,
       country: p.country,
-      notice_period_days: p.notice_period_days ?? 0,
+      notice_period_days: p.notice_period_days ?? '',
       experience_months_verified: p.experience_months_verified,
       needs_sponsorship: p.needs_sponsorship,
       visa_notes: p.visa_notes,
@@ -57,6 +60,8 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
       salary_min: p.preferences.salary_min ?? '',
       salary_currency: p.preferences.salary_currency,
     });
+    setRepos([])
+    setExtra({auth:p.authorized_countries.join(', '),period:p.preferences.salary_period,types:p.preferences.employment_types.join(', '),modes:p.preferences.work_modes.join(', '),maxYears:p.preferences.experience_max_years,stretch:p.preferences.include_stretch_roles})
     setEvidence(p.skill_evidence);
   };
 
@@ -147,6 +152,7 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
           verified_by_user: false,
         })),
       ];
+      for(const cert of (parsed.certifications || []) as SkillEvidenceItem[]) mapped.push({...cert,category:'certification',location:'',verified_by_user:false})
       if (skills.length > 0) {
         mapped.push({
           category: 'skill',
@@ -186,7 +192,8 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
         city: form.city,
         state: form.state,
         country: form.country,
-        notice_period_days: Number(form.notice_period_days) || 0,
+        notice_period_days: form.notice_period_days===''?null:Number(form.notice_period_days),
+        authorized_countries:csv(extra.auth),
         experience_months_verified: Number(form.experience_months_verified) || 0,
         needs_sponsorship: form.needs_sponsorship,
         visa_notes: form.visa_notes,
@@ -197,6 +204,8 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
         confirm,
       };
       const preferencesPayload = {
+        salary_period:extra.period, employment_types:csv(extra.types), work_modes:csv(extra.modes),
+        include_stretch_roles:extra.stretch,experience_max_years:extra.maxYears,
         target_roles: form.target_roles_csv
           .split(',')
           .map((s) => s.trim())
@@ -207,7 +216,7 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
       };
 
       let updated: ProfileData;
-      if (pendingResume) {
+      if (pendingResume && confirm) {
         updated = await api.confirmResume({
           resume_version_id: pendingResume.id,
           profile: profilePayload,
@@ -218,11 +227,11 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
       } else {
         updated = await api.updateProfile({
           ...profilePayload,
-          skill_evidence: evidence,
+          skill_evidence: evidence.map(row=>({...row,verified_by_user:confirm})),
           preferences: preferencesPayload,
         });
       }
-      onUpdated(updated);
+      onUpdated(updated); if(confirm) await api.runMatching(); await onReloadAll();
       syncFromProfile(updated);
       setMessage(`Saved profile version v${updated.version}${confirm ? ' (Confirmed)' : ''}.`);
     } catch (err) {
@@ -298,7 +307,7 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
       {profile.source_mode === 'sample_fixture' && (
         <div className="banner banner-demo" role="status">
           <span>
-            <strong>Synthetic 6-Month Test Profile Active:</strong> This is sample fixture data for safe evaluation — upload your own résumé anytime to switch to live mode.
+            <strong>Synthetic 6-Month Test Profile Active:</strong> This is sample fixture data for safe evaluation — delete the sample profile before importing your own résumé.
           </span>
         </div>
       )}
@@ -329,7 +338,7 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
                 type="file"
                 accept=".pdf,.docx,.txt,.md"
                 onChange={handleResumeUpload}
-                style={{ display: 'none' }}
+                className="file-input"
                 disabled={busy}
               />
             </label>
@@ -400,11 +409,11 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
               type="number"
               min={0}
               value={form.notice_period_days}
-              onChange={(e) => setForm({ ...form, notice_period_days: Number(e.target.value) })}
+              onChange={(e) => setForm({ ...form, notice_period_days: e.target.value })}
             />
           </div>
           <div className="field">
-            <label htmlFor="salary-min">Min Expected Salary ({form.salary_currency}/yr)</label>
+            <label htmlFor="salary-min">Min Expected Salary ({form.salary_currency} / {extra.period})</label>
             <input
               id="salary-min"
               type="number"
@@ -434,19 +443,33 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
             />
           </div>
         </div>
+        <div className="grid-3 extended">
+          {(['headline','state','portfolio','visa_notes','salary_currency'] as const).map(k=><label className="field" key={k}>{k.replaceAll('_',' ')}<input value={form[k]} onChange={e=>setForm({...form,[k]:e.target.value})}/></label>)}
+          <label className="field">Summary<textarea rows={3} value={form.summary} onChange={e=>setForm({...form,summary:e.target.value})}/></label>
+          {(['auth','types','modes','period'] as const).map(k=><label className="field" key={k}>{{auth:'Authorized countries',types:'Job types',modes:'Work modes',period:'Salary period'}[k]}<input value={extra[k]} onChange={e=>setExtra({...extra,[k]:e.target.value})}/></label>)}
+          <label className="field">Target experience ceiling (years)<input type="number" min="0" max="50" value={extra.maxYears} onChange={e=>setExtra({...extra,maxYears:Number(e.target.value)})}/></label>
+          <label className="check"><input type="checkbox" checked={form.needs_sponsorship} onChange={e=>setForm({...form,needs_sponsorship:e.target.checked})}/>Needs visa sponsorship</label>
+          <label className="check"><input type="checkbox" checked={extra.stretch} onChange={e=>setExtra({...extra,stretch:e.target.checked})}/>Include stretch roles</label>
+        </div>
+        {form.github && profile.source_mode!=='sample_fixture' && <>
+          <button className="btn" onClick={async()=>{try{setRepos(await api.previewGitHub(form.github));setMessage('Review public projects. Confirm only your own contributions.')}catch(e){setError(String(e))}}}>Read public repositories from GitHub</button>
+          {repos.map(r=><div className="actions" key={r.evidence_url}><a href={r.evidence_url} rel="noreferrer" target="_blank">{r.title}</a> {r.language} · {r.description}
+          <button className="btn" disabled={evidence.some(e=>e.evidence_url===r.evidence_url)} onClick={()=>setEvidence([...evidence,{...r,category:'project',organization:'',location:'',skills:[],start_date:'',end_date:'',is_current:false,duration_months:0,verified_by_user:false}])}>Add as project for review</button></div>)}
+        </>}
       </section>
 
       <section className="card" aria-labelledby="evidence-heading">
         <div className="card-header">
           <div>
             <h2 id="evidence-heading" className="card-title">
-              3. Separated Evidence (Employment vs Internships vs Projects vs Education)
+              3. Experience and supporting evidence
             </h2>
             <p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: '0.86rem' }}>
               CareerOS never merges academic projects or internships into full-time employment years.
             </p>
           </div>
           <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            {(['education','skill','certification'] as const).map(cat=><button key={cat} className="btn" onClick={()=>addEvidenceRow(cat)}><Plus size={14}/>{cat}</button>)}
             <button type="button" className="btn" onClick={() => addEvidenceRow('employment')}>
               <Plus size={14} /> Employment
             </button>
@@ -510,6 +533,10 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
                 >
                   <Trash2 size={14} />
                 </button>
+                <div className="grid-3 evidence-detail">
+                  {(['start_date','end_date','evidence_url','description'] as const).map(k=><label className="field" key={k}>{k.replaceAll('_',' ')}<textarea rows={k==='description'?3:1} value={ev[k]} onChange={e=>setEvidence(prev=>prev.map((r,i)=>i===idx?{...r,[k]:e.target.value}:r))}/></label>)}
+                  <label className="field">Skills (comma separated)<input value={ev.skills.join(',')} onChange={e=>setEvidence(prev=>prev.map((r,i)=>i===idx?{...r,skills:e.target.value.split(',')}:r))}/></label>
+                </div>
               </div>
             ))}
           </div>
