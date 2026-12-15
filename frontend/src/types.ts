@@ -175,3 +175,80 @@ export interface SystemStatus {
   active_profile_mode: string | null;
   counts: Record<string, number>;
 }
+
+export interface ArtifactData {
+  id: number;
+  artifact_type: string;
+  sha256: string;
+  content_text: string;
+  diff_from_master: Array<{ added_lines: number; removed_lines: number; unified_diff_preview: string }>;
+  source_facts: Array<Record<string, unknown>>;
+  ats_readability_report: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ApprovalData {
+  id: number;
+  action_type: string;
+  target_destination: string;
+  payload_hash: string;
+  status: string;
+  dry_run: boolean;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface InterviewData {
+  id: number;
+  round_name: string;
+  scheduled_at: string | null;
+  mode: string;
+  prep_brief: Record<string, unknown>;
+  mock_questions: Array<{ question: string; focus: string }>;
+  status: string;
+}
+
+export interface ApplicationData {
+  id: number;
+  job_canonical_id: number;
+  job_title: string;
+  employer_name: string;
+  official_apply_url: string;
+  is_demo: boolean;
+  status: string;
+  submission_mode: string;
+  screening_answers: Record<string, string>;
+  unknown_questions: Array<{ question_key: string; prompt: string; sensitivity: string }>;
+  outreach_draft: string;
+  receipt: Record<string, unknown>;
+  submitted_at: string | null;
+  notes: string;
+  artifacts: ArtifactData[];
+  approvals: ApprovalData[];
+  interviews: InterviewData[];
+}
+
+export interface CommunicationData {
+  id: number;
+  application_id: number | null;
+  channel: string;
+  direction: string;
+  subject: string;
+  counterparty: string;
+  body_sanitized: string;
+  approval_id: number | null;
+  status: string;
+  occurred_at: string;
+}
+
+export interface DailyBriefingData {
+  id: number;
+  briefing_date: string;
+  status: string;
+  summary_text: string;
+  highlights: Record<string, unknown>;
+  partial_warnings: string[];
+  notified_job_ids: number[];
+  created_at: string;
+}
+

@@ -1,13 +1,14 @@
 # CareerOS AI — Implementation Status
 
-**Last Updated:** 2026-12-15 (Phase 3 completed; entering Phase 4)
+**Last Updated:** 2026-12-15 (Phase 4 completed; entering Phase 5)
 
 ## Phase Tracker
 - [x] **Phase 0 — Audit & Decisions:** Workspace/runtime inventory, live probe of candidate GitHub repos & 14 public job/ATS endpoints, license/compliance verification, `.gitignore`, `.env.example`, `pyproject.toml`, initial docs (`ARCHITECTURE.md`, `PROVIDER_AUDIT.md`, `SECURITY.md`, `ACCEPTANCE.md`, `OPERATIONS.md`, `AGENTS.md`).
 - [x] **Phase 1 — Working Foundation:** All 23 SQLAlchemy ORM models, Alembic migration (`3ade01d47e5f_initial_schema.py`), FastAPI app, secret redaction/SSRF/upload/approval security core, PDF/DOCX/TXT résumé parser separating employment/internships/projects/education, synthetic 6-month fixture + `is_demo=True` demo jobs, React TypeScript Vite onboarding/feed/ops UI.
 - [x] **Phase 2 — Discovery Vertical Slice:** Agent 1 with 13 active free public & direct ATS adapters (`freehire`, `himalayas`, `remotive`, `jobicy`, `remoteok`, `workingnomads`, `weworkremotely`, `arbeitnow`, `greenhouse_direct`, `lever_direct`, `ashby_direct`, `smartrecruiters_direct`, `hn_hiring`) + gated optional keyed adapters + policy-disabled restricted entries + quarantined source discovery + employer intel + manual URL/JD inspector + conservative deduplication retaining all `JobSourceEvidence` + Central Orchestrator partial-failure handling & budgets.
 - [x] **Phase 3 — Matching & Eligibility Engine:** Agent 2 mandatory constraint gate (`eligible`, `potentially_eligible`, `unknown`, `ineligible`) with quoted evidence & timestamps, strict 5+ yr filtering vs flexible stretch role detection, strict protection against inflating projects into employment years, neutral unknown-salary handling, NumPy TF-IDF + career-ontology semantic similarity + heuristic subscores (`30/25/20/15/10`), gap/learning/interview guidance, and feedback calibration (`/api/matching/*`).
-- [ ] **Phase 4 — Applications & Approval State Machine**
+- [x] **Phase 4 — Applications & Approval State Machine:** Agent 3 truth-guarded tailored MD/DOCX/PDF synthesis with ATS readability round-trip verification & master diff, reusable screening Q&A flagging sensitive unknowns, SHA-256 payload-bound `ApprovalGate` (invalidated on edits, replay-proof nonces, expiry enforcement), dry-run default with verifiable receipts, `failed_uncertain` retry lock, manual fallback, inbound thread matching, approval-gated outreach, and interview prep briefs + mock Q&A (`/api/applications/*`).
+- [ ] **Phase 5 — Production-Quality UI, Accessibility & Playwright E2E**
 - [ ] **Phase 3 — Matching & Eligibility Engine**
 - [ ] **Phase 4 — Applications & Approval State Machine**
 - [ ] **Phase 5 — Production-Quality UI, Accessibility & Playwright E2E**
@@ -30,8 +31,12 @@
   - `.\.venv\Scripts\python.exe -m pytest -v`: 14/14 passed (6-month scenario matching vs 5+ yr strict, flexible stretch role, US-only remote ineligible, ambiguous remote stays unknown despite high skill fit, project-only non-inflation, feedback calibration).
   - `.\.venv\Scripts\ruff.exe check backend/careeros backend/tests`: 0 errors.
 
+- Phase 4 Verification (2026-12-15):
+  - `.\.venv\Scripts\python.exe -m pytest -v`: 17/17 passed (ATS-readable DOCX/PDF round-trip + download, unknown sensitive fields gating, missing/rejected/expired/tampered-answer/destination-mismatch/replayed approval denials, dry-run receipt, `failed_uncertain` retry lock, manual fallback, inbound thread matching, approval-gated outreach, interview prep brief).
+  - `.\.venv\Scripts\ruff.exe check backend/careeros backend/tests`: 0 errors.
+
 ## Current Blockers
 - **Paid / Keyed Providers & LLMs:** No `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `EXA_API_KEY`, `BRAVE_SEARCH_API_KEY`, `THEIRSTACK_API_KEY`, `JSEARCH_API_KEY`, `ADZUNA_*`, or `GOOGLE_CLIENT_*` keys configured. Platform defaults to free live sources + deterministic local heuristic/TF-IDF matching without paid dependencies.
 
 ## Next Exact Task
-- Implement Phase 4: Agent 3 Application & Career Management (truth-guarded tailored DOCX/PDF/MD resumes + diffs + ATS readability checks, cover letters, screening Q&A with explicit unknowns, cryptographic approval state machine with replay/tamper/injection protection, dry-run default, idempotency, manual fallback, and interview/communication center).
+- Implement Phase 5 Production-Quality UI: complete all dashboard views (Daily Briefing, Tier-Grouped Opportunity Feed with full filters/batch shortlist/evidence breakdown, Applications & Approval Queue with resume diff/preview/DOCX-PDF export, Interviews & Comms Center, Sources & Discovery, Profile, Security & Ops), desktop & mobile responsiveness, accessibility, and real browser Playwright E2E + screenshots.
