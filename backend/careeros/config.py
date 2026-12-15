@@ -50,12 +50,15 @@ class Settings(BaseSettings):
     jsearch_api_key: str = Field(default="")
     theirstack_api_key: str = Field(default="")
 
+    gmail_readonly_token: str = Field(default="",repr=False)
+    calendar_readonly_token: str = Field(default="",repr=False)
     google_client_id: str = Field(default="")
     google_client_secret: str = Field(default="")
     google_redirect_uri: str = Field(
         default="http://127.0.0.1:8000/api/integrations/google/callback"
     )
 
+    careeros_incremental_enabled: bool = False
     careeros_scheduler_enabled: bool = Field(default=False)
     careeros_timezone: str = Field(default="Asia/Kolkata")
     careeros_discovery_cron: str = Field(default="0 6 * * *")
@@ -96,6 +99,8 @@ class Settings(BaseSettings):
             "exa": bool(self.exa_api_key.strip()),
             "jsearch": bool(self.jsearch_api_key.strip()),
             "theirstack": bool(self.theirstack_api_key.strip()),
+            "gmail":bool(self.gmail_readonly_token),
+            "calendar":bool(self.calendar_readonly_token),
             "google_oauth": bool(self.google_client_id.strip() and self.google_client_secret.strip()),
         }
 

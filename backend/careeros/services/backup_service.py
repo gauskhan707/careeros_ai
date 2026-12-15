@@ -1,4 +1,4 @@
-"""Portable encrypted/redacted backup & restore service for CareerOS AI."""
+"""Portable profile snapshot. Treat the downloaded JSON as private."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from careeros.db.models import (
     Application,
     DailyBriefing,
     JobCanonical,
-    Preference,
     SavedAnswer,
     SkillEvidence,
     Source,
@@ -27,7 +26,7 @@ def create_backup_archive(db: Session) -> dict[str, Any]:
     """Export portable JSON + ZIP backup archive inside data/backups/."""
     settings = get_settings()
     settings.ensure_directories()
-    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
     zip_path = settings.backups_dir / f"careeros_backup_{ts}.zip"
 
     profile = get_or_create_active_profile(db)
@@ -102,8 +101,12 @@ def create_backup_archive(db: Session) -> dict[str, Any]:
         },
     }
 
+    from careeros.services.profile_service import get_active_profile_out
+    from careeros.security.crypto import encrypt_secret
+    snapshot["preferences"] = get_active_profile_out(db).preferences.model_dump(mode="json")
+    snapshot["profile"]["available_from"]=profile.available_from
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("snapshot.json", json.dumps(snapshot, indent=2, default=str))
+        zf.writestr("snapshot.fernet", encrypt_secret(json.dumps(snapshot,default=str)))
 
     log_audit_event(
         db,
@@ -123,75 +126,38 @@ def create_backup_archive(db: Session) -> dict[str, Any]:
 
 def restore_from_snapshot(db: Session, snapshot: dict[str, Any]) -> dict[str, Any]:
     """Restore profile, preferences, skill evidence, and saved answers from a backup snapshot."""
-    prof_data = snapshot.get("profile") or {}
-    if not isinstance(prof_data, dict):
-        raise ValueError("Invalid backup snapshot structure")
-
-    profile = get_or_create_active_profile(db)
-    for field in (
-        "full_name", "email", "phone", "headline", "summary",
-        "city", "state", "country", "visa_notes", "source_mode",
-    ):
-        if field in prof_data:
-            setattr(profile, field, str(prof_data[field] or ""))
-    if "authorized_countries" in prof_data:
-        profile.authorized_countries_json = list(prof_data["authorized_countries"])
-    if "needs_sponsorship" in prof_data:
-        profile.needs_sponsorship = bool(prof_data["needs_sponsorship"])
-    if "notice_period_days" in prof_data:
-        profile.notice_period_days = prof_data["notice_period_days"]
-    if "links" in prof_data:
-        profile.links_json = dict(prof_data["links"])
-    if "experience_months_verified" in prof_data:
-        profile.experience_months_verified = int(prof_data["experience_months_verified"] or 0)
-    profile.version += 1
-
-    pref_data = snapshot.get("preferences") or {}
-    pref = profile.preferences or Preference(profile_id=profile.id)
-    if pref.id is None:
-        db.add(pref)
-    if "target_roles" in pref_data:
-        pref.target_roles_json = list(pref_data["target_roles"])
-    if "mumbai_radius_km" in pref_data:
-        pref.mumbai_radius_km = int(pref_data["mumbai_radius_km"])
-    if "salary_min" in pref_data:
-        pref.salary_min = pref_data["salary_min"]
-
-    # Restore evidence
-    db.query(SkillEvidence).filter(SkillEvidence.profile_id == profile.id).delete()
-    ev_list = snapshot.get("skill_evidence") or []
-    for ev in ev_list:
-        db.add(
-            SkillEvidence(
-                profile_id=profile.id,
-                category=ev.get("category", "skill"),
-                title=ev.get("title", ""),
-                organization=ev.get("organization", ""),
-                location=ev.get("location", ""),
-                start_date=ev.get("start_date", ""),
-                end_date=ev.get("end_date", ""),
-                duration_months=int(ev.get("duration_months", 0)),
-                description=ev.get("description", ""),
-                skills_json=list(ev.get("skills", [])),
-                evidence_url=ev.get("evidence_url", ""),
-                verified_by_user=bool(ev.get("verified_by_user", True)),
-            )
-        )
-
-    db.query(SavedAnswer).filter(SavedAnswer.profile_id == profile.id).delete()
-    for ans in snapshot.get("saved_answers") or []:
-        db.add(
-            SavedAnswer(
-                profile_id=profile.id,
-                question_key=ans["question_key"],
-                question_prompt=ans.get("question_prompt", ans["question_key"]),
-                answer_text=ans.get("answer_text", ""),
-                is_unknown=bool(ans.get("is_unknown", True)),
-                sensitivity=ans.get("sensitivity", "normal"),
-                verified_by_user=bool(ans.get("verified_by_user", False)),
-            )
-        )
-
+    from careeros.schemas import ProfileUpdateIn, PreferenceUpdateIn, SkillEvidenceIn
+    from careeros.services.profile_service import _apply_preference_update,_replace_skill_evidence
+    from careeros.db.models import Approval
+    if snapshot.get("schema_version")!="1.0" or not isinstance(snapshot.get("profile"),dict) or not snapshot["profile"] or not all(
+        isinstance(snapshot.get(k),list) for k in ("skill_evidence","saved_answers")):
+        raise ValueError("Incomplete profile snapshot")
+    data=ProfileUpdateIn.model_validate(snapshot["profile"])
+    prefs=PreferenceUpdateIn.model_validate(snapshot["preferences"])
+    ev_list=[SkillEvidenceIn.model_validate(ev) for ev in snapshot["skill_evidence"]]
+    profile=get_or_create_active_profile(db)
+    for field,value in data.model_dump(exclude_unset=True).items():
+        if field in {"preferences","skill_evidence","confirm"}:
+            continue
+        if value is not None or field=="notice_period_days":
+            setattr(profile,field+"_json" if field in {"authorized_countries","links"} else field,value)
+    profile.version+=1
+    profile.confirmed_by_user_at=None
+    profile.source_mode="sample_fixture" if snapshot["profile"].get("source_mode")=="sample_fixture" else "live"
+    prefs.scheduler_enabled=profile.preferences.scheduler_enabled
+    prefs.dry_run_default=True
+    _apply_preference_update(profile.preferences,prefs)
+    _replace_skill_evidence(db,profile.id,ev_list)
+    db.query(Approval).filter(Approval.profile_id==profile.id,Approval.status.in_(["pending","approved"])).update({"status":"invalidated"})
+    db.query(SavedAnswer).filter_by(profile_id=profile.id).delete()
+    seen=set()
+    for ans in snapshot["saved_answers"]:
+        if not isinstance(ans,dict) or not isinstance(ans.get("question_key"),str) or ans["question_key"] in seen:
+            raise ValueError("Invalid saved answer")
+        seen.add(ans["question_key"])
+        db.add(SavedAnswer(profile_id=profile.id,question_key=ans["question_key"][:120],
+               question_prompt=str(ans.get("question_prompt",""))[:300],answer_text=str(ans.get("answer_text",""))[:4000],
+               is_unknown=True,verified_by_user=False,sensitivity="sensitive"))
     db.commit()
     log_audit_event(
         db,

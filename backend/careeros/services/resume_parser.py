@@ -11,7 +11,7 @@ import pdfplumber
 from docx import Document
 from pypdf import PdfReader
 
-from careeros.security.sanitizer import detect_prompt_injection
+from careeros.security.sanitizer import detect_prompt_injection, sanitize_untrusted_text
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _PHONE_RE = re.compile(r"(?:\+?91[-.\s]?)?[6-9]\d{9}\b|\+\d{1,3}[-.\s]?\d{6,12}")
@@ -125,8 +125,13 @@ def _split_sections(raw_text: str) -> dict[str, list[str]]:
     sections: dict[str, list[str]] = {"header": []}
     current = "header"
     for line in raw_text.splitlines():
-        stripped = line.strip()
+        stripped = line.strip().lstrip("# ").strip()
         if not stripped:
+            continue
+        heading, colon, inline = stripped.partition(":")
+        if colon and heading.lower() in _SECTION_ALIASES["skills"]:
+            current = "skills"
+            sections.setdefault(current,[]).append(inline)
             continue
         normalized = re.sub(r"[:\-_]+$", "", stripped).strip().lower()
         matched_section: str | None = None
@@ -174,6 +179,11 @@ def _parse_entries(lines: list[str], default_category: str) -> list[dict[str, An
 
     for ln in lines:
         date_match = _DATE_RANGE_RE.search(ln)
+        if date_match and current and not current["start_date"] and not (ln[:date_match.start()]+ln[date_match.end():]).strip(" |,-–—()"):
+            start,end=date_match["start"],date_match["end"]
+            current.update(start_date=start,end_date=end,duration_months=_estimate_duration_months(start,end),
+                           is_current=end.lower() in {"present","current","now"})
+            continue
         is_bullet = ln.startswith(("-", "•", "*"))
         looks_like_heading = (not is_bullet) and (
             date_match is not None or "|" in ln or " at " in ln.lower() or " — " in ln or " - " in ln
@@ -202,9 +212,7 @@ def _parse_entries(lines: list[str], default_category: str) -> list[dict[str, An
 
             lower_entry = ln.lower()
             category = default_category
-            if default_category == "employment" and any(
-                kw in lower_entry for kw in ("intern", "internship", "trainee", "apprentice")
-            ):
+            if default_category == "employment" and re.search(r"\b(intern|internship|trainee|apprentice)\b",lower_entry):
                 category = "internship"
 
             current = {
@@ -236,6 +244,7 @@ def _parse_entries(lines: list[str], default_category: str) -> list[dict[str, An
 def parse_resume_facts(raw_text: str) -> dict[str, Any]:
     """Extract structured, non-fabricated facts separating employment, internships, projects, and education."""
     injection_flags = detect_prompt_injection(raw_text)
+    raw_text = sanitize_untrusted_text(raw_text,max_chars=200000).clean_text
     sections = _split_sections(raw_text)
     header_lines = sections.get("header", [])
 
@@ -273,7 +282,13 @@ def parse_resume_facts(raw_text: str) -> dict[str, Any]:
     certifications = _parse_entries(sections.get("certifications", []), "certification")
     skills = _extract_skills(raw_text, sections.get("skills", []))
 
-    verified_emp_months = sum(e.get("duration_months", 0) for e in employment)
+    months=set()
+    now = datetime.now()
+    for entry in employment:
+        start,end=_parse_month_year(entry["start_date"]),_parse_month_year(entry["end_date"])
+        if start and end:
+            months.update(range(start[0]*12+start[1],min(end[0]*12+end[1],now.year*12+now.month)+1))
+    verified_emp_months = len(months)
     internship_months = sum(e.get("duration_months", 0) for e in internships)
 
     return {

@@ -20,3 +20,9 @@ Baseline commit e5ecab0. The previous completion ledger is available with `git s
 
 - Public APIs tested with generic roles. New JobsForce regional and worldwide Freehire feeds, India-filtered Himalayas, bounded fetches and per-request ledger. The first revised run returned 233 canonical rows from 235 evidence rows. Head titles and video editor false positives prompted further changes. Fresh databases default four low-yield sources off. No paid API or Codex connection is used at runtime.
 - Original offline tests passed 20/20 after the changes. SQLite migration upgrade, metadata check, downgrade one revision and re-upgrade succeeded on an isolated database. See docs/TOOLING.md for the development tools.
+
+## Profile, application and operations checkpoint
+
+- 32 offline tests passed, with two deprecation warnings. Verified guarded preview fixtures, revision retention, disk tamper denial, private export deletion, disabled cross-approval, profile protection and overlap parsing.
+- Recovery wired into enabled scheduler startup. Briefings run on completion with an IST checkpoint and optional refreshes. Encrypted server-side profile snapshots, downloaded JSON remains private plaintext.
+- Initial Chrome/axe matrix covered seven pages at two widths. Detected 141px application and 149px communication overflow plus three non-focusable scroll containers. Next step is to repair these and rerun the 14 checks. Semgrep CE 1.189.0 completed three local rules with 0 findings on 60 targets before integration changes.

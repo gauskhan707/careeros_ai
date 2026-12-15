@@ -38,7 +38,9 @@ async def upload_resume(
     label: str = Form(default="Master Resume"),
     db: Session = Depends(get_db),
 ) -> ResumeVersionOut:
-    content = await file.read()
+    if get_active_profile_out(db).source_mode=="sample_fixture":
+        raise HTTPException(409,"Delete the sample profile before importing your own résumé.")
+    content = await file.read(10 * 1024 * 1024+1)
     try:
         rv = upload_and_parse_resume(
             db,
@@ -52,7 +54,7 @@ async def upload_resume(
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Failed to parse uploaded resume: {exc}",
+            detail="Cannot extract readable résumé text. Try a text document.",
         ) from exc
 
     return ResumeVersionOut(
@@ -81,6 +83,9 @@ def confirm_resume(payload: ConfirmResumeFactsIn, db: Session = Depends(get_db))
 
 @router.post("/demo-seed")
 def seed_demo(db: Session = Depends(get_db)) -> dict:
+    p=get_active_profile_out(db)
+    if p.source_mode!="sample_fixture" and (p.version>1 or p.resumes or p.confirmed_by_user_at or p.skill_evidence):
+        raise HTTPException(409,"Sample data cannot replace an existing profile.")
     return seed_sample_profile_and_demo_jobs(db)
 
 

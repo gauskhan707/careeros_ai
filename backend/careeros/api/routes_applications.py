@@ -203,7 +203,11 @@ def download_artifact(app_id: int, artifact_id: int, db: Session = Depends(get_d
     art = db.get(Artifact, artifact_id)
     if art is None or art.application_id != app_id or not art.file_path:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact not found")
-    path = Path(art.file_path)
+    from careeros.config import get_settings
+    import hashlib
+    path = Path(art.file_path).resolve()
+    if not path.is_relative_to(get_settings().exports_dir.resolve()) or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest()!=art.sha256:
+        raise HTTPException(409,"Artifact missing or changed")
     if not path.exists():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact file missing on disk")
     return FileResponse(path=str(path), filename=path.name)
@@ -228,8 +232,11 @@ def create_approval(app_id: int, payload: ApprovalRequestIn, db: Session = Depen
 @router.post("/approvals/{approval_id}/decide")
 def decide_app_approval(approval_id: int, payload: ApprovalDecideIn, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
+        record=db.get(Approval,approval_id)
+        if not record or record.action_type not in {"submit_application","send_outreach"}:
+            raise ApprovalError("Expected application approval")
         ap = decide_approval(db, approval_id=approval_id, approve=payload.approve, decision_note=payload.decision_note)
-        if ap.application_id and ap.status == "approved":
+        if ap.application_id and ap.status == "approved" and ap.action_type=="submit_application":
             app = db.get(Application, ap.application_id)
             if app and app.status == "prepared":
                 app.status = "approved"

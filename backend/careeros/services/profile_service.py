@@ -14,6 +14,8 @@ from careeros.config import get_settings
 from careeros.db.models import (
     DEFAULT_GEO_PRIORITY_TIERS,
     DEFAULT_MATCH_WEIGHTS,
+    Artifact,
+    Approval,
     Employer,
     JobCanonical,
     JobSourceEvidence,
@@ -169,6 +171,8 @@ def get_or_create_active_profile(db: Session) -> Profile:
     db.flush()
     pref = Preference(
         profile_id=profile.id,
+        cron_discovery=get_settings().careeros_discovery_cron,
+        cron_briefing=get_settings().careeros_briefing_cron,
         geo_priority_tiers_json=list(DEFAULT_GEO_PRIORITY_TIERS),
         weights_json=dict(DEFAULT_MATCH_WEIGHTS),
     )
@@ -202,9 +206,9 @@ def _apply_preference_update(pref: Preference, upd: PreferenceUpdateIn) -> None:
         pref.geo_priority_tiers_json = [g.model_dump() for g in upd.geo_priority_tiers]
     if upd.mumbai_radius_km is not None:
         pref.mumbai_radius_km = upd.mumbai_radius_km
-    if upd.salary_min is not None:
+    if "salary_min" in upd.model_fields_set:
         pref.salary_min = upd.salary_min
-    if upd.salary_max is not None:
+    if "salary_max" in upd.model_fields_set:
         pref.salary_max = upd.salary_max
     if upd.salary_currency is not None:
         pref.salary_currency = upd.salary_currency
@@ -256,7 +260,7 @@ def _replace_skill_evidence(
         )
 
 
-def update_profile(db: Session, payload: ProfileUpdateIn) -> ProfileOut:
+def update_profile(db: Session, payload: ProfileUpdateIn, resume_id: int | None = None) -> ProfileOut:
     profile = get_or_create_active_profile(db)
 
     simple_fields = [
@@ -281,14 +285,14 @@ def update_profile(db: Session, payload: ProfileUpdateIn) -> ProfileOut:
         _apply_preference_update(pref, payload.preferences)
 
     if payload.skill_evidence is not None:
-        _replace_skill_evidence(db, profile.id, payload.skill_evidence)
+        _replace_skill_evidence(db, profile.id, payload.skill_evidence,resume_id)
 
     profile.version += 1
     if payload.confirm:
         profile.confirmed_by_user_at = utcnow()
-    if profile.source_mode == "sample_fixture" and payload.full_name and "(Sample Fixture" not in payload.full_name:
-        profile.source_mode = "live"
-
+    elif payload.model_fields_set - {"preferences","confirm"}:
+        profile.confirmed_by_user_at=None
+    db.query(Approval).filter(Approval.profile_id==profile.id, Approval.status.in_(["pending","approved"])).update({"status":"invalidated"})
     db.commit()
     db.refresh(profile)
     log_audit_event(
@@ -321,10 +325,12 @@ def upload_and_parse_resume(
     file_hash = hashlib.sha256(content).hexdigest()
     safe_name = f"{uuid.uuid4().hex}{ext}"
     dest_path = settings.uploads_dir / safe_name
-    dest_path.write_bytes(content)
 
     raw_text = extract_text_from_resume(ext, content)
+    if not raw_text.strip() or len(raw_text)>200000:
+        raise ValueError("Empty or too large")
     parsed_facts = parse_resume_facts(raw_text)
+    dest_path.write_bytes(content)
 
     existing_count = (
         db.query(ResumeVersion).filter(ResumeVersion.profile_id == profile.id).count()
@@ -388,9 +394,7 @@ def confirm_resume_facts(db: Session, payload: ConfirmResumeFactsIn) -> ProfileO
     }
     rv.status = "confirmed"
     profile.source_mode = "live"
-    db.commit()
-
-    return update_profile(db, update_payload)
+    return update_profile(db, update_payload, rv.id)
 
 
 def seed_sample_profile_and_demo_jobs(db: Session) -> dict[str, Any]:
@@ -810,11 +814,17 @@ def delete_profile_completely(db: Session, *, delete_demo_jobs: bool = False) ->
 
     profile_id = profile.id
     resumes = db.query(ResumeVersion).filter(ResumeVersion.profile_id == profile_id).all()
-    removed_files = 0
+    settings=get_settings()
+    removed_files=0
+    for art in db.query(Artifact).filter_by(profile_id=profile_id):
+        path=Path(art.file_path).resolve()
+        if path.is_relative_to(settings.exports_dir.resolve()) and path.is_file():
+            path.unlink()
+            removed_files+=1
     for r in resumes:
         if r.stored_path:
             p = Path(r.stored_path)
-            if p.exists() and p.is_file():
+            if p.resolve().is_relative_to(settings.uploads_dir.resolve()) and p.is_file():
                 p.unlink(missing_ok=True)
                 removed_files += 1
 

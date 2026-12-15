@@ -129,14 +129,18 @@ def decide_approval(
     expires_at = approval.expires_at
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=timezone.utc)
-    if now > expires_at:
+    if now >= expires_at:
         approval.status = "expired"
         db.commit()
         raise ApprovalError(f"Approval {approval_id} has expired")
 
-    approval.status = "approved" if approve else "rejected"
-    approval.decided_at = now
-    approval.decision_note = decision_note.strip()
+    changed = db.query(Approval).filter_by(id=approval_id,status="pending").update(
+        {"status":"approved" if approve else "rejected","decided_at":now,"decision_note":decision_note.strip()},
+        synchronize_session=False)
+    if changed!=1:
+        db.rollback()
+        raise ApprovalError("Decision already recorded")
+    db.refresh(approval)
     _record_gate_audit(
         db,
         action="decide_approval",
@@ -210,7 +214,7 @@ def verify_and_consume_approval(
     expires_at = approval.expires_at
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=timezone.utc)
-    if now > expires_at:
+    if now >= expires_at:
         approval.status = "expired"
         _record_gate_audit(
             db,
@@ -242,8 +246,15 @@ def verify_and_consume_approval(
         db.commit()
         raise ApprovalError("Approval invalidated: destination, artifacts, or answers changed after approval")
 
-    approval.status = "consumed"
-    approval.consumed_at = now
+    changed = db.query(Approval).filter(
+        Approval.id==approval_id,Approval.status=="approved",Approval.nonce==approval.nonce,
+        Approval.expires_at>now,Approval.action_type==expected_action_type,
+        Approval.target_destination==expected_destination.strip(),Approval.dry_run==expected_dry_run,
+        Approval.payload_hash==expected_hash,
+    ).update({"status":"consumed","consumed_at":now},synchronize_session=False)
+    if changed!=1:
+        db.rollback()
+        raise ApprovalError("Approval changed, expired or already consumed")
     _record_gate_audit(
         db,
         action="consume_approval",

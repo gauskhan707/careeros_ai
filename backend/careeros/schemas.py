@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+import re
+import math
 
 
 class SkillEvidenceIn(BaseModel):
@@ -59,6 +61,28 @@ class PreferenceUpdateIn(BaseModel):
     notifications_enabled: bool | None = None
     missed_run_policy: Literal["run_once_on_startup", "skip_until_next_window"] | None = None
     dry_run_default: bool | None = None
+
+
+    @field_validator("cron_discovery","cron_briefing")
+    @classmethod
+    def daily_only(cls,value):
+        if value and not re.fullmatch(r"[0-5]?\d (?:[01]?\d|2[0-3]) \* \* \*",value):
+            raise ValueError("Expected a daily minute and hour, e.g. 0 6 * * *")
+        return value
+
+    @field_validator("weights")
+    @classmethod
+    def check_weights(cls,value):
+        if value is not None and (not value or any(not math.isfinite(x) or x<0 for x in value.values()) or not sum(value.values())):
+            raise ValueError("Invalid weights")
+        return value
+
+    @field_validator("timezone")
+    @classmethod
+    def check_timezone(cls,value):
+        if value and value!="Asia/Kolkata":
+            raise ValueError("Scheduling uses Asia/Kolkata")
+        return value
 
 
 class PreferenceOut(BaseModel):

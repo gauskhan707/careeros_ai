@@ -27,6 +27,7 @@ def build_tailored_resume_markdown(
     match: MatchAssessment | None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Generate tailored Markdown resume using ONLY confirmed profile facts & verified SkillEvidence."""
+    evidences=[ev for ev in evidences if ev.verified_by_user]
     source_facts: list[dict[str, Any]] = []
     req_skills_low = {s.lower() for s in (job.required_skills_json or [])}
 
@@ -49,7 +50,7 @@ def build_tailored_resume_markdown(
     if profile.summary:
         lines.append(profile.summary)
     else:
-        lines.append(profile.headline or f"Candidate targeting {job.canonical_title} with verified skills.")
+        lines.append(profile.headline or f"Interested in the {job.canonical_title} position.")
     source_facts.append({"section": "summary", "source": f"Profile v{profile.version} ({profile.source_mode})"})
 
     # Skills ordered with job-matched skills first (zero invented skills!)
@@ -67,6 +68,8 @@ def build_tailored_resume_markdown(
 
     def _append_category(heading: str, cat: str) -> None:
         items = [e for e in evidences if e.category == cat]
+        if cat=="project":
+            items.sort(key=lambda e:-len(req_skills_low.intersection(k.lower() for k in e.skills_json)))
         if not items:
             return
         lines.extend(["", f"## {heading}"])
@@ -95,15 +98,6 @@ def build_tailored_resume_markdown(
     _append_category("Education", "education")
     _append_category("Certifications", "certification")
 
-    if match and match.matched_skills_json:
-        lines.extend(
-            [
-                "",
-                "## Role Alignment Note",
-                f"- Verified overlap with {job.employer_name} ({job.canonical_title}): {', '.join(match.matched_skills_json)}",
-            ]
-        )
-
     return "\n".join(lines).strip() + "\n", source_facts
 
 
@@ -115,42 +109,27 @@ def build_cover_letter_markdown(
     match: MatchAssessment | None,
 ) -> str:
     """Draft truthful cover letter citing only verified employment/internship/project facts."""
-    matched = (match.matched_skills_json if match else []) or []
-    projects = [e for e in evidences if e.category == "project"]
-    employment = [e for e in evidences if e.category == "employment"]
-
-    body: list[str] = [
-        f"Dear {job.employer_name} Hiring Team,",
-        "",
-        f"I am applying for the {job.canonical_title} role ({job.location_raw or 'listed location'}). "
-        f"Based on my verified profile ({profile.experience_months_verified} months confirmed employment experience"
-        f"{', plus separate internship and project work' if projects else ''}), "
-        f"my background aligns directly with your technical requirements.",
-        "",
-    ]
+    verified = [e for e in evidences if e.verified_by_user]
+    wanted = {s.lower() for s in job.required_skills_json}
+    ranked = sorted(verified,key=lambda e:-len(wanted.intersection(s.lower() for s in e.skills_json)))
+    matched = list(dict.fromkeys(s for e in ranked for s in e.skills_json if s.lower() in wanted))
+    body=[f"Dear {job.employer_name} hiring team,", "",
+          f"I am applying for the {job.canonical_title} position."]
     if matched:
-        body.append(
-            f"My confirmed hands-on skills matching your posting include: {', '.join(matched[:8])}."
-        )
-    if employment:
-        emp0 = employment[0]
-        body.append(
-            f"Most recently as {emp0.title} at {emp0.organization} ({emp0.start_date} - {emp0.end_date}), "
-            f"I worked on: {emp0.description or 'applied engineering deliverables'}."
-        )
-    if projects:
-        p0 = projects[0]
-        body.append(
-            f"In addition, my project '{p0.title}' ({p0.evidence_url or 'verified portfolio'}) demonstrates practical experience in {p0.description or ', '.join(p0.skills_json)}."
-        )
-    body.extend(
-        [
-            "",
-            "Thank you for considering my application. All statements above reflect verified items in my career profile.",
-            "",
-            f"Sincerely,\n{profile.full_name or 'Candidate'}",
-        ]
-    )
+        body.append(f"My skills include {', '.join(matched[:5])}.")
+    for category in ("employment","internship","project"):
+        ev = next((e for e in ranked if e.category==category),None)
+        if ev:
+            label={"employment":"In my role","internship":"During my internship","project":"In my project"}[category]
+            where = f" at {ev.organization}" if ev.organization else ""
+            body.extend(["",f"{label} {ev.title}{where}, I used {', '.join(ev.skills_json[:4])}."
+                if ev.skills_json else f"{ev.title}{where} ({category})"])
+            if ev.description:
+                body.append(ev.description)
+            if ev.evidence_url:
+                body.append(ev.evidence_url)
+    body.extend(["","I would welcome a conversation about the team's priorities and how I could contribute.",
+                 "",f"Sincerely,\n{profile.full_name}"])
     return "\n".join(body).strip() + "\n"
 
 

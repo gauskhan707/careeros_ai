@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+from pathlib import Path
+from sqlalchemy.exc import IntegrityError
+from careeros.security.url_guard import validate_link
+from careeros.agents.discovery.persistence import refresh_expiry
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -34,7 +38,6 @@ from careeros.security.approval_gate import (
     invalidate_application_approvals,
     verify_and_consume_approval,
 )
-from careeros.security.url_guard import UnsafeURLError, validate_outbound_url
 from careeros.services.audit_service import log_audit_event
 from careeros.services.profile_service import get_or_create_active_profile
 
@@ -77,7 +80,11 @@ def shortlist_job(db: Session, job_id: int, notes: str = "") -> Application:
         notes=notes,
     )
     db.add(app)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return db.query(Application).filter_by(profile_id=profile.id,job_canonical_id=job.id).one()
     db.refresh(app)
     log_audit_event(
         db,
@@ -95,7 +102,7 @@ def shortlist_job(db: Session, job_id: int, notes: str = "") -> Application:
 def _build_screening_qa(db: Session, profile_id: int, job: JobCanonical) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     saved = {
         sa.question_key: sa
-        for sa in db.query(SavedAnswer).filter(SavedAnswer.profile_id == profile_id).all()
+        for sa in db.query(SavedAnswer).filter(SavedAnswer.profile_id == profile_id,SavedAnswer.verified_by_user.is_(True)).all()
     }
     answers: dict[str, Any] = {}
     unknowns: list[dict[str, Any]] = []
@@ -123,7 +130,7 @@ def _build_screening_qa(db: Session, profile_id: int, job: JobCanonical) -> tupl
     if job.geo_tier == 9 or "sponsor" in job.description_sanitized.lower():
         sa_spons = saved.get("us_sponsorship")
         if sa_spons and not sa_spons.is_unknown and sa_spons.verified_by_user:
-            answers["visa_sponsorship"] = sa_spons.answer_text
+            answers["us_sponsorship"] = sa_spons.answer_text
         else:
             unknowns.append({
                 "question_key": "us_sponsorship",
@@ -133,7 +140,7 @@ def _build_screening_qa(db: Session, profile_id: int, job: JobCanonical) -> tupl
 
     sa_ctc = saved.get("current_ctc")
     if sa_ctc and not sa_ctc.is_unknown and sa_ctc.verified_by_user:
-        answers["salary_expectation"] = sa_ctc.answer_text
+        answers["current_ctc"] = sa_ctc.answer_text
     else:
         unknowns.append({
             "question_key": "current_ctc",
@@ -157,16 +164,23 @@ def prepare_application_package(db: Session, app_id: int) -> dict[str, Any]:
     if job is None:
         raise ValueError("Target job not found")
 
-    evidences = db.query(SkillEvidence).filter(SkillEvidence.profile_id == profile.id).all()
+    refresh_expiry(db)
+    if job.verification_status in {"withdrawn","expired"} or app.status not in {"shortlisted","prepared","approved"}:
+        raise ValueError("Closed listing or application cannot be prepared")
+    if profile.id!=app.profile_id or not profile.confirmed_by_user_at:
+        raise ValueError("Confirm the career profile before preparing materials")
+    if (profile.source_mode=="sample_fixture") != job.is_demo:
+        raise ValueError("Use your confirmed live profile for live jobs and the sample only for demo jobs")
+    evidences = db.query(SkillEvidence).filter_by(profile_id=profile.id,verified_by_user=True).all()
     master_resume = (
         db.query(ResumeVersion)
-        .filter(ResumeVersion.profile_id == profile.id)
+        .filter(ResumeVersion.profile_id == profile.id,ResumeVersion.status=="confirmed")
         .order_by(ResumeVersion.is_master.desc(), ResumeVersion.id.desc())
         .first()
     )
     match = (
         db.query(MatchAssessment)
-        .filter(MatchAssessment.profile_id == profile.id, MatchAssessment.job_canonical_id == job.id)
+        .filter(MatchAssessment.profile_id == profile.id, MatchAssessment.job_canonical_id == job.id,MatchAssessment.profile_version==profile.version)
         .first()
     )
 
@@ -181,10 +195,12 @@ def prepare_application_package(db: Session, app_id: int) -> dict[str, Any]:
     )
     diff_report = compute_diff_from_master(master_resume, tailored_md)
 
+    revision=secrets.token_hex(8)
+    source_facts.append({"profile_version":profile.version,"job_version":job.content_version,"revision":revision})
     export_dir = get_export_dir()
-    docx_path = export_dir / f"app_{app.id}_resume.docx"
-    pdf_path = export_dir / f"app_{app.id}_resume.pdf"
-    cover_pdf_path = export_dir / f"app_{app.id}_cover_letter.pdf"
+    docx_path = export_dir / f"app_{app.id}_{revision}_resume.docx"
+    pdf_path = export_dir / f"app_{app.id}_{revision}_resume.pdf"
+    cover_pdf_path = export_dir / f"app_{app.id}_{revision}_cover_letter.pdf"
 
     docx_report = export_ats_docx(tailored_md, docx_path)
     pdf_report = export_ats_pdf(tailored_md, pdf_path)
@@ -233,11 +249,8 @@ def prepare_application_package(db: Session, app_id: int) -> dict[str, Any]:
     outreach_draft = (
         f"Hi {job.employer_name} Recruiting Team,\n\n"
         f"I recently reviewed your {job.canonical_title} opening ({job.official_apply_url}). "
-        f"With {profile.experience_months_verified} months verified experience and hands-on work in "
-        f"{', '.join((match.matched_skills_json if match else [])[:4]) or 'Python & AI'}, "
-        f"I would welcome the chance to apply or connect.\n\nBest,\n{profile.full_name or 'Candidate'}"
+        f"Could you share which skills matter most for this role?\n\nBest,\n{profile.full_name}"
     )
-
     app.tailored_resume_artifact_id = art_pdf.id
     app.cover_letter_artifact_id = art_cover.id
     app.screening_answers_json = answers
@@ -287,6 +300,8 @@ def update_screening_answers(
     if app is None:
         raise ValueError("Application not found")
 
+    if app.status not in {"prepared","approved"} or not answers_update or any(not k.strip() or len(k)>120 or not v.strip() or len(v)>4000 for k,v in answers_update.items()):
+        raise ValueError("Provide nonempty answers on a prepared application")
     merged = dict(app.screening_answers_json or {})
     merged.update({k: v for k, v in answers_update.items() if k})
     app.screening_answers_json = merged
@@ -322,8 +337,28 @@ def update_screening_answers(
 
 
 def _artifact_hashes_for_app(db: Session, app: Application) -> dict[str, str]:
-    arts = db.query(Artifact).filter(Artifact.application_id == app.id).all()
-    return {f"{a.artifact_type}:{a.id}": a.sha256 for a in arts}
+    arts = db.query(Artifact).filter_by(application_id=app.id).order_by(Artifact.id.desc()).limit(3).all()
+    profile = get_or_create_active_profile(db)
+    job = db.get(JobCanonical,app.job_canonical_id)
+    if (len({a.artifact_type for a in arts}) != 3 or app.profile_id!=profile.id
+            or not profile.confirmed_by_user_at or app.status not in {"prepared","approved"}):
+        raise ApprovalError("Prepare a complete package with a confirmed profile first")
+    hashes={}
+    for a in arts:
+        meta = a.source_facts_json[-1] if a.source_facts_json else {}
+        path=Path(a.file_path).resolve()
+        if (not path.is_relative_to(get_export_dir().resolve()) or not path.is_file()
+                or hashlib.sha256(path.read_bytes()).hexdigest()!=a.sha256
+                or meta.get("profile_version")!=profile.version or meta.get("job_version")!=job.content_version
+                or not a.ats_readability_report_json.get("ats_readable")):
+            raise ApprovalError("Package missing, stale, changed or unreadable. Prepare again.")
+        hashes[f"{a.artifact_type}:{a.id}"]=a.sha256
+    return hashes
+
+
+def _binding(app: Application, job: JobCanonical) -> dict:
+    return {"application_id":app.id,"profile_id":app.profile_id,"job_id":job.id,
+            "job_version":job.content_version,"requisition":job.requisition_id}
 
 
 def request_application_approval(
@@ -346,13 +381,12 @@ def request_application_approval(
 
     # Validate destination URL via SSRF guard (skipping .invalid demo fixture domains)
     dest = job.official_apply_url or job.canonical_url
-    if not dest.endswith(".invalid") and ".invalid/" not in dest:
-        try:
-            validate_outbound_url(dest)
-        except UnsafeURLError as exc:
-            raise ApprovalError(f"Unsafe target destination blocked: {exc}") from exc
-
-    use_dry_run = get_settings().careeros_dry_run_default if dry_run is None else dry_run
+    refresh_expiry(db)
+    validate_link(dest)
+    if job.verification_status in {"expired","withdrawn"} or dry_run is False:
+        raise ApprovalError("Only dry runs for active listings are supported")
+    use_dry_run = True
+    invalidate_application_approvals(db,application_id=app.id,reason="new_review")
     hashes = _artifact_hashes_for_app(db, app)
     return create_approval_request(
         db,
@@ -364,6 +398,7 @@ def request_application_approval(
         screening_answers=app.screening_answers_json,
         dry_run=use_dry_run,
         ttl_hours=ttl_hours,
+        extra=_binding(app,job),
     )
 
 
@@ -384,14 +419,20 @@ def execute_submission(
         raise ApprovalError(
             "Submission blocked: previous attempt ended in failed_uncertain. Inspect receipt and reset manually before retrying."
         )
-    if app.status == "submitted":
+    if app.submitted_at or app.status not in {"prepared","approved"}:
         raise ApprovalError("Duplicate submission prevented: application is already submitted.")
 
     job = db.get(JobCanonical, app.job_canonical_id)
     if job is None:
         raise ValueError("Target job not found")
 
+    refresh_expiry(db)
+    if mode == "authorized_api":
+        raise ApprovalError("No authorized submission connector")
     if mode == "manual_package":
+        if not manual_confirmation_note.strip():
+            raise ApprovalError("Confirm the external submission with a receipt note")
+        invalidate_application_approvals(db,application_id=app.id,reason="manual_confirmation")
         receipt = {
             "mode": "manual_package",
             "apply_url": job.official_apply_url,
@@ -409,7 +450,9 @@ def execute_submission(
     if approval_id is None:
         raise ApprovalError("Explicit approval_id is required for automated/dry-run submission")
 
-    dry_run_flag = mode == "dry_run" or get_settings().careeros_dry_run_default
+    if job.verification_status in {"expired","withdrawn"} or mode!="dry_run":
+        raise ApprovalError("Unavailable listing or unsupported submission mode")
+    dry_run_flag=True
     dest = job.official_apply_url or job.canonical_url
     hashes = _artifact_hashes_for_app(db, app)
 
@@ -422,6 +465,7 @@ def execute_submission(
         expected_artifact_hashes=hashes,
         expected_screening_answers=app.screening_answers_json,
         expected_dry_run=dry_run_flag,
+        extra=_binding(app,job),
     )
 
     if dry_run_flag:
@@ -463,9 +507,12 @@ def update_application_status(
     app = db.get(Application, app_id)
     if app is None:
         raise ValueError("Application not found")
+    if new_status in {"approved","submitted"} or (app.status=="failed_uncertain" and not note.strip()):
+        raise ValueError("Use approval or receipt workflow. Reconciliation requires a note.")
     allowed = VALID_TRANSITIONS.get(app.status, set())
     if new_status != app.status and new_status not in allowed:
         raise ValueError(f"Invalid application transition from {app.status} to {new_status}")
+    invalidate_application_approvals(db,application_id=app.id,reason="status_change")
     app.status = new_status
     app.last_status_change_at = utcnow()
     if note:

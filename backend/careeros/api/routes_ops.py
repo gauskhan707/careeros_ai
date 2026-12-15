@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -89,5 +89,26 @@ def create_backup(db: Session = Depends(get_db)) -> dict[str, Any]:
 def restore_backup(payload: RestoreIn, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         return restore_from_snapshot(db, payload.snapshot)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except (ValueError,KeyError,TypeError) as exc:
+        raise HTTPException(400,"Invalid or incomplete profile snapshot") from exc
+
+
+class AutomationSettings(BaseModel):
+    enabled: bool
+    notifications: bool = True
+
+
+@router.put("/scheduler")
+async def configure_scheduler(payload: AutomationSettings,db: Session=Depends(get_db)):
+    from careeros.config import get_settings
+    from careeros.orchestrator.scheduler import stop_scheduler,start_scheduler_if_enabled
+    if get_settings().careeros_scheduler_enabled and not payload.enabled:
+        raise HTTPException(409,"Scheduling is forced by the server launch flag. Restart without that flag to disable it.")
+    pref=get_or_create_active_profile(db).preferences
+    pref.scheduler_enabled=payload.enabled
+    pref.notifications_enabled=payload.notifications
+    db.commit()
+    stop_scheduler()
+    if payload.enabled:
+        start_scheduler_if_enabled()
+    return scheduler_runtime_status()

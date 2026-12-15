@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from careeros import __version__
 from careeros.api.routes_applications import router as applications_router
 from careeros.api.routes_discovery import router as discovery_router
+from careeros.api.routes_integrations import router as integrations_router
 from careeros.api.routes_jobs import router as jobs_router
 from careeros.api.routes_matching import router as matching_router
 from careeros.api.routes_ops import router as ops_router
@@ -96,6 +97,7 @@ def create_app() -> FastAPI:
         return response
 
     app.include_router(system_router)
+    app.include_router(integrations_router)
     app.include_router(profile_router)
     app.include_router(discovery_router)
     app.include_router(matching_router)
