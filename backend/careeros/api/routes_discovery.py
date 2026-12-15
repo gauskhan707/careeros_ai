@@ -137,12 +137,17 @@ def decide_source_approval(approval_id: int, approve: bool = True, db: Session =
 
 @router.post("/run")
 async def trigger_discovery(payload: DiscoveryRunRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
-    return await run_discovery_orchestration(
+    res = await run_discovery_orchestration(
         db,
         source_keys=payload.source_keys,
         max_per_source=payload.max_per_source,
         trigger="manual",
     )
+    from careeros.agents.matching.engine import run_matching_for_active_profile
+
+    match_res = run_matching_for_active_profile(db)
+    res["matching"] = match_res
+    return res
 
 
 @router.post("/inspect-url")

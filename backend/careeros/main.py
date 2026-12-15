@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from careeros import __version__
 from careeros.api.routes_discovery import router as discovery_router
 from careeros.api.routes_jobs import router as jobs_router
+from careeros.api.routes_matching import router as matching_router
 from careeros.api.routes_profile import router as profile_router
 from careeros.api.routes_system import router as system_router
 from careeros.config import ROOT_DIR, get_settings
@@ -63,6 +64,7 @@ def create_app() -> FastAPI:
     app.include_router(system_router)
     app.include_router(profile_router)
     app.include_router(discovery_router)
+    app.include_router(matching_router)
     app.include_router(jobs_router)
 
     frontend_dist = Path(ROOT_DIR) / "frontend" / "dist"

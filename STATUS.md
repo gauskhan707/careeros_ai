@@ -1,12 +1,13 @@
 # CareerOS AI — Implementation Status
 
-**Last Updated:** 2026-12-15 (Phase 2 completed; entering Phase 3)
+**Last Updated:** 2026-12-15 (Phase 3 completed; entering Phase 4)
 
 ## Phase Tracker
 - [x] **Phase 0 — Audit & Decisions:** Workspace/runtime inventory, live probe of candidate GitHub repos & 14 public job/ATS endpoints, license/compliance verification, `.gitignore`, `.env.example`, `pyproject.toml`, initial docs (`ARCHITECTURE.md`, `PROVIDER_AUDIT.md`, `SECURITY.md`, `ACCEPTANCE.md`, `OPERATIONS.md`, `AGENTS.md`).
 - [x] **Phase 1 — Working Foundation:** All 23 SQLAlchemy ORM models, Alembic migration (`3ade01d47e5f_initial_schema.py`), FastAPI app, secret redaction/SSRF/upload/approval security core, PDF/DOCX/TXT résumé parser separating employment/internships/projects/education, synthetic 6-month fixture + `is_demo=True` demo jobs, React TypeScript Vite onboarding/feed/ops UI.
 - [x] **Phase 2 — Discovery Vertical Slice:** Agent 1 with 13 active free public & direct ATS adapters (`freehire`, `himalayas`, `remotive`, `jobicy`, `remoteok`, `workingnomads`, `weworkremotely`, `arbeitnow`, `greenhouse_direct`, `lever_direct`, `ashby_direct`, `smartrecruiters_direct`, `hn_hiring`) + gated optional keyed adapters + policy-disabled restricted entries + quarantined source discovery + employer intel + manual URL/JD inspector + conservative deduplication retaining all `JobSourceEvidence` + Central Orchestrator partial-failure handling & budgets.
-- [ ] **Phase 3 — Matching & Eligibility Engine**
+- [x] **Phase 3 — Matching & Eligibility Engine:** Agent 2 mandatory constraint gate (`eligible`, `potentially_eligible`, `unknown`, `ineligible`) with quoted evidence & timestamps, strict 5+ yr filtering vs flexible stretch role detection, strict protection against inflating projects into employment years, neutral unknown-salary handling, NumPy TF-IDF + career-ontology semantic similarity + heuristic subscores (`30/25/20/15/10`), gap/learning/interview guidance, and feedback calibration (`/api/matching/*`).
+- [ ] **Phase 4 — Applications & Approval State Machine**
 - [ ] **Phase 3 — Matching & Eligibility Engine**
 - [ ] **Phase 4 — Applications & Approval State Machine**
 - [ ] **Phase 5 — Production-Quality UI, Accessibility & Playwright E2E**
@@ -25,8 +26,12 @@
   - `.\.venv\Scripts\python.exe -m pytest -v`: 11/11 passed (exact 9-tier geo classification, US-only/ambiguous remote safeguards, closed/expired job status check, multi-source requisition deduplication retaining all `JobSourceEvidence`, distinct-location preservation, partial failure visibility, daily call budget cap, quarantined source approval gate, and live discovery smoke test across Freehire, Himalayas, and Ashby Sarvam AI).
   - `.\.venv\Scripts\ruff.exe check backend/careeros backend/tests`: 0 errors.
 
+- Phase 3 Verification (2026-12-15):
+  - `.\.venv\Scripts\python.exe -m pytest -v`: 14/14 passed (6-month scenario matching vs 5+ yr strict, flexible stretch role, US-only remote ineligible, ambiguous remote stays unknown despite high skill fit, project-only non-inflation, feedback calibration).
+  - `.\.venv\Scripts\ruff.exe check backend/careeros backend/tests`: 0 errors.
+
 ## Current Blockers
 - **Paid / Keyed Providers & LLMs:** No `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `EXA_API_KEY`, `BRAVE_SEARCH_API_KEY`, `THEIRSTACK_API_KEY`, `JSEARCH_API_KEY`, `ADZUNA_*`, or `GOOGLE_CLIENT_*` keys configured. Platform defaults to free live sources + deterministic local heuristic/TF-IDF matching without paid dependencies.
 
 ## Next Exact Task
-- Implement Phase 3: Agent 2 Career Intelligence & Matching (mandatory constraint checks, `eligible` / `potentially_eligible` / `unknown` / `ineligible` with quoted evidence, stretch-role detection, hybrid TF-IDF/ontology + deterministic heuristic weights `30/25/20/15/10`, gap/learning/interview recommendations, user feedback calibration, and Match API/UI).
+- Implement Phase 4: Agent 3 Application & Career Management (truth-guarded tailored DOCX/PDF/MD resumes + diffs + ATS readability checks, cover letters, screening Q&A with explicit unknowns, cryptographic approval state machine with replay/tamper/injection protection, dry-run default, idempotency, manual fallback, and interview/communication center).
