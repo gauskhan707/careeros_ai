@@ -1,6 +1,6 @@
 # CareerOS AI — Implementation Status
 
-**Last Updated:** 2026-12-15 (Phase 5 completed; entering Phase 6)
+**Last Updated:** 2026-12-15 (Phase 6 completed; entering Phase 7)
 
 ## Phase Tracker
 - [x] **Phase 0 — Audit & Decisions:** Workspace/runtime inventory, live probe of candidate GitHub repos & 14 public job/ATS endpoints, license/compliance verification, `.gitignore`, `.env.example`, `pyproject.toml`, initial docs (`ARCHITECTURE.md`, `PROVIDER_AUDIT.md`, `SECURITY.md`, `ACCEPTANCE.md`, `OPERATIONS.md`, `AGENTS.md`).
@@ -9,7 +9,8 @@
 - [x] **Phase 3 — Matching & Eligibility Engine:** Agent 2 mandatory constraint gate (`eligible`, `potentially_eligible`, `unknown`, `ineligible`) with quoted evidence & timestamps, strict 5+ yr filtering vs flexible stretch role detection, strict protection against inflating projects into employment years, neutral unknown-salary handling, NumPy TF-IDF + career-ontology semantic similarity + heuristic subscores (`30/25/20/15/10`), gap/learning/interview guidance, and feedback calibration (`/api/matching/*`).
 - [x] **Phase 4 — Applications & Approval State Machine:** Agent 3 truth-guarded tailored MD/DOCX/PDF synthesis with ATS readability round-trip verification & master diff, reusable screening Q&A flagging sensitive unknowns, SHA-256 payload-bound `ApprovalGate` (invalidated on edits, replay-proof nonces, expiry enforcement), dry-run default with verifiable receipts, `failed_uncertain` retry lock, manual fallback, inbound thread matching, approval-gated outreach, and interview prep briefs + mock Q&A (`/api/applications/*`).
 - [x] **Phase 5 — Production-Quality UI, Accessibility & Playwright E2E:** Complete 7-view responsive dashboard (Daily Briefing, Priority-Grouped Opportunity Feed with full filters/batch shortlist/evidence breakdown, Applications & Approval Queue with DOCX/PDF downloads & diff preview, Interviews & Comms Center, Sources & Discovery, Career Profile, Security & Ops), mobile drawer & responsive CSS, verified in headless Edge via Playwright E2E with 0 console errors.
-- [ ] **Phase 6 — Scheduling & Operations**
+- [x] **Phase 6 — Scheduling & Operations:** APScheduler IST daily cron (`06:00` discovery, `08:00` briefing), idempotent window locks, missed-run recovery policies (`run_once_on_startup` / `skip_until_next_window`), duplicate-notification suppression across days, partial failure briefing alerts, ZIP/JSON backup & restore (`/api/ops/*`), `Dockerfile`, `docker-compose.yml`, Windows/POSIX launch scripts.
+- [ ] **Phase 7 — Quality Improvements, Empirical Benchmark & Handover**
 - [ ] **Phase 3 — Matching & Eligibility Engine**
 - [ ] **Phase 4 — Applications & Approval State Machine**
 - [ ] **Phase 5 — Production-Quality UI, Accessibility & Playwright E2E**
@@ -40,8 +41,12 @@
   - `cd frontend; npm test && npm run build`: Vitest 1/1 passed; production Vite bundle built cleanly.
   - `.\.venv\Scripts\python.exe -m pytest backend/tests/test_phase5_e2e_ui.py -v`: PASSED in 4.85s (real Edge browser E2E: onboarding demo fixture -> priority feed + evidence panel -> shortlist -> prepare DOCX/PDF -> solve unknown screening answer -> cryptographic dry-run approval & execution -> mobile 390x844 drawer navigation; 0 browser console errors; desktop & mobile screenshots verified).
 
+- Phase 6 Verification (2026-12-15):
+  - `.\.venv\Scripts\python.exe -m pytest -v`: 21/21 passed (all Phase 1–5 tests + IST daily schedule window idempotency, partial briefing alerts, duplicate-notification exclusion, `run_once_on_startup` & `skip_until_next_window` recovery policies, ZIP/JSON backup & restore round-trip).
+  - `cd frontend; npm test && npm run build`: Vitest 1/1 passed; Vite build succeeded.
+
 ## Current Blockers
 - **Paid / Keyed Providers & LLMs:** No `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `EXA_API_KEY`, `BRAVE_SEARCH_API_KEY`, `THEIRSTACK_API_KEY`, `JSEARCH_API_KEY`, `ADZUNA_*`, or `GOOGLE_CLIENT_*` keys configured. Platform defaults to free live sources + deterministic local heuristic/TF-IDF matching without paid dependencies.
 
 ## Next Exact Task
-- Complete Phase 6 Scheduling & Operations verification: wire APScheduler startup/shutdown hooks into FastAPI lifespan, add backup/restore/scheduler controls to Security & Ops UI, add Docker Compose & Windows/POSIX launcher scripts, and pass Phase 6 tests (missed-run recovery, single-window locking, no duplicate notifications, backup/restore round-trip).
+- Run Phase 7 empirical provider coverage benchmark (`scripts/run_provider_benchmark.py`) and dependency vulnerability scan (`pip-audit`), record actual results in `docs/PROVIDER_AUDIT.md` & `docs/ACCEPTANCE.md`, finalize beginner-friendly `README.md` & `docs/OPERATIONS.md`, and verify clean final Git checkpoint.

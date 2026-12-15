@@ -15,10 +15,12 @@ from careeros.api.routes_applications import router as applications_router
 from careeros.api.routes_discovery import router as discovery_router
 from careeros.api.routes_jobs import router as jobs_router
 from careeros.api.routes_matching import router as matching_router
+from careeros.api.routes_ops import router as ops_router
 from careeros.api.routes_profile import router as profile_router
 from careeros.api.routes_system import router as system_router
 from careeros.config import ROOT_DIR, get_settings
 from careeros.db.base import Base, get_engine
+from careeros.orchestrator.scheduler import start_scheduler_if_enabled, stop_scheduler
 from careeros.security.redaction import SecretRedactingFilter
 
 
@@ -43,7 +45,11 @@ async def lifespan(_app: FastAPI):
     settings.ensure_directories()
     # Ensure schema exists when started without manual migration step (Alembic remains canonical)
     Base.metadata.create_all(bind=get_engine())
-    yield
+    start_scheduler_if_enabled()
+    try:
+        yield
+    finally:
+        stop_scheduler()
 
 
 def create_app() -> FastAPI:
@@ -67,6 +73,7 @@ def create_app() -> FastAPI:
     app.include_router(discovery_router)
     app.include_router(matching_router)
     app.include_router(applications_router)
+    app.include_router(ops_router)
     app.include_router(jobs_router)
 
     frontend_dist = Path(ROOT_DIR) / "frontend" / "dist"

@@ -1,0 +1,37 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: careeros
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-careeros-local-change-me}
+      POSTGRES_DB: careeros
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U careeros"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  careeros:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      CAREEROS_ENV: production
+      CAREEROS_HOST: 0.0.0.0
+      CAREEROS_DATABASE_URL: postgresql+psycopg://careeros:${POSTGRES_PASSWORD:-careeros-local-change-me}@postgres:5432/careeros
+      CAREEROS_SCHEDULER_ENABLED: "true"
+      CAREEROS_TIMEZONE: Asia/Kolkata
+      CAREEROS_DRY_RUN_DEFAULT: "true"
+      CAREEROS_AUTH_TOKEN: ${CAREEROS_AUTH_TOKEN:-change-this-token-before-exposing}
+      CAREEROS_SECRET_KEY: ${CAREEROS_SECRET_KEY:-change-this-secret-before-exposing}
+    volumes:
+      - careeros_data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  careeros_data:

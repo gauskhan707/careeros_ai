@@ -184,4 +184,19 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getBriefings: () => request<DailyBriefingData[]>('/api/ops/briefings').catch(() => [] as DailyBriefingData[]),
+  getSchedulerStatus: () => request<Record<string, unknown>>('/api/ops/scheduler'),
+  runDailyWindow: () =>
+    request<Record<string, unknown>>('/api/ops/scheduler/run-window', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trigger: 'manual' }),
+    }),
+  createBackup: () => request<Record<string, unknown>>('/api/ops/backup', { method: 'POST' }),
+  restoreBackup: (snapshot: Record<string, unknown>) =>
+    request<Record<string, unknown>>('/api/ops/restore', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ snapshot }),
+    }),
+  getWeeklyInsights: () => request<Record<string, unknown>>('/api/ops/insights/weekly'),
 };
