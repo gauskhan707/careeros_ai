@@ -1,4 +1,4 @@
-"""Deterministic NumPy TF-IDF + career-ontology semantic similarity helper."""
+"""Deterministic sparse TF-IDF + career-ontology semantic similarity helper."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import math
 import re
 from collections import Counter
 
-import numpy as np
+
 
 # Curated role & skill synonym expansion for early-career Data/AI/ML/RAG matching
 _ONTOLOGY_EXPANSIONS: dict[str, tuple[str, ...]] = {
@@ -50,26 +50,13 @@ def compute_corpus_semantic_scores(profile_text: str, job_texts: list[str]) -> l
     for toks in docs_tokens:
         df.update(set(toks))
 
-    vocab = {term: idx for idx, term in enumerate(df.keys())}
-    if not vocab:
-        return [0.0 for _ in job_texts]
+    # Work only on nonzero terms. Dense per-job vocab vectors scale poorly as the feed grows.
+    idf = {term: math.log((1+n_docs)/(1+freq))+1 for term,freq in df.items()}
 
-    def _vec(toks: list[str]) -> np.ndarray:
-        counts = Counter(toks)
-        arr = np.zeros(len(vocab), dtype=np.float64)
-        total = max(1, len(toks))
-        for term, cnt in counts.items():
-            idx = vocab.get(term)
-            if idx is not None:
-                idf = math.log((1.0 + n_docs) / (1.0 + df[term])) + 1.0
-                arr[idx] = (cnt / total) * idf
-        norm = float(np.linalg.norm(arr))
-        return arr / norm if norm > 0 else arr
+    def normalized(tokens):
+        weights = {t: n*idf[t] for t,n in Counter(tokens).items()}
+        norm = math.sqrt(sum(w*w for w in weights.values())) or 1
+        return {key:value/norm for key,value in weights.items()}
 
-    p_vec = _vec(docs_tokens[0])
-    scores: list[float] = []
-    for j_toks in docs_tokens[1:]:
-        j_vec = _vec(j_toks)
-        sim = float(np.dot(p_vec, j_vec))
-        scores.append(max(0.0, min(1.0, sim)))
-    return scores
+    profile = normalized(docs_tokens[0])
+    return [min(1.0,sum(profile.get(t,0)*w for t,w in normalized(tokens).items())) for tokens in docs_tokens[1:]]

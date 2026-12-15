@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from careeros.agents.discovery.workers import ensure_default_sources, inspect_public_job_url
+from careeros.agents.matching.engine import run_matching_for_active_profile
 from careeros.api.deps import verify_api_access
 from careeros.db.base import get_db
 from careeros.db.models import ProviderRun, Source, TaskRun
@@ -83,7 +84,11 @@ def update_source_status(source_id: int, payload: SourceToggleRequest, db: Sessi
         db.commit()
         return {"id": src.id, "status": src.status}
 
+    if src.access_method == "disabled_restricted" or src.requires_credentials or src.cost_per_call_usd:
+        raise HTTPException(403, "Restricted or metered sources cannot be enabled here")
     if payload.action == "approve_quarantined":
+        if src.status != "quarantined":
+            raise HTTPException(403, "Expected quarantined source")
         if payload.approval_id is None:
             # Create an explicit approval record requiring user confirmation before promoting quarantined source
             from careeros.services.profile_service import get_or_create_active_profile
@@ -119,7 +124,7 @@ def update_source_status(source_id: int, payload: SourceToggleRequest, db: Sessi
     # Enable existing user-approved source
     if src.access_method == "disabled_restricted":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Restricted scraping sources cannot be enabled")
-    if src.status == "quarantined":
+    if src.status == "quarantined" or not src.approved_by_user:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Quarantined sources require approve_quarantined with approval")
     src.status = "active"
     db.commit()
@@ -127,7 +132,11 @@ def update_source_status(source_id: int, payload: SourceToggleRequest, db: Sessi
 
 
 @router.post("/sources/approvals/{approval_id}/decide")
-def decide_source_approval(approval_id: int, approve: bool = True, db: Session = Depends(get_db)) -> dict[str, Any]:
+def decide_source_approval(approval_id: int, approve: bool, db: Session = Depends(get_db)) -> dict[str, Any]:
+    from careeros.db.models import Approval
+    record = db.get(Approval, approval_id)
+    if not record or record.action_type != "approve_discovered_source":
+        raise HTTPException(403, "Not a source approval")
     try:
         app = decide_approval(db, approval_id=approval_id, approve=approve)
         return {"approval_id": app.id, "status": app.status}
@@ -152,7 +161,7 @@ async def trigger_discovery(payload: DiscoveryRunRequest, db: Session = Depends(
 
 @router.post("/inspect-url")
 async def inspect_job_url(payload: InspectUrlRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
-    return await inspect_public_job_url(
+    result = await inspect_public_job_url(
         db,
         url=payload.url,
         title_override=payload.title_override,
@@ -160,6 +169,9 @@ async def inspect_job_url(payload: InspectUrlRequest, db: Session = Depends(get_
         location_override=payload.location_override,
         manual_description=payload.manual_description,
     )
+    if result["ok"]:
+        run_matching_for_active_profile(db)
+    return result
 
 
 @router.get("/runs")

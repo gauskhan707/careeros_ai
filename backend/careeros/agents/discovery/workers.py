@@ -18,7 +18,7 @@ from careeros.agents.discovery.normalizer import (
 from careeros.config import get_settings
 from careeros.db.models import Employer, Source, utcnow
 from careeros.security.sanitizer import sanitize_untrusted_text
-from careeros.security.url_guard import UnsafeURLError, safe_fetch_bytes
+from careeros.security.url_guard import UnsafeURLError, safe_fetch_bytes, validate_link
 from careeros.services.audit_service import log_audit_event
 
 DEFAULT_SOURCES_CATALOG: list[dict[str, Any]] = [
@@ -312,12 +312,26 @@ DEFAULT_SOURCES_CATALOG: list[dict[str, Any]] = [
 ]
 
 
+DEFAULT_SOURCES_CATALOG.extend([
+    {**DEFAULT_SOURCES_CATALOG[0], "name":"Freehire · Worldwide remote",
+     "adapter_key":"freehire_remote", "category":"remote_board", "regions_json":["GLOBAL"]},
+    {**DEFAULT_SOURCES_CATALOG[0], "name":"JobsForce India · Regional and fresher roles",
+     "adapter_key":"jobsforce_india", "base_url":"https://jobsforceindia.com/api/public/v1/jobs",
+     "regions_json":["IN"], "terms_notes":"Public read-only search. Preserve JobsForce attribution, listing and apply URLs.",
+     "capabilities_json":["regional_jobs","monthly_pay","fresher"]}
+])
+
+
 def ensure_default_sources(db: Session) -> list[Source]:
     """Ensure canonical source registry entries exist with accurate credential flags."""
     settings = get_settings()
     flags = settings.capability_flags()
     rows: list[Source] = []
     for entry in DEFAULT_SOURCES_CATALOG:
+        if entry["adapter_key"] in {"remoteok","workingnomads","remotive","jobicy"}:
+            entry = {**entry,"status":"disabled"}
+        if entry["requires_credentials"]:
+            entry = {**entry,"terms_notes":"Keyed service. Automatic activation disabled. Verify terms and pricing before use."}
         key = entry["adapter_key"]
         existing = db.query(Source).filter(Source.adapter_key == key).first()
         creds_ok = True if not entry["requires_credentials"] else bool(flags.get(key, False))
@@ -330,7 +344,7 @@ def ensure_default_sources(db: Session) -> list[Source]:
                 regions_json=entry["regions_json"],
                 capabilities_json=entry["capabilities_json"],
                 access_method=entry["access_method"],
-                status="active" if (entry["requires_credentials"] and creds_ok) else entry["status"],
+                status="disabled" if entry["requires_credentials"] else entry["status"],
                 requires_credentials=entry["requires_credentials"],
                 credentials_configured=creds_ok,
                 cost_per_call_usd=entry["cost_per_call_usd"],
@@ -343,6 +357,9 @@ def ensure_default_sources(db: Session) -> list[Source]:
             rows.append(src)
         else:
             existing.credentials_configured = creds_ok
+            if existing.requires_credentials:
+                existing.status="disabled"
+                existing.terms_notes=entry["terms_notes"]
             rows.append(existing)
     db.commit()
     return db.query(Source).order_by(Source.id.asc()).all()
@@ -373,6 +390,10 @@ def enrich_employer_from_candidate(db: Session, cand: RawJobCandidate) -> Employ
         )
     )
 
+    parsed = urlparse(cand.source_url)
+    parts = parsed.path.strip("/").split("/")
+    if parsed.hostname in {"jobs.lever.co","boards.greenhouse.io","job-boards.greenhouse.io","jobs.ashbyhq.com","jobs.smartrecruiters.com"} and re.fullmatch(r"[a-zA-Z0-9_-]{1,90}",parts[0]):
+        ats_slug = parts[0]
     if emp is None:
         emp = Employer(
             canonical_name=cand.employer_name.strip()[:240] or "Unknown Employer",
@@ -387,6 +408,8 @@ def enrich_employer_from_candidate(db: Session, cand: RawJobCandidate) -> Employ
     else:
         if ats_platform and not emp.ats_platform:
             emp.ats_platform = ats_platform
+        if ats_slug:
+            emp.ats_slug=ats_slug
         if india_present:
             emp.india_presence = True
         sources_seen = set((emp.intel_json or {}).get("observed_sources", []))
@@ -463,7 +486,15 @@ async def inspect_public_job_url(
     extracted_desc = manual_description
     fetch_error = ""
 
+    try:
+        validate_link(url)
+    except ValueError:
+        return {"ok": False, "error": "Provide a public HTTP or HTTPS listing link"}
     if not manual_description.strip():
+        if urlparse(url).scheme != "https" or urlparse(url).hostname not in {
+            "boards-api.greenhouse.io", "api.ashbyhq.com", "api.lever.co", "api.smartrecruiters.com"
+        }:
+            return {"ok": False, "error": "Paste the job description. Automatic imports are limited to public ATS APIs."}
         try:
             async with httpx.AsyncClient() as client:
                 fetched_status, final_url, raw, _ = await safe_fetch_bytes(client, url, timeout=12.0)
@@ -497,12 +528,12 @@ async def inspect_public_job_url(
         employer_name=employer_override or host,
         location_raw=location_override,
         description_html_or_text=extracted_desc,
-        is_direct_ats=(fetched_status == 200 and not fetch_error),
+        is_direct_ats=False,
         attribution_text="Manual URL Inspector",
     )
     norm = normalize_candidate(cand)
     # Note: HTTP 200 alone never guarantees open if explicit closed markers appear (handled by normalize_candidate)
-    if fetched_status is None and manual_description:
+    if norm.verification_status != "expired":
         norm.verification_status = "unknown"
 
     # Persist into manual source entry

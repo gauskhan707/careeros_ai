@@ -15,3 +15,8 @@ Baseline commit e5ecab0. The previous completion ledger is available with `git s
 2. Confirm profile facts and preserve application/approval integrity.
 3. Wire scheduler recovery, budget and persistence. Verify migrations and restore.
 4. Improve and inspect all seven views. Validate end-to-end and publish the local audit ledger.
+
+## Discovery, matching and tooling checkpoint
+
+- Public APIs tested with generic roles. New JobsForce regional and worldwide Freehire feeds, India-filtered Himalayas, bounded fetches and per-request ledger. The first revised run returned 233 canonical rows from 235 evidence rows. Head titles and video editor false positives prompted further changes. Fresh databases default four low-yield sources off. No paid API or Codex connection is used at runtime.
+- Original offline tests passed 20/20 after the changes. SQLite migration upgrade, metadata check, downgrade one revision and re-upgrade succeeded on an isolated database. See docs/TOOLING.md for the development tools.

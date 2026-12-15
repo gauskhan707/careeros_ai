@@ -5,14 +5,17 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session,selectinload
+from sqlalchemy import case
+from datetime import timedelta
+from careeros.db.models import utcnow
+from careeros.agents.discovery.persistence import refresh_expiry
 
 from careeros.api.deps import verify_api_access
 from careeros.db.base import get_db
 from careeros.db.models import (
     EligibilityAssessment,
     JobCanonical,
-    JobSourceEvidence,
     MatchAssessment,
     Source,
 )
@@ -28,13 +31,37 @@ def list_jobs(
     work_mode: str | None = Query(default=None),
     eligibility: str | None = Query(default=None),
     q: str | None = Query(default=None),
+    employment_type: str | None = None,
+    freshness_days: int | None = Query(default=None,ge=1,le=365),
+    max_years: float | None = Query(default=None,ge=0,le=50),
+    salary_known: bool = False,
+    verified_only: bool = False,
+    include_closed: bool = False,
     sort_by: str = Query(default="geo_priority"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     profile = get_or_create_active_profile(db)
-    query = db.query(JobCanonical)
+    refresh_expiry(db)
+    query = db.query(JobCanonical,EligibilityAssessment,MatchAssessment).outerjoin(
+        EligibilityAssessment,(EligibilityAssessment.job_canonical_id==JobCanonical.id)&
+        (EligibilityAssessment.profile_id==profile.id)&(EligibilityAssessment.profile_version==profile.version)
+    ).outerjoin(MatchAssessment,MatchAssessment.eligibility_id==EligibilityAssessment.id)
+    if not include_closed:
+        query = query.filter(JobCanonical.verification_status.notin_(["expired","withdrawn"]))
+    if eligibility:
+        query=query.filter(EligibilityAssessment.status==eligibility)
+    if employment_type:
+        query=query.filter(JobCanonical.employment_type==employment_type)
+    if freshness_days:
+        query=query.filter(JobCanonical.posted_at>=utcnow()-timedelta(days=freshness_days))
+    if max_years is not None:
+        query=query.filter(JobCanonical.experience_min_years <= max_years)
+    if salary_known:
+        query=query.filter(JobCanonical.salary_known.is_(True))
+    if verified_only:
+        query=query.filter(JobCanonical.verification_status=="verified_open")
 
     if not include_demo:
         query = query.filter(JobCanonical.is_demo.is_(False))
@@ -50,28 +77,18 @@ def list_jobs(
             | JobCanonical.location_raw.ilike(like)
         )
 
-    jobs = query.all()
-    elig_map = {
-        e.job_canonical_id: e
-        for e in db.query(EligibilityAssessment).filter(EligibilityAssessment.profile_id == profile.id).all()
-    }
-    match_map = {
-        m.job_canonical_id: m
-        for m in db.query(MatchAssessment).filter(MatchAssessment.profile_id == profile.id).all()
-    }
+    rank=case({"eligible":0,"potentially_eligible":1,"unknown":2,"ineligible":3},
+              value=EligibilityAssessment.status,else_=2)
+    fit=MatchAssessment.overall_score.desc().nulls_last()
+    recency=JobCanonical.posted_at.desc().nulls_last()
+    order=[rank,fit,recency,JobCanonical.geo_tier] if sort_by=="relevance" else [
+        case((EligibilityAssessment.status=="ineligible",1),else_=0),JobCanonical.geo_tier,rank,fit,recency]
+    total=query.count()
+    rows=query.options(selectinload(JobCanonical.source_evidences)).order_by(*order,JobCanonical.id).offset(offset).limit(limit)
     source_names = {s.id: s.name for s in db.query(Source).all()}
-
     items: list[dict[str, Any]] = []
-    for job in jobs:
-        elig = elig_map.get(job.id)
-        match = match_map.get(job.id)
-        if eligibility and (elig is None or elig.status != eligibility):
-            continue
-        evidences = (
-            db.query(JobSourceEvidence)
-            .filter(JobSourceEvidence.job_canonical_id == job.id)
-            .all()
-        )
+    for job,elig,match in rows:
+        evidences=job.source_evidences
         items.append(
             {
                 "id": job.id,
@@ -153,26 +170,4 @@ def list_jobs(
             }
         )
 
-    elig_rank = {"eligible": 0, "potentially_eligible": 1, "unknown": 2, "ineligible": 3}
-    if sort_by == "relevance":
-        items.sort(
-            key=lambda x: (
-                elig_rank.get((x["eligibility"] or {}).get("status", "unknown"), 2),
-                -(x["match"]["overall_score"] if x["match"] else 0.0),
-                x["geo_tier"],
-            )
-        )
-    else:
-        items.sort(
-            key=lambda x: (
-                1 if (x["eligibility"] or {}).get("status") == "ineligible" else 0,
-                x["geo_tier"],
-                elig_rank.get((x["eligibility"] or {}).get("status", "unknown"), 2),
-                -(x["match"]["overall_score"] if x["match"] else 0.0),
-                x["id"],
-            )
-        )
-
-    total = len(items)
-    paged = items[offset : offset + limit]
-    return {"total": total, "limit": limit, "offset": offset, "items": paged}
+    return {"total":total,"limit":limit,"offset":offset,"items":items}

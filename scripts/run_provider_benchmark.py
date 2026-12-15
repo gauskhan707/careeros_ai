@@ -12,9 +12,6 @@ ROOT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT_DIR / "backend"))
 
 from careeros.agents.discovery.adapters import build_adapter_registry  # noqa: E402
-from careeros.agents.discovery.base import DiscoveryQuery  # noqa: E402
-from careeros.agents.discovery.normalizer import normalize_candidate  # noqa: E402
-from careeros.agents.discovery.persistence import upsert_normalized_job  # noqa: E402
 from careeros.agents.discovery.workers import ensure_default_sources  # noqa: E402
 from careeros.agents.matching.engine import run_matching_for_active_profile  # noqa: E402
 from careeros.config import get_settings  # noqa: E402
@@ -43,142 +40,69 @@ async def run_benchmark() -> dict:
 
 
 async def _run_benchmark_inner() -> dict:
+    from collections import Counter, defaultdict
+    from careeros.orchestrator.engine import run_discovery_orchestration
+    from careeros.db.models import Source, utcnow
+    from datetime import timezone
 
-        factory = get_session_factory()
-        with factory() as db:
-            seed_sample_profile_and_demo_jobs(db)
-            # Clear demo jobs so benchmark measures ONLY live providers
-            db.query(JobCanonical).filter(JobCanonical.is_demo.is_(True)).delete()
-            db.commit()
+    with get_session_factory()() as db:
+        seed_sample_profile_and_demo_jobs(db)
+        db.query(JobCanonical).filter_by(is_demo=True).delete()
+        db.commit()
+        sources = ensure_default_sources(db)
+        keys = [s.adapter_key for s in sources if not s.requires_credentials and
+                s.adapter_key in build_adapter_registry() and s.access_method!="disabled_restricted"]
+        for s in sources:
+            if s.adapter_key in keys:
+                s.status="active"  # isolated benchmark only, never modifies the user's registry
+        db.commit()
+        start = utcnow()
+        run = await run_discovery_orchestration(db,source_keys=keys,max_per_source=25,max_requests=10)
+        summary = run_matching_for_active_profile(db)
+        records = db.query(JobCanonical,EligibilityAssessment,MatchAssessment).join(
+            EligibilityAssessment,EligibilityAssessment.job_canonical_id==JobCanonical.id).join(
+            MatchAssessment,MatchAssessment.eligibility_id==EligibilityAssessment.id).all()
+        by_source = defaultdict(set)
+        for ev,key in db.query(JobSourceEvidence,Source.adapter_key).join(Source,Source.id==JobSourceEvidence.source_id):
+            by_source[ev.job_canonical_id].add(key)
+        stats=run["summary"]["providers"]
+        labels = {"eligible":0,"potentially_eligible":1,"unknown":2,"ineligible":3}
 
-            sources = ensure_default_sources(db)
-            registry = build_adapter_registry()
-            query = DiscoveryQuery(
-                target_roles=["Data Scientist", "Data Analyst", "ML Engineer", "AI Engineer", "Generative AI"],
-                role_synonyms=["Junior Data Scientist", "LLM Engineer", "RAG Engineer"],
-                max_per_source=25,
-            )
+        def age(j):
+            return (start-j.posted_at.replace(tzinfo=timezone.utc)).days if j.posted_at else None
 
-            import httpx
+        def relevant(j,e):
+            # A reproducible screening proxy, independent from the human review below.
+            return (e.status in {"eligible","potentially_eligible"} and
+                    j.normalized_role_family!="other" and j.verification_status in {"verified_open","probably_open"}
+                    and (age(j) is None or 0<=age(j)<=30))
 
-            provider_stats: list[dict] = []
-            async with httpx.AsyncClient() as client:
-                for src in sources:
-                    if src.adapter_key not in registry or src.access_method == "disabled_restricted":
-                        continue
-                    if src.requires_credentials and not src.credentials_configured:
-                        provider_stats.append(
-                            {
-                                "source": src.adapter_key,
-                                "status": "blocked_no_credentials",
-                                "fetched": 0,
-                                "unique_new": 0,
-                                "duplicates": 0,
-                                "india_geo": 0,
-                                "junior_friendly": 0,
-                                "missing_posted_at": 0,
-                                "missing_salary": 0,
-                                "latency_ms": 0,
-                                "cost_usd": 0.0,
-                            }
-                        )
-                        continue
-
-                    res = await registry[src.adapter_key].fetch_jobs(client, query)
-                    new_cnt = 0
-                    dup_cnt = 0
-                    india_cnt = 0
-                    junior_cnt = 0
-                    missing_date = 0
-                    missing_sal = 0
-
-                    if res.status == "success":
-                        for cand in res.candidates:
-                            norm = normalize_candidate(cand)
-                            if norm.geo_tier in {1, 3, 4, 5, 6, 7, 8} or norm.remote_scope == "global_remote_india_eligible":
-                                india_cnt += 1
-                            if norm.experience_min_years is None or norm.experience_min_years <= 2.0:
-                                junior_cnt += 1
-                            if norm.posted_at is None:
-                                missing_date += 1
-                            if not norm.salary_known:
-                                missing_sal += 1
-                            _, created = upsert_normalized_job(
-                                db, source=src, provider_run_id=None, cand=cand, norm=norm
-                            )
-                            if created:
-                                new_cnt += 1
-                            else:
-                                dup_cnt += 1
-                        db.commit()
-
-                    provider_stats.append(
-                        {
-                            "source": src.adapter_key,
-                            "status": res.status,
-                            "http_status": res.http_status,
-                            "fetched": len(res.candidates),
-                            "unique_new": new_cnt,
-                            "duplicates": dup_cnt,
-                            "india_eligible_geo": india_cnt,
-                            "junior_friendly": junior_cnt,
-                            "missing_posted_at": missing_date,
-                            "missing_salary": missing_sal,
-                            "latency_ms": res.duration_ms,
-                            "cost_usd": res.cost_usd,
-                            "error": res.error_message,
-                        }
-                    )
-
-            match_summary = run_matching_for_active_profile(db)
-            total_canonical = db.query(JobCanonical).count()
-            total_evidence = db.query(JobSourceEvidence).count()
-            verified_open = db.query(JobCanonical).filter(JobCanonical.verification_status == "verified_open").count()
-            probably_open = db.query(JobCanonical).filter(JobCanonical.verification_status == "probably_open").count()
-
-            # Compute Top-20 recommended sample inspection metrics (eligible/potentially_eligible prioritized by geo tier)
-            matches = (
-                db.query(MatchAssessment, JobCanonical, EligibilityAssessment)
-                .join(JobCanonical, MatchAssessment.job_canonical_id == JobCanonical.id)
-                .join(EligibilityAssessment, MatchAssessment.eligibility_id == EligibilityAssessment.id)
-                .all()
-            )
-            elig_rank = {"eligible": 0, "potentially_eligible": 1, "unknown": 2, "ineligible": 3}
-            matches.sort(
-                key=lambda row: (
-                    1 if row[2].status == "ineligible" else 0,
-                    elig_rank.get(row[2].status, 2),
-                    row[1].geo_tier,
-                    -row[0].overall_score,
-                )
-            )
-            top20 = [
-                {
-                    "title": j.canonical_title,
-                    "employer": j.employer_name,
-                    "geo_tier": j.geo_tier,
-                    "location": j.location_raw,
-                    "remote_scope": j.remote_scope,
-                    "eligibility": e.status,
-                    "stretch": e.is_stretch_role,
-                    "score": m.overall_score,
-                    "verification": j.verification_status,
-                }
-                for m, j, e in matches[:20]
-            ]
-
-            return {
-                "provider_stats": provider_stats,
-                "canonical_jobs_total": total_canonical,
-                "source_evidence_total": total_evidence,
-                "duplicate_rate": round((total_evidence - total_canonical) / max(1, total_evidence), 3),
-                "verified_open_count": verified_open,
-                "probably_open_count": probably_open,
-                "matching_summary": match_summary,
-                "top20_sample": top20,
-            }
+        for stat in stats:
+            key=stat["source"]
+            rows=[(j,e) for j,e,m in records if key in by_source[j.id]]
+            stat.update(unique=len(rows), relevant=sum(relevant(j,e) for j,e in rows),
+                exclusive_relevant=sum(relevant(j,e) and len(by_source[j.id])==1 for j,e in rows),
+                india=sum(j.geo_tier in {1,3,4,5,6,7,8} for j,e in rows),
+                india_remote=sum(j.remote_scope in {"india_remote","global_remote_india_eligible"} for j,e in rows),
+                junior=sum(j.experience_min_years is not None and j.experience_min_years<=2 for j,e in rows),
+                verified=sum(j.verification_status=="verified_open" for j,e in rows),
+                missing_salary=sum(not j.salary_known for j,e in rows),
+                missing_date=sum(not j.posted_at for j,e in rows),
+                age_0_7=sum(age(j) is not None and 0<=age(j)<=7 for j,e in rows),
+                age_8_30=sum(age(j) is not None and 8<=age(j)<=30 for j,e in rows),
+                tier_relevant=dict(Counter(j.geo_tier for j,e in rows if relevant(j,e))))
+        records.sort(key=lambda r:(r[1].status=="ineligible",r[0].geo_tier,labels[r[1].status],
+                                    -r[2].overall_score,age(r[0]) if r[0].posted_at else 99999,r[0].id))
+        return {"started_utc":start,"finished_utc":utcnow(),"cost_usd":0,"provider_stats":stats,
+            "blocked":[s.adapter_key for s in sources if s.requires_credentials],
+            "canonical":len(records),"evidence":db.query(JobSourceEvidence).count(),
+            "verification":dict(Counter(j.verification_status for j,e,m in records)),
+            "matching":summary, "review":[{"id":j.id,"source":sorted(by_source[j.id]),
+                "job":j.canonical_title,"company":j.employer_name,"place":j.location_raw,"tier":j.geo_tier,
+                "eligibility":e.status,"age":age(j),"min":j.experience_min_years,
+                "url":j.canonical_url,"excerpt":j.description_sanitized[:300]}
+                for j,e,m in records]}
 
 
 if __name__ == "__main__":
-    result = asyncio.run(run_benchmark())
-    print(json.dumps(result, indent=2, default=str))
+    print(json.dumps(asyncio.run(run_benchmark()),indent=2,default=str))

@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+import asyncio
+import re
+from contextvars import ContextVar
+from collections.abc import Awaitable, Callable
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -24,7 +28,8 @@ _BLOCKED_HOSTNAMES = {
 
 def _is_public_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     if (
-        ip_obj.is_private
+        not ip_obj.is_global
+        or ip_obj.is_private
         or ip_obj.is_loopback
         or ip_obj.is_link_local
         or ip_obj.is_multicast
@@ -38,34 +43,40 @@ def _is_public_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool
     return True
 
 
-def validate_outbound_url(url: str, *, allow_localhost_in_test: bool = False) -> str:
-    """Validate URL scheme, hostname, and resolved IP addresses against SSRF targets."""
-    if not url or not isinstance(url, str):
-        raise UnsafeURLError("URL must be a non-empty string")
-    parsed = urlparse(url.strip())
-    if parsed.scheme.lower() not in {"http", "https"}:
-        raise UnsafeURLError(f"Disallowed URL scheme: {parsed.scheme!r}")
-    if not parsed.netloc or not parsed.hostname:
-        raise UnsafeURLError("URL missing valid hostname")
-    if parsed.username or parsed.password:
-        raise UnsafeURLError("Embedded URL credentials are not permitted")
+# Installed per provider task so every request and redirect consumes its own slot.
+before_request: ContextVar[Callable[[], Awaitable[None]] | None] = ContextVar("before_request", default=None)
 
-    host = parsed.hostname.lower()
+
+def validate_link(url: str) -> str:
+    """Check stored browser links without sending arbitrary listing hosts to DNS."""
+    if not url or len(url) > 1000 or re.search(r"[\x00-\x20\\]", url):
+        raise UnsafeURLError("Invalid link")
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").rstrip(".").lower()
+    if parsed.scheme not in {"http", "https"} or not host or "@" in parsed.netloc or "%" in parsed.netloc:
+        raise UnsafeURLError("Invalid web destination")
+    if parsed.port not in {None, 80, 443}:
+        raise UnsafeURLError("Unexpected port")
+    if host in _BLOCKED_HOSTNAMES or host.endswith((".internal", ".local", ".localhost")):
+        raise UnsafeURLError("Private destination")
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        if "." not in host or re.fullmatch(r"(?:0x[a-f0-9]+|\d+)(?:\.(?:0x[a-f0-9]+|\d+))*", host):
+            raise UnsafeURLError("Invalid host")
+    else:
+        if not _is_public_ip(literal):
+            raise UnsafeURLError("Private address")
+    return url
+
+
+def validate_outbound_url(url: str, *, allow_localhost_in_test: bool = False) -> str:
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
     if allow_localhost_in_test and host in {"127.0.0.1", "localhost"}:
         return url.strip()
 
-    if host in _BLOCKED_HOSTNAMES or host.endswith(".internal") or host.endswith(".local"):
-        raise UnsafeURLError(f"Blocked internal hostname: {host}")
-
-    # Direct IP literal check
-    try:
-        ip_literal = ipaddress.ip_address(host)
-        if not _is_public_ip(ip_literal):
-            raise UnsafeURLError(f"Blocked non-public IP address: {host}")
-        return url.strip()
-    except ValueError:
-        pass
-
+    validate_link(url)
     # DNS resolution check
     try:
         addr_infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
@@ -95,27 +106,27 @@ async def safe_fetch_bytes(
     max_hops: int = 5,
 ) -> tuple[int, str, bytes, dict[str, str]]:
     """Fetch an external URL with per-hop SSRF validation and bounded payload size."""
-    current_url = validate_outbound_url(url)
-    req_headers = {"User-Agent": "CareerOS-AI/0.1 (+https://github.com/local/careeros-ai)"}
-    if headers:
-        req_headers.update(headers)
-
+    current_url = url
+    request_headers = {"User-Agent": "CareerOS-AI/0.2 (personal job search)", **(headers or {})}
     for hop in range(max_hops + 1):
-        resp = await client.request(
-            method,
-            current_url,
-            headers=req_headers,
-            params=params if hop == 0 else None,
-            timeout=timeout,
-            follow_redirects=False,
-        )
-        if resp.status_code in {301, 302, 303, 307, 308} and "location" in resp.headers:
-            next_url = urljoin(current_url, resp.headers["location"])
-            current_url = validate_outbound_url(next_url)
-            continue
-        content = resp.content[: max_bytes + 1]
-        if len(content) > max_bytes:
-            raise UnsafeURLError(f"Response from {current_url} exceeded max size {max_bytes} bytes")
-        return resp.status_code, str(current_url), content, dict(resp.headers)
-
-    raise UnsafeURLError(f"Exceeded max redirect hops ({max_hops})")
+        await asyncio.to_thread(validate_outbound_url, current_url)
+        reserve = before_request.get()
+        if reserve:
+            await reserve()
+        async with client.stream(
+            method, current_url, headers=request_headers, params=params if hop == 0 else None,
+            timeout=timeout, follow_redirects=False
+        ) as resp:
+            if resp.is_redirect:
+                target = urljoin(current_url, resp.headers.get("location", ""))
+                if headers or urlparse(target).netloc != urlparse(url).netloc or urlparse(target).scheme != "https":
+                    raise UnsafeURLError("Refusing credentialed, cross-host or insecure redirect")
+                current_url = target
+                continue
+            body = bytearray()
+            async for chunk in resp.aiter_bytes(chunk_size=65536):
+                if len(body) + len(chunk) > max_bytes:
+                    raise UnsafeURLError("Response exceeds byte limit")
+                body.extend(chunk)
+            return resp.status_code, current_url, bytes(body), dict(resp.headers)
+    raise UnsafeURLError("Too many redirects")

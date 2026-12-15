@@ -6,7 +6,10 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from urllib.parse import urlparse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
@@ -32,6 +35,7 @@ def _configure_logging() -> None:
         format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
     )
     redactor = SecretRedactingFilter()
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     root_logger = logging.getLogger()
     root_logger.addFilter(redactor)
     for handler in root_logger.handlers:
@@ -67,6 +71,29 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    local = {"localhost", "127.0.0.1", "testserver"}
+    if settings.careeros_host not in local or settings.careeros_env == "production":
+        if len(settings.careeros_auth_token.strip()) < 32 or settings.careeros_auth_token.startswith("change-"):
+            raise RuntimeError("Set a private CAREEROS_AUTH_TOKEN with at least 32 characters")
+    allowed_origins = settings.cors_origins_list
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(local | {urlparse(x).hostname for x in allowed_origins if urlparse(x).hostname}))
+
+    @app.middleware("http")
+    async def protect_private_api(request: Request, call_next):
+        origin = request.headers.get("origin")
+        if origin and origin != str(request.base_url).rstrip("/") and origin not in allowed_origins:
+            return JSONResponse({"detail": "Untrusted browser origin"}, status_code=403)
+        if not settings.careeros_auth_token and request.client and request.client.host not in {"127.0.0.1", "::1", "testclient"}:
+            return JSONResponse({"detail": "Local access only"}, status_code=403)
+        if int(request.headers.get("content-length", "0") or 0) > 12 * 1024 * 1024:
+            return JSONResponse({"detail": "Request too large"}, status_code=413)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        return response
 
     app.include_router(system_router)
     app.include_router(profile_router)

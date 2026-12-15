@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from io import BytesIO
+from zipfile import ZipFile, BadZipFile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -38,7 +40,7 @@ def sanitize_html_to_text(raw_html_or_text: str) -> str:
     if not raw_html_or_text:
         return ""
     if "<" not in raw_html_or_text:
-        return re.sub(r"\s+", " ", raw_html_or_text).strip()
+        return re.sub(r"[ \t]+", " ", raw_html_or_text).strip()
     soup = BeautifulSoup(raw_html_or_text, "html.parser")
     for tag in soup(["script", "style", "iframe", "object", "embed", "noscript"]):
         tag.decompose()
@@ -97,6 +99,15 @@ def validate_upload_file(filename: str, content: bytes) -> str:
         raise UnsafeUploadError("Invalid PDF signature")
     if ext == ".docx" and not content.startswith(b"PK\x03\x04"):
         raise UnsafeUploadError("Invalid DOCX ZIP archive signature")
+    if ext == ".docx":
+        try:
+            with ZipFile(BytesIO(content)) as z:
+                if "word/document.xml" not in z.namelist() or len(z.infolist()) > 1000 or sum(
+                    f.file_size for f in z.infolist()
+                ) > 40 * 1024 * 1024 or any(f.flag_bits & 1 or f.filename.lower().endswith("vbaproject.bin") for f in z.infolist()):
+                    raise UnsafeUploadError("Invalid, encrypted or oversized Word document")
+        except BadZipFile as exc:
+            raise UnsafeUploadError("Invalid Word archive") from exc
     if ext in {".txt", ".md"}:
         try:
             content.decode("utf-8")

@@ -591,3 +591,17 @@ class DailyBriefing(Base):
     partial_warnings_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     notified_job_ids_json: Mapped[list[int]] = mapped_column(JSON, default=list, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class RunLease(Base):
+    __tablename__ = "run_leases"
+    name: Mapped[str] = mapped_column(String(80), primary_key=True)
+    owner: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class RequestLog(Base):
+    __tablename__ = "request_log"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    provider: Mapped[str] = mapped_column(String(80), index=True)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)

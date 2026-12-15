@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from careeros.security.url_guard import validate_link
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -178,7 +179,7 @@ def normalize_employer_slug(name: str) -> str:
 def classify_role_family(title: str) -> str:
     low = title.lower()
     for family, keywords in _ROLE_FAMILY_RULES:
-        if any(kw in low for kw in keywords):
+        if any(re.search(r"(?<!\w)" + re.escape(kw) + r"(?!\w)",low) for kw in keywords):
             return family
     return "other"
 
@@ -195,7 +196,7 @@ def classify_geo_and_remote(
     """Return (geo_tier, work_mode, remote_scope, restrictions_text, city, state, country)."""
     loc_low = (location_raw or "").lower()
     desc_low = (description_text or "").lower()
-    combined = f"{loc_low}\n{desc_low[:1600]}"
+    combined = f"{loc_low}\n{desc_low}"
     countries_low = [c.lower() for c in (countries or []) if c]
     restr_low = [r.lower() for r in (location_restrictions or []) if r]
     tz_list = [str(t) for t in (timezone_restrictions or []) if t]
@@ -206,6 +207,7 @@ def classify_geo_and_remote(
         or "work from home" in combined
         or "telecommute" in combined
         or bool(restr_low)
+        or bool(re.search(r"\b(?:fully remote|remote (?:from|within|in) india)\b", desc_low))
     )
     has_hybrid = work_mode_hint.lower() == "hybrid" or "hybrid" in loc_low or "hybrid" in desc_low[:600]
     has_onsite = work_mode_hint.lower() in {"onsite", "on-site"} or "on-site" in loc_low or "onsite" in loc_low
@@ -226,17 +228,20 @@ def classify_geo_and_remote(
     country = ""
 
     # Check Indian city tiers cleanly
-    in_mumbai = any(m in loc_low for m in _INDIA_CITIES_TIER_3)
-    in_pune = any(m in loc_low for m in _INDIA_CITIES_TIER_4)
-    in_hyd = any(m in loc_low for m in _INDIA_CITIES_TIER_5)
-    in_blr = any(m in loc_low for m in _INDIA_CITIES_TIER_6)
-    in_ncr = any(m in loc_low for m in _INDIA_CITIES_TIER_7)
+    def has_place(m: str) -> bool:
+        return bool(re.search(r"\b"+re.escape(m)+r"\b",loc_low))
+
+    in_mumbai = any(has_place(m) for m in _INDIA_CITIES_TIER_3)
+    in_pune = any(has_place(m) for m in _INDIA_CITIES_TIER_4)
+    in_hyd = any(has_place(m) for m in _INDIA_CITIES_TIER_5)
+    in_blr = any(has_place(m) for m in _INDIA_CITIES_TIER_6)
+    in_ncr = any(has_place(m) for m in _INDIA_CITIES_TIER_7)
     in_india = (
         in_mumbai or in_pune or in_hyd or in_blr or in_ncr
         or "in" in countries_low
         or "india" in countries_low
-        or any(m in loc_low for m in _INDIA_OTHER_MARKERS)
-        or any("india" in r for r in restr_low)
+        or any(has_place(m) for m in _INDIA_OTHER_MARKERS)
+        or any(r in {"india","in"} for r in restr_low)
     )
 
     if in_mumbai:
@@ -254,34 +259,32 @@ def classify_geo_and_remote(
 
     if work_mode == "remote":
         # Check explicit country/timezone restrictions BEFORE calling anything India-eligible
-        if restr_low:
-            if any("india" in r or "worldwide" in r or "anywhere" in r or "global" in r for r in restr_low):
-                if in_india and all("india" in r for r in restr_low):
-                    return 1, "remote", "india_remote", f"Allowed: {', '.join(location_restrictions or [])}", city, state, "India"
-                return 2, "remote", "global_remote_india_eligible", f"Allowed: {', '.join(location_restrictions or [])}", city, state, country or "Worldwide"
-            return 2, "remote", "country_restricted", f"Restricted to: {', '.join(location_restrictions or [])}", city, state, (location_restrictions or [""])[0]
-
-        if any(rc in combined for rc in _RESTRICTED_COUNTRIES):
-            return 2, "remote", "country_restricted", "Country-restricted remote posting", city, state, country or "Restricted"
-
-        # If location_raw names a specific foreign country/city alongside Remote without India/Worldwide, mark country_restricted
-        if any(fl in loc_low for fl in _FOREIGN_REMOTE_LOCATIONS) and not any(
-            gm in combined for gm in _GLOBAL_OPEN_MARKERS
-        ) and not in_india:
-            return 2, "remote", "country_restricted", f"Location-scoped remote ({location_raw})", city, state, country or location_raw[:120]
-
-        if in_india and ("india" in loc_low or "in" in countries_low or "ist" in combined or "india" in desc_low[:600]):
-            return 1, "remote", "india_remote", "Remote within India", city, state, "India"
-
-        if any(gm in combined for gm in _GLOBAL_OPEN_MARKERS):
-            return 2, "remote", "global_remote_india_eligible", "Explicitly global / India-eligible remote", city, state, country or "Worldwide"
-
-        if tz_list and not any("5.5" in t or "ist" in t.lower() or "asia/kolkata" in t.lower() for t in tz_list):
-            return 2, "remote", "timezone_restricted", f"Timezone restriction: {', '.join(tz_list)}", city, state, country or "Restricted"
-
-        # Remote keyword alone NEVER proves India eligibility
-        return 2, "remote", "unknown", "Remote without explicit geographic eligibility evidence", city, state, country
-
+        allowed = ", ".join(location_restrictions or countries or [])
+        evidence = " · ".join(filter(None,[location_raw,allowed]))
+        restriction = re.search(
+            r"\b(?:(?:except|excluding|excludes|outside|not (?:available |open )?(?:to |in )?)\s*india|"
+            r"(?:us|u\.s\.|usa|uk|canada|europe|eu|emea|united states|latam|germany|americas|north america)[ -]only|"
+            r"must (?:be (?:based|located)|reside|live) in (?:the )?(?:us|usa|united states|uk|canada|eu|europe)|"
+            r"us (?:citizenship|work authorization) required|us-based only)\b",
+            f"{combined}\n{allowed.lower()}")
+        if restriction:
+            return 2, work_mode, "country_restricted", restriction.group(), city, state, country
+        foreign = any(has_place(m) for m in (*_FOREIGN_REMOTE_LOCATIONS, "us","eu","latam"))
+        allowed_in = bool(set(restr_low) & {"india","in"}) or bool(re.search(r"\bindia\b", allowed, re.I))
+        global_scope = re.search(r"\b(?:worldwide|anywhere in the world|global remote|remote global|work from anywhere)\b", loc_low+" "+allowed.lower())
+        explicit = re.search(r"\b(?:remote (?:from|within|in) india|open to (?:candidates in )?india|accepts india|india eligible|open worldwide|work from anywhere in the world)\b",description_text,re.I)
+        if (restr_low or countries_low) and not (allowed_in or "in" in countries_low or global_scope):
+            scope = "unknown" if re.search(r"apac|asia|multiple|anywhere", allowed, re.I) else "country_restricted"
+            return 2, work_mode, scope, evidence, city, state, country
+        if foreign and not in_india and not allowed_in:
+            return 2, work_mode, "country_restricted", evidence, city, state, country
+        if tz_list and not any(t.lower() in {"5.5","ist","asia/kolkata","+05:30","utc+05:30"} for t in tz_list):
+            return 2, work_mode, "timezone_restricted", evidence+" · "+", ".join(tz_list), city,state,country
+        if global_scope or ((allowed_in or in_india) and (foreign or len(restr_low)>1 or len(countries_low)>1)) or explicit and not in_india:
+            return 2, work_mode, "global_remote_india_eligible", evidence+" "+(explicit.group() if explicit else ""), city,state,country or "Worldwide"
+        if in_india or allowed_in:
+            return 1, work_mode, "india_remote", evidence, city,state,"India"
+        return 2, work_mode, "unknown", evidence or "Remote",city,state,country
     if in_mumbai:
         return 3, work_mode, "not_remote", "", city, state, "India"
     if in_pune:
@@ -313,13 +316,13 @@ def extract_experience_bounds(text: str, title: str = "") -> tuple[float | None,
         strict = bool(_STRICT_EXP_RE.search(text)) or ("+" in min_m.group(0) and not bool(_FLEXIBLE_EXP_RE.search(text)))
         return val, None, strict
 
+    mandatory = re.search(r"\b(\d+(?:\.\d+)?)\s*(?:years?|yrs?)\b(?: of [^.;\n]{1,45})? (?:is )?(?:required|mandatory|minimum)\b",text,re.I)
+    if mandatory:
+        return float(mandatory[1]),None,True
     title_low = (title or "").lower()
-    if re.search(r"\b(staff|principal|architect|director|vp|head of)\b", title_low):
-        return 6.0, None, True
-    if re.search(r"\b(senior|sr\.?|lead|manager)\b", title_low):
-        return 4.0, None, False
-    if any(kw in f"{title_low} {text.lower()}" for kw in ("fresher", "entry level", "entry-level", "new grad", "graduate", "0-1 year", "intern")):
-        return 0.0, 1.0, False
+    # Seniority labels are signals, never evidence of a numeric employment requirement.
+    if re.search(r"\b(?:fresher|entry.level|new grad|graduate trainee|intern|internship)\b", title_low):
+        return 0.0, None, False
     return None, None, False
 
 
@@ -342,7 +345,7 @@ def extract_job_skills(text: str, hint_skills: list[str] | None = None) -> list[
 
 def classify_employment_type(title: str, hint: str, text: str) -> str:
     combined = f"{title} {hint}".lower()
-    if "intern" in combined:
+    if re.search(r"\bintern(?:ship)?\b",combined):
         return "internship"
     if "contract" in combined or "contractor" in combined:
         return "contract"
@@ -352,7 +355,7 @@ def classify_employment_type(title: str, hint: str, text: str) -> str:
         return "full_time"
     if "internship" in text[:400].lower():
         return "internship"
-    return "full_time" if title else "unknown"
+    return "unknown"
 
 
 def compute_dedup_fingerprint(
@@ -366,20 +369,27 @@ def compute_dedup_fingerprint(
     official_apply_url: str,
 ) -> str:
     """Deduplicate by employer+requisition first; otherwise conservative title+employer+location."""
-    req_clean = re.sub(r"[^a-z0-9_-]+", "", requisition_id.lower()) if requisition_id else ""
+    req_clean = requisition_id.casefold().strip()
     if req_clean:
-        key = f"req|{employer_slug}|{req_clean}"
+        key = f"req|{employer_slug}|{req_clean}|{city.casefold()}|{country.casefold()}"
     else:
         title_norm = re.sub(r"[^a-z0-9]+", " ", canonical_title.lower()).strip()
         loc_norm = re.sub(r"[^a-z0-9]+", " ", f"{city} {country} {work_mode}".lower()).strip()
         url_norm = canonicalize_url(official_apply_url)
         # Never merge distinct locations even if title + company match
-        key = f"job|{employer_slug}|{title_norm}|{loc_norm}|{url_norm if not loc_norm else ''}"
+        key = f"job|{employer_slug}|{title_norm}|{loc_norm}|{url_norm}"
     return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 
 def normalize_candidate(cand: RawJobCandidate) -> NormalizedJob:
     """Deterministically normalize and sanitize a raw job candidate from any source adapter."""
+    validate_link(cand.source_url)
+    validate_link(cand.apply_url or cand.source_url)
+    cand.title = sanitize_untrusted_text(cand.title,max_chars=300).clean_text
+    cand.employer_name = sanitize_untrusted_text(cand.employer_name,max_chars=240).clean_text
+    cand.location_raw = sanitize_untrusted_text(cand.location_raw,max_chars=240).clean_text
+    if not cand.title or not cand.external_id:
+        raise ValueError("Missing job identity")
     sanitized = sanitize_untrusted_text(cand.description_html_or_text)
     employer_slug = normalize_employer_slug(cand.employer_name)
     geo_tier, work_mode, remote_scope, restrictions_text, city, state, country = classify_geo_and_remote(
@@ -403,6 +413,10 @@ def normalize_candidate(cand: RawJobCandidate) -> NormalizedJob:
         ver_status = "expired"
     elif any(phrase in sanitized.clean_text.lower() for phrase in ("no longer accepting applications", "position has been filled", "job is closed")):
         ver_status = "expired"
+    elif "job withdrawn" in sanitized.clean_text.lower():
+        ver_status = "withdrawn"
+    elif cand.source_key == "hn_hiring":
+        ver_status = "unknown"
     elif cand.is_direct_ats:
         ver_status = "verified_open"
     else:
@@ -410,17 +424,19 @@ def normalize_candidate(cand: RawJobCandidate) -> NormalizedJob:
 
     req_degree = ""
     degree_strict = False
-    deg_m = re.search(r"(b\.?tech|b\.?e\.?|bachelor|master|m\.?tech|phd|computer science)", sanitized.clean_text, re.IGNORECASE)
-    if deg_m:
-        req_degree = deg_m.group(0)
-        degree_strict = bool(re.search(r"(required|must\s+hold|mandatory).{0,30}(degree|bachelor|master|phd)", sanitized.clean_text, re.IGNORECASE))
-
+    degree = r"\b(?:b\.?tech|b\.?e|bachelor|master|m\.?tech|ph\.?d)\b"
+    for phrase in re.split(r"[;\n]|\. ",sanitized.clean_text):
+        deg_m = re.search(degree, phrase, re.I)
+        if deg_m and re.search(r"\b(?:required|must (?:hold|have)|mandatory|minimum)\b",phrase,re.I) and not re.search("equivalent|preferred",phrase,re.I):
+            req_degree = deg_m.group()
+            degree_strict = True
+            break
     salary_known = cand.salary_min is not None or cand.salary_max is not None
     fp = compute_dedup_fingerprint(
         employer_slug=employer_slug,
         requisition_id=cand.requisition_id,
         canonical_title=cand.title,
-        city=city,
+        city=city or cand.location_raw.strip(),
         country=country,
         work_mode=work_mode,
         official_apply_url=apply_url,

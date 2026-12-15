@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
+from email.utils import parsedate_to_datetime
+from html import unescape
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -11,7 +14,7 @@ import defusedxml.ElementTree as ET
 import httpx
 
 from careeros.agents.discovery.base import AdapterResult, DiscoveryAdapter, DiscoveryQuery
-from careeros.agents.discovery.normalizer import RawJobCandidate
+from careeros.agents.discovery.normalizer import RawJobCandidate, classify_geo_and_remote, classify_role_family
 from careeros.config import Settings, get_settings
 from careeros.security.url_guard import UnsafeURLError, safe_fetch_bytes
 
@@ -34,7 +37,10 @@ def _parse_iso_dt(value: Any) -> datetime | None:
             dt = datetime.fromisoformat(cleaned)
             return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
         except ValueError:
-            return None
+            try:
+                return parsedate_to_datetime(value).astimezone(timezone.utc)
+            except (ValueError, TypeError, OverflowError):
+                return None
     return None
 
 
@@ -42,16 +48,81 @@ def _matches_role_keywords(text: str, query: DiscoveryQuery) -> bool:
     terms = [t.lower().strip() for t in (query.target_roles + query.role_synonyms) if t.strip()]
     if not terms:
         return True
-    low = text.lower()
-    core_tokens = {
-        "data scientist", "data science", "data analyst", "analytics", "machine learning",
-        "ml engineer", "ai engineer", "artificial intelligence", "generative ai", "genai",
-        "llm", "rag", "nlp", "computer vision", "applied scientist", "ai/ml", "ml/ai",
-    }
-    for t in terms:
-        if t in low:
-            return True
-    return any(tok in low for tok in core_tokens)
+    low = re.sub(r"\s+", " ", text.lower())
+    if any(re.search(r"(?<!\w)" + re.escape(t) + r"(?!\w)", low) for t in terms):
+        return True
+    families = {classify_role_family(t) for t in terms} - {"other"}
+    if classify_role_family(low) in families:
+        return True
+    return bool(families and re.search(
+        r"\b(?:data analytics|analytics (?:associate|analyst|intern)|bi developer|"
+        r"mis analyst|decision science|machine learning|ai/ml|ml/ai|nlp|business intelligence)\b", low))
+
+
+def _select(rows: list[RawJobCandidate], query: DiscoveryQuery) -> list[RawJobCandidate]:
+    """Filter noise before applying a per-source display limit. Preserve new unknowns."""
+    scored = []
+    seen = set()
+    for row in rows:
+        if not row.title or not row.external_id or (row.employer_name, row.external_id) in seen:
+            continue
+        seen.add((row.employer_name, row.external_id))
+        if re.search(r"\b(?:video (?:ad )?editor|marketing manager|sales executive|account executive|recruiter|content creator)\b",row.title,re.I) and not any(
+                role.casefold() in row.title.casefold() for role in query.target_roles if role.casefold() not in {"generative ai","ai"}):
+            continue
+        title_hit = _matches_role_keywords(row.title, query)
+        if not title_hit and not _matches_role_keywords(
+            " ".join(row.skills_hint) + " " + row.description_html_or_text[:1200], query
+        ):
+            continue
+        if row.is_closed or row.expires_at and row.expires_at < datetime.now(timezone.utc):
+            continue
+        tier, _, scope, *_ = classify_geo_and_remote(
+            location_raw=row.location_raw, description_text=row.description_html_or_text[:1800],
+            countries=row.countries, location_restrictions=row.location_restrictions,
+            timezone_restrictions=row.timezone_restrictions, work_mode_hint=row.work_mode_hint)
+        senior = re.search(r"\b(senior|sr|manager|staff|principal|lead|director|iii|iv|head)\b", row.title, re.I)
+        junior = re.search(r"\b(intern|junior|associate|graduate|fresher|trainee|entry.level)\b",row.title,re.I)
+        stamp = row.posted_at.timestamp() if row.posted_at else 0
+        score = (scope in {"country_restricted", "timezone_restricted"}, tier == 9 and
+                 not re.search(r"visa sponsorship|relocation",row.description_html_or_text,re.I),
+                 bool(senior), not title_hit, not junior, -stamp, tier)
+        scored.append((score, row))
+    return [row for _, row in sorted(scored, key=lambda pair:pair[0])[:query.max_per_source]]
+
+
+def _terms(query: DiscoveryQuery) -> list[str]:
+    return list(dict.fromkeys(t.split(" / ")[0].strip() for t in query.target_roles if t.strip())) or ["Data Analyst"]
+
+
+class JobsForceIndiaAdapter:
+    """Public regional jobs, attributed to the recruiting agency where the client is undisclosed."""
+    source_key = "jobsforce_india"
+
+    async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
+        started = time.perf_counter()
+        rows = []
+        for term in _terms(query):
+            code, _, body, _ = await safe_fetch_bytes(client, "https://jobsforceindia.com/api/public/v1/jobs",
+                params={"q":term,"per_page":20,"posted_within_days":30})
+            if code != 200:
+                return AdapterResult(self.source_key, "partial" if rows else "failed",
+                    _select(rows, query), code, error_message=f"HTTP {code}")
+            for item in json.loads(body)["results"]:
+                loc, sal, exp = item["location"], item.get("salary") or {}, item.get("experience") or {}
+                hiring = item.get("hiring") or {}
+                rows.append(RawJobCandidate(
+                    self.source_key, str(item["id"]), item["url"], item["apply_url"], item["title"],
+                    hiring.get("display") or hiring.get("name") or "Employer undisclosed",
+                    location_raw=", ".join(filter(None,[loc.get("city"),loc.get("state"),loc.get("country")])),
+                    work_mode_hint=item.get("work_mode") or "", employment_type_hint=item.get("job_type") or "",
+                    description_html_or_text=" ".join([exp.get("label") or "", item.get("summary") or ""]),
+                    salary_min=sal.get("min"), salary_max=sal.get("max"), salary_currency=sal.get("currency") or "",
+                    salary_period=sal.get("period") or "", posted_at=_parse_iso_dt(item.get("posted_date")),
+                    expires_at=_parse_iso_dt(item.get("valid_through")), attribution_text="JobsForce India",
+                    raw_payload=item))
+        return AdapterResult(self.source_key,"success",_select(rows,query),200,
+                             duration_ms=int(1000*(time.perf_counter()-started)))
 
 
 class FreehireIndiaAdapter:
@@ -61,7 +132,7 @@ class FreehireIndiaAdapter:
 
     async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
         t0 = time.perf_counter()
-        search_terms = query.target_roles[:3] or ["Data Scientist", "AI Engineer", "Machine Learning"]
+        search_terms = _terms(query)
         per_term = max(5, min(20, query.max_per_source // max(1, len(search_terms)) + 3))
         candidates: list[RawJobCandidate] = []
         seen_ids: set[str] = set()
@@ -73,7 +144,9 @@ class FreehireIndiaAdapter:
                 status_code, final_url, raw, _ = await safe_fetch_bytes(
                     client,
                     url,
-                    params={"q": term, "countries": "in", "limit": per_term},
+                    params={"q": term, "limit": max(15,per_term), "sort":"posted_at", "order":"desc",
+                            "posted_within_days":30, **({"countries":"in"} if self.source_key=="freehire"
+                            else {"work_mode":"remote"})},
                     timeout=15.0,
                 )
                 last_status = status_code
@@ -94,7 +167,7 @@ class FreehireIndiaAdapter:
                         error_message=f"Freehire returned HTTP {status_code}",
                     )
                 payload = json.loads(raw.decode("utf-8", errors="replace"))
-                for item in payload.get("data", []):
+                for item in payload["data"]:
                     ext_id = str(item.get("public_slug") or item.get("external_id") or item.get("apply_url") or "")
                     if not ext_id or ext_id in seen_ids:
                         continue
@@ -109,8 +182,10 @@ class FreehireIndiaAdapter:
                             apply_url=str(apply_url),
                             title=str(item.get("title") or ""),
                             employer_name=str(item.get("company") or "Unknown"),
-                            location_raw=str(item.get("location") or ", ".join(item.get("cities") or []) or "India"),
+                            location_raw=str(item.get("location") or ", ".join(item.get("cities") or [])),
                             countries=[str(c) for c in (item.get("countries") or [])],
+                            work_mode_hint=str(item.get("work_mode") or ""),
+                            employment_type_hint=str(item.get("employment_type") or ""),
                             description_html_or_text=str(item.get("description") or ""),
                             skills_hint=[str(s) for s in (item.get("skills") or [])],
                             posted_at=_parse_iso_dt(item.get("posted_at")),
@@ -122,7 +197,7 @@ class FreehireIndiaAdapter:
             return AdapterResult(
                 source_key=self.source_key,
                 status="success",
-                candidates=candidates[: query.max_per_source],
+                candidates=_select(candidates, query),
                 http_status=last_status or 200,
                 duration_ms=int((time.perf_counter() - t0) * 1000),
             )
@@ -132,8 +207,12 @@ class FreehireIndiaAdapter:
                 status="failed",
                 http_status=last_status,
                 duration_ms=int((time.perf_counter() - t0) * 1000),
-                error_message=str(exc),
+                error_message=type(exc).__name__,
             )
+
+
+class FreehireRemoteAdapter(FreehireIndiaAdapter):
+    source_key = "freehire_remote"
 
 
 class HimalayasAdapter:
@@ -143,7 +222,7 @@ class HimalayasAdapter:
 
     async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
         t0 = time.perf_counter()
-        terms = query.target_roles[:2] or ["Data Scientist", "AI Engineer"]
+        terms = _terms(query)
         candidates: list[RawJobCandidate] = []
         seen: set[str] = set()
         last_status: int | None = None
@@ -152,7 +231,7 @@ class HimalayasAdapter:
                 status_code, final_url, raw, _ = await safe_fetch_bytes(
                     client,
                     "https://himalayas.app/jobs/api/search",
-                    params={"q": term, "limit": min(20, query.max_per_source)},
+                    params={"q": term, "country":"IN", "sort":"recent"},
                     timeout=15.0,
                 )
                 last_status = status_code
@@ -173,7 +252,7 @@ class HimalayasAdapter:
                         error_message=f"Himalayas HTTP {status_code}",
                     )
                 data = json.loads(raw.decode("utf-8", errors="replace"))
-                for item in data.get("jobs", []):
+                for item in data["jobs"]:
                     ext_id = str(item.get("guid") or item.get("applicationLink") or "")
                     if not ext_id or ext_id in seen:
                         continue
@@ -208,7 +287,7 @@ class HimalayasAdapter:
             return AdapterResult(
                 source_key=self.source_key,
                 status="success",
-                candidates=candidates[: query.max_per_source],
+                candidates=_select(candidates, query),
                 http_status=last_status or 200,
                 duration_ms=int((time.perf_counter() - t0) * 1000),
             )
@@ -218,7 +297,7 @@ class HimalayasAdapter:
                 status="failed",
                 http_status=last_status,
                 duration_ms=int((time.perf_counter() - t0) * 1000),
-                error_message=str(exc),
+                error_message=type(exc).__name__,
             )
 
 
@@ -246,7 +325,7 @@ class RemotiveAdapter:
                 )
             data = json.loads(raw.decode("utf-8", errors="replace"))
             candidates: list[RawJobCandidate] = []
-            for item in data.get("jobs", []):
+            for item in data["jobs"]:
                 title = str(item.get("title") or "")
                 desc = str(item.get("description") or "")
                 if not _matches_role_keywords(f"{title} {desc[:400]}", query):
@@ -274,7 +353,7 @@ class RemotiveAdapter:
             return AdapterResult(
                 source_key=self.source_key,
                 status="success",
-                candidates=candidates[: query.max_per_source],
+                candidates=_select(candidates, query),
                 http_status=status_code,
                 duration_ms=int((time.perf_counter() - t0) * 1000),
             )
@@ -283,7 +362,7 @@ class RemotiveAdapter:
                 source_key=self.source_key,
                 status="failed",
                 duration_ms=int((time.perf_counter() - t0) * 1000),
-                error_message=str(exc),
+                error_message=type(exc).__name__,
             )
 
 
@@ -311,7 +390,7 @@ class JobicyAdapter:
                 )
             data = json.loads(raw.decode("utf-8", errors="replace"))
             candidates: list[RawJobCandidate] = []
-            for item in data.get("jobs", []):
+            for item in data["jobs"]:
                 geo = str(item.get("jobGeo") or "")
                 candidates.append(
                     RawJobCandidate(
@@ -335,7 +414,7 @@ class JobicyAdapter:
             return AdapterResult(
                 source_key=self.source_key,
                 status="success",
-                candidates=candidates[: query.max_per_source],
+                candidates=_select(candidates, query),
                 http_status=status_code,
                 duration_ms=int((time.perf_counter() - t0) * 1000),
             )
@@ -344,7 +423,7 @@ class JobicyAdapter:
                 source_key=self.source_key,
                 status="failed",
                 duration_ms=int((time.perf_counter() - t0) * 1000),
-                error_message=str(exc),
+                error_message=type(exc).__name__,
             )
 
 
@@ -400,7 +479,7 @@ class RemoteOKAdapter:
             return AdapterResult(
                 source_key=self.source_key,
                 status="success",
-                candidates=candidates[: query.max_per_source],
+                candidates=_select(candidates, query),
                 http_status=status_code,
                 duration_ms=int((time.perf_counter() - t0) * 1000),
             )
@@ -409,7 +488,7 @@ class RemoteOKAdapter:
                 source_key=self.source_key,
                 status="failed",
                 duration_ms=int((time.perf_counter() - t0) * 1000),
-                error_message=str(exc),
+                error_message=type(exc).__name__,
             )
 
 
@@ -460,7 +539,7 @@ class WorkingNomadsAdapter:
             return AdapterResult(
                 source_key=self.source_key,
                 status="success",
-                candidates=candidates[: query.max_per_source],
+                candidates=_select(candidates, query),
                 http_status=status_code,
                 duration_ms=int((time.perf_counter() - t0) * 1000),
             )
@@ -469,7 +548,7 @@ class WorkingNomadsAdapter:
                 source_key=self.source_key,
                 status="failed",
                 duration_ms=int((time.perf_counter() - t0) * 1000),
-                error_message=str(exc),
+                error_message=type(exc).__name__,
             )
 
 
@@ -517,13 +596,14 @@ class WeWorkRemotelyRSSAdapter:
                         location_restrictions=[region] if region else [],
                         work_mode_hint="remote",
                         description_html_or_text=desc,
+                        posted_at=_parse_iso_dt(item.findtext("pubDate")),
                         attribution_text="We Work Remotely RSS",
                     )
                 )
             return AdapterResult(
                 source_key=self.source_key,
                 status="success",
-                candidates=candidates[: query.max_per_source],
+                candidates=_select(candidates, query),
                 http_status=status_code,
                 duration_ms=int((time.perf_counter() - t0) * 1000),
             )
@@ -532,7 +612,7 @@ class WeWorkRemotelyRSSAdapter:
                 source_key=self.source_key,
                 status="failed",
                 duration_ms=int((time.perf_counter() - t0) * 1000),
-                error_message=str(exc),
+                error_message=type(exc).__name__,
             )
 
 
@@ -584,7 +664,7 @@ class ArbeitnowAdapter:
             return AdapterResult(
                 source_key=self.source_key,
                 status="success",
-                candidates=candidates[: query.max_per_source],
+                candidates=_select(candidates, query),
                 http_status=status_code,
                 duration_ms=int((time.perf_counter() - t0) * 1000),
             )
@@ -593,7 +673,7 @@ class ArbeitnowAdapter:
                 source_key=self.source_key,
                 status="failed",
                 duration_ms=int((time.perf_counter() - t0) * 1000),
-                error_message=str(exc),
+                error_message=type(exc).__name__,
             )
 
 
@@ -658,9 +738,12 @@ class GreenhouseDirectAdapter:
                     errors.append(f"{slug}:HTTP {status_code}")
                     continue
                 data = json.loads(raw.decode("utf-8", errors="replace"))
-                for item in data.get("jobs", []):
+                for item in data["jobs"]:
                     title = str(item.get("title") or "")
-                    if not _matches_role_keywords(title, query):
+                    if not _matches_role_keywords(title, query) and not (
+                        re.search(r"engineer|analyst|research|scientist|intern", title, re.I) and
+                        _matches_role_keywords(str(item.get("descriptionPlain") or item.get("content") or "")[:850], query)
+                    ):
                         continue
                     loc_name = str((item.get("location") or {}).get("name") or "")
                     req_id = str(item.get("requisition_id") or item.get("id") or "")
@@ -675,15 +758,15 @@ class GreenhouseDirectAdapter:
                             title=title,
                             employer_name=company,
                             location_raw=loc_name,
-                            description_html_or_text=str(item.get("content") or ""),
-                            posted_at=_parse_iso_dt(item.get("updated_at")),
+                            description_html_or_text=unescape(str(item.get("content") or "")),
+                            posted_at=_parse_iso_dt(item.get("first_published")),
                             is_direct_ats=True,
                             attribution_text=f"Greenhouse ATS ({company})",
                             raw_payload={"id": item.get("id"), "board": slug, "location": loc_name},
                         )
                     )
             except Exception as exc:
-                errors.append(f"{slug}:{exc}")
+                errors.append(f"{slug}:{type(exc).__name__}")
 
         if not candidates and errors:
             return AdapterResult(
@@ -695,11 +778,12 @@ class GreenhouseDirectAdapter:
             )
         return AdapterResult(
             source_key=self.source_key,
-            status="success",
-            candidates=candidates[: query.max_per_source],
+            status="partial" if errors else "success",
+            error_message=" | ".join(errors)[:900],
+            candidates=_select(candidates, query),
             http_status=200,
             duration_ms=int((time.perf_counter() - t0) * 1000),
-            error_message="; ".join(errors[:2]) if errors else "",
+
         )
 
 
@@ -730,7 +814,10 @@ class LeverDirectAdapter:
                 items = json.loads(raw.decode("utf-8", errors="replace"))
                 for item in items if isinstance(items, list) else []:
                     title = str(item.get("text") or "")
-                    if not _matches_role_keywords(title, query):
+                    if not _matches_role_keywords(title, query) and not (
+                        re.search(r"engineer|analyst|research|scientist|intern", title, re.I) and
+                        _matches_role_keywords(str(item.get("descriptionPlain") or item.get("content") or "")[:850], query)
+                    ):
                         continue
                     cats = item.get("categories") or {}
                     loc = str(cats.get("location") or "")
@@ -748,7 +835,7 @@ class LeverDirectAdapter:
                             location_raw=loc,
                             work_mode_hint=wtype,
                             employment_type_hint=str(cats.get("commitment") or ""),
-                            description_html_or_text=str(item.get("descriptionPlain") or item.get("description") or ""),
+                            description_html_or_text=str(item.get("descriptionPlain") or item.get("description") or "") + " " + " ".join(str(x.get("content") or "") for x in item.get("lists", [])),
                             posted_at=_parse_iso_dt(item.get("createdAt")),
                             is_direct_ats=True,
                             attribution_text=f"Lever ATS ({company})",
@@ -756,7 +843,7 @@ class LeverDirectAdapter:
                         )
                     )
             except Exception as exc:
-                errors.append(f"{slug}:{exc}")
+                errors.append(f"{slug}:{type(exc).__name__}")
 
         if not candidates and errors:
             return AdapterResult(
@@ -767,8 +854,9 @@ class LeverDirectAdapter:
             )
         return AdapterResult(
             source_key=self.source_key,
-            status="success",
-            candidates=candidates[: query.max_per_source],
+            status="partial" if errors else "success",
+            error_message=" | ".join(errors)[:900],
+            candidates=_select(candidates, query),
             http_status=200,
             duration_ms=int((time.perf_counter() - t0) * 1000),
         )
@@ -798,11 +886,16 @@ class AshbyDirectAdapter:
                     errors.append(f"{slug}:HTTP {status_code}")
                     continue
                 data = json.loads(raw.decode("utf-8", errors="replace"))
-                for item in data.get("jobs", []):
+                for item in data["jobs"]:
                     title = str(item.get("title") or "")
-                    if not _matches_role_keywords(title, query):
+                    if not _matches_role_keywords(title, query) and not (
+                        re.search(r"engineer|analyst|research|scientist|intern", title, re.I) and
+                        _matches_role_keywords(str(item.get("descriptionPlain") or item.get("content") or "")[:850], query)
+                    ):
                         continue
                     loc = str(item.get("location") or "")
+                    if item.get("isListed") is False:
+                        continue
                     is_remote = bool(item.get("isRemote"))
                     job_url = str(item.get("jobUrl") or item.get("applyUrl") or final_url)
                     candidates.append(
@@ -825,7 +918,7 @@ class AshbyDirectAdapter:
                         )
                     )
             except Exception as exc:
-                errors.append(f"{slug}:{exc}")
+                errors.append(f"{slug}:{type(exc).__name__}")
 
         if not candidates and errors:
             return AdapterResult(
@@ -836,8 +929,9 @@ class AshbyDirectAdapter:
             )
         return AdapterResult(
             source_key=self.source_key,
-            status="success",
-            candidates=candidates[: query.max_per_source],
+            status="partial" if errors else "success",
+            error_message=" | ".join(errors)[:900],
+            candidates=_select(candidates, query),
             http_status=200,
             duration_ms=int((time.perf_counter() - t0) * 1000),
         )
@@ -851,6 +945,8 @@ class SmartRecruitersDirectAdapter:
     async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
         t0 = time.perf_counter()
         boards = DEFAULT_SMARTRECRUITERS_BOARDS
+        if query.ats_boards_override and "smartrecruiters" in query.ats_boards_override:
+            boards = [(slug,slug.title()) for slug in query.ats_boards_override["smartrecruiters"]]
         candidates: list[RawJobCandidate] = []
         errors: list[str] = []
         for slug, company in boards:
@@ -858,21 +954,24 @@ class SmartRecruitersDirectAdapter:
                 status_code, final_url, raw, _ = await safe_fetch_bytes(
                     client,
                     f"https://api.smartrecruiters.com/v1/companies/{slug}/postings",
-                    params={"country": "in", "limit": 40},
+                    params={"country": "in", "limit": 100},
                     timeout=12.0,
                 )
                 if status_code >= 400:
                     errors.append(f"{slug}:HTTP {status_code}")
                     continue
                 data = json.loads(raw.decode("utf-8", errors="replace"))
-                for item in data.get("content", []):
+                for item in data["content"]:
                     title = str(item.get("name") or "")
-                    if not _matches_role_keywords(title, query):
+                    if not _matches_role_keywords(title, query) and not (
+                        re.search(r"engineer|analyst|research|scientist|intern", title, re.I) and
+                        _matches_role_keywords(str(item.get("descriptionPlain") or item.get("content") or "")[:850], query)
+                    ):
                         continue
                     loc = item.get("location") or {}
                     city = str(loc.get("city") or "")
                     country = str(loc.get("country") or "in").upper()
-                    loc_raw = f"{city}, India" if city else "India"
+                    loc_raw = ", ".join(filter(None, [city,"India" if country=="IN" else country]))
                     pid = str(item.get("id") or "")
                     job_url = f"https://jobs.smartrecruiters.com/{slug}/{pid}" if pid else final_url
                     candidates.append(
@@ -895,7 +994,7 @@ class SmartRecruitersDirectAdapter:
                         )
                     )
             except Exception as exc:
-                errors.append(f"{slug}:{exc}")
+                errors.append(f"{slug}:{type(exc).__name__}")
 
         if not candidates and errors:
             return AdapterResult(
@@ -906,8 +1005,9 @@ class SmartRecruitersDirectAdapter:
             )
         return AdapterResult(
             source_key=self.source_key,
-            status="success",
-            candidates=candidates[: query.max_per_source],
+            status="partial" if errors else "success",
+            error_message=" | ".join(errors)[:900],
+            candidates=_select(candidates, query),
             http_status=200,
             duration_ms=int((time.perf_counter() - t0) * 1000),
         )
@@ -924,7 +1024,7 @@ class HNHiringAdapter:
             status_code, final_url, raw, _ = await safe_fetch_bytes(
                 client,
                 "https://hn.algolia.com/api/v1/search_by_date",
-                params={"query": "Ask HN: Who is hiring", "tags": "story", "hitsPerPage": 1},
+                params={"query": "Ask HN: Who is hiring", "tags": "story,author_whoishiring", "hitsPerPage": 5},
                 timeout=12.0,
             )
             if status_code >= 400:
@@ -936,13 +1036,14 @@ class HNHiringAdapter:
                     error_message=f"HN Algolia HTTP {status_code}",
                 )
             stories = json.loads(raw.decode("utf-8", errors="replace")).get("hits", [])
+            stories = [x for x in stories if (x.get("title") or "").lower().startswith("ask hn: who is hiring?")]
             if not stories:
                 return AdapterResult(source_key=self.source_key, status="success", http_status=200)
             story_id = stories[0].get("objectID")
             c_status, _, c_raw, _ = await safe_fetch_bytes(
                 client,
                 "https://hn.algolia.com/api/v1/search_by_date",
-                params={"tags": f"comment,story_{story_id}", "hitsPerPage": 40},
+                params={"tags": f"comment,story_{story_id}", "hitsPerPage": 200},
                 timeout=12.0,
             )
             if c_status >= 400:
@@ -957,13 +1058,15 @@ class HNHiringAdapter:
             candidates: list[RawJobCandidate] = []
             for item in comments:
                 text = str(item.get("comment_text") or "")
-                if not _matches_role_keywords(text, query):
+                if str(item.get("parent_id")) != str(story_id) or not _matches_role_keywords(text, query):
                     continue
                 first_line = text.split("<p>")[0].replace("&#x27;", "'")
                 parts = [p.strip() for p in first_line.split("|")]
                 company = parts[0][:120] if parts else "HN Startup"
-                role = parts[1][:180] if len(parts) > 1 else "AI / Data Engineer (HN Who is Hiring)"
-                loc = parts[2][:120] if len(parts) > 2 else "Startup / Check Posting"
+                role = next((part[:180] for part in parts[1:] if _matches_role_keywords(part, query)), "")
+                if not role:
+                    continue
+                loc = " | ".join(p for p in parts[1:] if p != role)[:120]
                 oid = str(item.get("objectID") or "")
                 hn_url = f"https://news.ycombinator.com/item?id={oid}"
                 candidates.append(
@@ -983,7 +1086,7 @@ class HNHiringAdapter:
             return AdapterResult(
                 source_key=self.source_key,
                 status="success",
-                candidates=candidates[: query.max_per_source],
+                candidates=_select(candidates, query),
                 http_status=c_status,
                 duration_ms=int((time.perf_counter() - t0) * 1000),
             )
@@ -992,7 +1095,7 @@ class HNHiringAdapter:
                 source_key=self.source_key,
                 status="failed",
                 duration_ms=int((time.perf_counter() - t0) * 1000),
-                error_message=str(exc),
+                error_message=type(exc).__name__,
             )
 
 
@@ -1069,7 +1172,7 @@ class OptionalKeyedAdapter:
                     source_key=self.source_key,
                     status="failed",
                     duration_ms=int((time.perf_counter() - t0) * 1000),
-                    error_message=str(exc),
+                    error_message=type(exc).__name__,
                 )
 
         # Keyed search adapters (Exa, Brave, JSearch, TheirStack) remain safe & budget-gated
@@ -1085,6 +1188,8 @@ def build_adapter_registry(settings: Settings | None = None) -> dict[str, Discov
     cfg = settings or get_settings()
     return {
         "freehire": FreehireIndiaAdapter(),
+        "freehire_remote": FreehireRemoteAdapter(),
+        "jobsforce_india": JobsForceIndiaAdapter(),
         "himalayas": HimalayasAdapter(),
         "remotive": RemotiveAdapter(),
         "jobicy": JobicyAdapter(),
