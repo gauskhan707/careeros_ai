@@ -1,0 +1,28 @@
+rules:
+  - id: guarded-http
+    languages: [python]
+    severity: ERROR
+    message: Route remote calls through bounded, approved HTTP helpers.
+    paths:
+      include: ["**/agents/**", "**/api/**", "**/orchestrator/**"]
+    pattern-either:
+      - pattern: httpx.get(...)
+      - pattern: httpx.post(...)
+      - pattern: client.request(...)
+      - pattern: client.get(...)
+      - pattern: client.post(...)
+  - id: no-html-sink
+    languages: [typescript]
+    severity: ERROR
+    message: Treat posting and email content as untrusted text.
+    pattern-either:
+      - pattern: $NODE.innerHTML = $HTML
+      - pattern: <$ELEMENT ... dangerouslySetInnerHTML={$X} ... />
+  - id: never-evaluate-input
+    languages: [python]
+    severity: ERROR
+    message: Never evaluate untrusted content.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+      - pattern: subprocess.$RUN(..., shell=True, ...)
