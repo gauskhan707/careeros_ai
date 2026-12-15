@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import argparse
 import json
 import sys
 import tempfile
@@ -22,10 +23,10 @@ from careeros.db.models import (  # noqa: E402
     JobSourceEvidence,
     MatchAssessment,
 )
-from careeros.services.profile_service import seed_sample_profile_and_demo_jobs  # noqa: E402
+from careeros.services.profile_service import seed_sample_profile_and_demo_jobs, get_or_create_active_profile  # noqa: E402
 
 
-async def run_benchmark() -> dict:
+async def run_benchmark(active_only=False) -> dict:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         db_path = Path(tmp) / "benchmark.db"
         settings = get_settings()
@@ -34,13 +35,14 @@ async def run_benchmark() -> dict:
         engine = reset_db_engine(f"sqlite:///{db_path.as_posix()}")
         try:
             Base.metadata.create_all(bind=engine)
-            return await _run_benchmark_inner()
+            return await _run_benchmark_inner(active_only)
         finally:
             engine.dispose()
 
 
-async def _run_benchmark_inner() -> dict:
+async def _run_benchmark_inner(active_only) -> dict:
     from collections import Counter, defaultdict
+    from careeros.agents.discovery.normalizer import is_target_role
     from careeros.orchestrator.engine import run_discovery_orchestration
     from careeros.db.models import Source, utcnow
     from datetime import timezone
@@ -50,7 +52,7 @@ async def _run_benchmark_inner() -> dict:
         db.query(JobCanonical).filter_by(is_demo=True).delete()
         db.commit()
         sources = ensure_default_sources(db)
-        keys = [s.adapter_key for s in sources if not s.requires_credentials and
+        keys = [s.adapter_key for s in sources if (s.status=="active" or not active_only) and not s.requires_credentials and
                 s.adapter_key in build_adapter_registry() and s.access_method!="disabled_restricted"]
         for s in sources:
             if s.adapter_key in keys:
@@ -91,18 +93,25 @@ async def _run_benchmark_inner() -> dict:
                 age_0_7=sum(age(j) is not None and 0<=age(j)<=7 for j,e in rows),
                 age_8_30=sum(age(j) is not None and 8<=age(j)<=30 for j,e in rows),
                 tier_relevant=dict(Counter(j.geo_tier for j,e in rows if relevant(j,e))))
-        records.sort(key=lambda r:(r[1].status=="ineligible",r[0].geo_tier,labels[r[1].status],
-                                    -r[2].overall_score,age(r[0]) if r[0].posted_at else 99999,r[0].id))
-        return {"started_utc":start,"finished_utc":utcnow(),"cost_usd":0,"provider_stats":stats,
+        records=[r for r in records if r[0].verification_status not in {"expired","withdrawn"}]
+        records.sort(key=lambda r:(max(0,labels[r[1].status]-1),r[0].geo_tier,labels[r[1].status],
+                                    -r[2].overall_score,-r[0].posted_at.replace(tzinfo=timezone.utc).timestamp() if r[0].posted_at else 0,r[0].id))
+        profile=get_or_create_active_profile(db)
+        return {"roles":profile.preferences.target_roles_json,"active_only":active_only,"started_utc":start,"finished_utc":utcnow(),"cost_usd":0,"provider_stats":stats,
             "blocked":[s.adapter_key for s in sources if s.requires_credentials],
+            "relevant":sum(relevant(j,e) for j,e,m in records),
+            "by_tier":dict(Counter(j.geo_tier for j,e,m in records if relevant(j,e))),
             "canonical":len(records),"evidence":db.query(JobSourceEvidence).count(),
             "verification":dict(Counter(j.verification_status for j,e,m in records)),
             "matching":summary, "review":[{"id":j.id,"source":sorted(by_source[j.id]),
                 "job":j.canonical_title,"company":j.employer_name,"place":j.location_raw,"tier":j.geo_tier,
-                "eligibility":e.status,"age":age(j),"min":j.experience_min_years,
-                "url":j.canonical_url,"excerpt":j.description_sanitized[:300]}
+                "eligibility":e.status,"target":is_target_role(j.canonical_title,j.normalized_role_family,profile.preferences.target_roles_json),"screened":relevant(j,e),"verification":j.verification_status,"remote":j.remote_scope,"score":m.overall_score,"age":age(j),"min":j.experience_min_years,
+                "url":j.canonical_url,"excerpt":j.description_sanitized[:1400]}
                 for j,e,m in records]}
 
 
 if __name__ == "__main__":
-    print(json.dumps(asyncio.run(run_benchmark()),indent=2,default=str))
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--active-only",action="store_true",help="Exclude feeds disabled by default")
+    args=parser.parse_args()
+    print(json.dumps(asyncio.run(run_benchmark(args.active_only)),indent=2,default=str))

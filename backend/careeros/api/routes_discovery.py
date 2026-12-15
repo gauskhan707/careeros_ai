@@ -42,6 +42,16 @@ class InspectUrlRequest(BaseModel):
     manual_description: str = Field(default="", max_length=40000)
 
 
+@router.post("/boards")
+def add_board(payload: InspectUrlRequest,db: Session=Depends(get_db)):
+    from careeros.agents.discovery.workers import propose_board
+    board=propose_board(db,payload.url)
+    if not board:
+        raise HTTPException(422,"Use a new public job board URL from Greenhouse, Ashby, Lever or SmartRecruiters")
+    db.commit()
+    return {"id":board.id,"status":board.status}
+
+
 @router.get("/sources")
 def list_sources(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     rows = ensure_default_sources(db)
@@ -80,6 +90,8 @@ def update_source_status(source_id: int, payload: SourceToggleRequest, db: Sessi
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source not found")
 
     if payload.action == "disable":
+        if not src.approved_by_user:
+            raise HTTPException(403,"This source has not passed review")
         src.status = "disabled"
         db.commit()
         return {"id": src.id, "status": src.status}
@@ -152,8 +164,8 @@ async def trigger_discovery(payload: DiscoveryRunRequest, db: Session = Depends(
         max_per_source=payload.max_per_source,
         trigger="manual",
     )
-    from careeros.agents.matching.engine import run_matching_for_active_profile
-
+    if res["status"] in {"busy","cancelled"}:
+        return res
     match_res = run_matching_for_active_profile(db)
     res["matching"] = match_res
     return res

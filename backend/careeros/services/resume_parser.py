@@ -101,6 +101,9 @@ def _parse_month_year(token: str) -> tuple[int, int] | None:
     if cleaned in {"present", "current", "now"}:
         now = datetime.now()
         return now.year, now.month
+    iso = re.fullmatch(r"(\d{4})-(0[1-9]|1[0-2])(?:-\d{2})?", cleaned)
+    if iso:
+        return int(iso[1]),int(iso[2])
     slash = re.match(r"^(\d{1,2})/(\d{4})$", cleaned)
     if slash:
         month, year = int(slash.group(1)), int(slash.group(2))

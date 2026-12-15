@@ -418,6 +418,63 @@ def enrich_employer_from_candidate(db: Session, cand: RawJobCandidate) -> Employ
     return emp
 
 
+BOARD_HOSTS = {
+    "jobs.lever.co": "lever",
+    "jobs.ashbyhq.com": "ashby",
+    "jobs.smartrecruiters.com": "smartrecruiters",
+    "boards.greenhouse.io": "greenhouse",
+    "job-boards.greenhouse.io": "greenhouse",
+}
+
+
+def board_identity(url: str) -> tuple[str,str] | None:
+    """Only extract a tenant label. Requests always use the vetted adapter's API origin."""
+    try:
+        parsed=urlparse(url)
+    except ValueError:
+        return None
+    platform=BOARD_HOSTS.get(parsed.netloc.lower())
+    slug=parsed.path.split("/")[1] if parsed.path.startswith("/") else ""
+    if (not platform or parsed.scheme != "https" or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,62}",slug)
+        or slug.lower() in {"embed","api","jobs","apply","search"}):
+        return None
+    return platform,slug
+
+
+def propose_board(db: Session,url: str) -> Source | None:
+    import hashlib
+    from careeros.agents.discovery.adapters import DEFAULT_BOARDS
+    board=board_identity(url)
+    if not board:
+        return None
+    platform,slug=board
+    if any(key.casefold()==slug.casefold() for key,_ in DEFAULT_BOARDS[platform]):
+        return None
+    key="watch_"+platform+"_"+hashlib.sha256(slug.casefold().encode()).hexdigest()[:24]
+    if db.query(Source).filter_by(adapter_key=key).first():
+        return None
+    src=Source(name=f"{platform.title()} board · {slug}",adapter_key=key,category="watchlist",
+        base_url=f"https://{urlparse(url).netloc.lower()}/{slug}",regions_json=["UNKNOWN"],
+        capabilities_json=["public_job_board"],access_method="board",status="quarantined",
+        approved_by_user=False,requires_credentials=False,credentials_configured=False,
+        rate_limit_rpm=5,cost_per_call_usd=0,attribution_required=True,
+        terms_notes=f"Confirm the employer and access rights first. Search results, limits and health roll up to {platform} direct.")
+    db.add(src)
+    db.flush()
+    return src
+
+
+def active_boards(sources: list[Source]) -> dict[str,list[str]]:
+    tenants={}
+    for src in sources:
+        if src.access_method=="board" and src.status=="active" and src.approved_by_user:
+            identity=board_identity(src.base_url)
+            if identity:
+                platform,slug=identity
+                tenants.setdefault(platform,[]).append(slug)
+    return tenants
+
+
 def discover_new_sources_quarantined(db: Session, candidates: list[RawJobCandidate]) -> list[str]:
     """Worker 7: Register newly spotted external career/ATS domains into quarantined state for human approval."""
     known_hosts = {urlparse(s.base_url).netloc.lower() for s in db.query(Source).all()}
@@ -425,10 +482,21 @@ def discover_new_sources_quarantined(db: Session, candidates: list[RawJobCandida
 
     newly_quarantined: list[str] = []
     for cand in candidates:
-        for url in (cand.source_url, cand.apply_url):
+        # Extract only fixed-host ATS links from untrusted hiring signals. Never follow a link here.
+        links=re.findall(r'https://[A-Za-z.-]+/[A-Za-z0-9_-]+(?=[/\s?"<>#]|$)',cand.description_html_or_text[:20000])
+        for url in (cand.source_url,cand.apply_url,*dict.fromkeys(links)):
+            board=propose_board(db,url or "")
+            if board:
+                newly_quarantined.append(board.base_url)
+            if url not in (cand.source_url,cand.apply_url):
+                continue
             if not url:
                 continue
-            parsed = urlparse(url)
+            try:
+                validate_link(url)
+                parsed=urlparse(url)
+            except ValueError:
+                continue
             host = parsed.netloc.lower()
             if not host or host in known_hosts:
                 continue
@@ -437,7 +505,7 @@ def discover_new_sources_quarantined(db: Session, candidates: list[RawJobCandida
                 adapter_key = f"discovered_{re.sub(r'[^a-z0-9]+', '_', host)[:50]}"
                 if not db.query(Source).filter(Source.adapter_key == adapter_key).first():
                     src = Source(
-                        name=f"Discovered Domain ({host})",
+                        name=f"Discovered Domain ({host[:150]})",
                         adapter_key=adapter_key,
                         category="discovered",
                         base_url=f"{parsed.scheme}://{host}",

@@ -54,7 +54,7 @@ export function App() {
 
   const [page,setPage]=useState(0)
   const [total,setTotal]=useState(0)
-  const [filters,setFilters]=useState<Record<string,string>>({})
+  const [filters,setFilters]=useState<Record<string,string>>({target_only:'true'})
   const [revision,refresh]=useState(0)
   const [briefJobs,setBriefJobs]=useState<JobItem[]>([])
   const [metrics,setMetrics]=useState<Record<string,number>>({})
@@ -87,7 +87,7 @@ export function App() {
       const [st, prof, jobResp, apps, comms, srcs, audits, brfs,metrics] = await Promise.all([
         api.getStatus(),
         api.getProfile(),
-        api.listJobs({eligibility:'eligible',limit:5}),
+        api.listJobs({eligibility:'eligible',target_only:true,limit:5}),
         api.listApplications(),
         api.listCommunications(),
         api.listSources(),
@@ -227,7 +227,13 @@ export function App() {
               jobs={briefJobs} metrics={metrics}
               applications={applications}
               briefings={briefings}
-              onNavigate={(t) => setTab(t)}
+              onNavigate={(t,query='',eligibility='') => {
+                if(t==='feed'){
+                  setPage(0);setSearchQuery(query);setEligibilityFilter(eligibility);setWorkModeFilter('');setGeoTierFilter('')
+                  setFilters({target_only:'true'});setSortBy('geo_priority')
+                }
+                setTab(t)
+              }}
               onRunMatching={async () => {
                 await api.runMatching();
                 await loadAll();

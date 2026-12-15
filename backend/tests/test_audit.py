@@ -129,3 +129,145 @@ def test_integration_previews_are_read_only(client,monkeypatch):
         assert client.post(url,json={"confirm_read":True}).json()[0]["subject"]==title
     assert not client.get("/api/profile").json()["skill_evidence"]
     assert not client.get("/api/applications/communications").json()
+
+
+def test_watchlist_requires_bound_approval(client):
+    from careeros.agents.discovery.workers import active_boards, discover_new_sources_quarantined
+    from careeros.db.models import Source
+    for url in ["https://jobs.lever.co.example.org/evil","https://jobs.lever.co/../evil","https://jobs.lever.co/name%2fpath"]:
+        assert client.post("/api/discovery/boards",json={"url":url}).status_code==422
+    with get_session_factory()() as db:
+        rows=discover_new_sources_quarantined(db,[candidate(description_html_or_text="Join https://jobs.lever.co/new-lab/one")])
+        assert rows==["https://jobs.lever.co/new-lab"]
+        assert active_boards(db.query(Source).all())=={}
+        sid=db.query(Source).filter_by(category="watchlist").one().id
+    path=f"/api/discovery/sources/{sid}/status"
+    assert client.post(path,json={"action":"enable"}).status_code==403
+    aid=client.post(path,json={"action":"approve_quarantined"}).json()["approval_id"]
+    assert client.post(f"/api/discovery/sources/approvals/{aid}/decide?approve=true").status_code==200
+    assert client.post(path,json={"action":"approve_quarantined","approval_id":aid}).status_code==200
+    with get_session_factory()() as db:
+        assert active_boards(db.query(Source).all())=={"lever":["new-lab"]}
+
+
+def test_employment_ceiling_requires_confirmed_facts(client):
+    row={"title":"Research","category":"project","duration_months":48}
+    body={"confirm":True,"experience_months_verified":6,"skill_evidence":[row]}
+    assert client.put("/api/profile",json=body).status_code==422
+    row.update(category="employment",start_date="2024-01",end_date="2024-04")
+    body["skill_evidence"].append(row.copy())
+    assert client.put("/api/profile",json=body).status_code==422
+    body["experience_months_verified"]=4
+    assert client.put("/api/profile",json=body).status_code==200
+
+
+async def test_scheduler_installs_recovery_and_stops(isolated_env,monkeypatch):
+    from careeros.orchestrator import scheduler
+    from careeros.config import get_settings
+    event=asyncio.Event()
+    async def capture():
+        event.set()
+    monkeypatch.setattr(scheduler,"_recover",capture)
+    monkeypatch.setattr(get_settings(),"careeros_scheduler_enabled",True)
+    monkeypatch.setattr(get_settings(),"careeros_incremental_enabled",True)
+    try:
+        assert scheduler.start_scheduler_if_enabled()
+        await asyncio.wait_for(event.wait(),2)
+        status=scheduler.scheduler_runtime_status()
+        assert {"daily_careeros_discovery","briefing_check","incremental"}<=set(status["jobs"])
+        assert status["next_run_time"].endswith("+05:30")
+    finally:
+        scheduler.stop_scheduler()
+        await asyncio.sleep(0)
+    assert not scheduler.scheduler_runtime_status()["scheduler_running"]
+
+@pytest.mark.parametrize("text,bounds",[
+    ("3 yrs - 6 years",(3,6,False)),
+    ("0–1 yr",(0,1,False)),
+    ("Up to 2 years",(None,2,False)),
+    ("Minimum 5 years. Bonus skills include SQL. 1-2 years Git.",(5,None,True)),
+    ("Experience 2-4 years required",(2,4,True)),
+])
+def test_experience_local_context(text,bounds):
+    from careeros.agents.discovery.normalizer import extract_experience_bounds
+    assert extract_experience_bounds(text)==bounds
+
+
+async def test_direct_posting_detail_is_part_of_eligibility(monkeypatch):
+    import json
+    from careeros.agents.discovery import adapters
+    from careeros.agents.discovery.base import DiscoveryQuery
+    async def public(_client,url,**kwargs):
+        if url.endswith("/postings"):
+            payload={"content":[{"id":"123","name":"Data Analyst","location":{"country":"in","city":"Pune"}}]}
+        else:
+            assert url=="https://api.smartrecruiters.com/v1/companies/test/postings/123"
+            payload={"jobAd":{"sections":{"qualifications":{"text":"Minimum 5 years required"}}}}
+        return 200,url,json.dumps(payload).encode(),{}
+    monkeypatch.setattr(adapters,"safe_fetch_bytes",public)
+    query=DiscoveryQuery(["Data Analyst"],ats_boards_override={"smartrecruiters":["test"]})
+    result=await adapters.SmartRecruitersDirectAdapter().fetch_jobs(None,query)
+    assert result.status=="success"
+    assert normalize_candidate(result.candidates[0]).experience_min_years==5
+
+
+def test_timezone_and_scheduler_settings(client):
+    posting=normalize_candidate(candidate(location_raw="Remote worldwide",
+        description_html_or_text="Must accommodate U.S. working hours."))
+    assert posting.remote_scope=="timezone_restricted"
+    payload={"enabled":False,"discovery":"05:30","briefing":"08:45","missed":"skip_until_next_window"}
+    assert client.put("/api/ops/scheduler",json=payload).status_code==200
+    pref=client.get("/api/profile").json()["preferences"]
+    assert pref["cron_discovery"]=="30 5 * * *" and pref["cron_briefing"]=="45 8 * * *"
+    assert client.put("/api/ops/scheduler",json={**payload,"discovery":"25:00"}).status_code==422
+    assert client.get("/api/ops/scheduler").json()["requests_today"]==0
+
+
+def test_authenticated_archive_restore_and_bad_input(client):
+    from pathlib import Path
+    client.put("/api/profile",json={"full_name":"Private Archive","confirm":True})
+    path=Path(client.post("/api/ops/backup").json()["path"])
+    payload=path.read_bytes()
+    from zipfile import ZipFile
+    with ZipFile(path) as arc:
+        assert b"Private Archive" not in arc.read("snapshot.fernet")
+    client.put("/api/profile",json={"full_name":"Changed"})
+    def restore(raw):
+        return client.post("/api/ops/restore-archive",files={"file":("backup.zip",raw)})
+    assert restore(b"invalid").status_code==400
+    assert client.get("/api/profile").json()["full_name"]=="Changed"
+    assert restore(payload).status_code==200
+    result=client.get("/api/profile").json()
+    assert result["full_name"]=="Private Archive" and not result["confirmed_by_user_at"]
+
+
+def test_one_application_per_employer_requisition(client):
+    client.post("/api/profile/demo-seed")
+    with get_session_factory()() as db:
+        first,second=db.query(JobCanonical).order_by(JobCanonical.id).limit(2).all()
+        second.employer_name=first.employer_name
+        second.requisition_id=first.requisition_id
+        db.commit()
+        assert first.requisition_id
+        ids=first.id,second.id
+    def shortlist(i):
+        return client.post("/api/applications/shortlist",json={"job_canonical_id":i})
+    assert shortlist(ids[0]).status_code==200
+    assert shortlist(ids[1]).status_code==409
+    assert len(client.get("/api/applications").json())==1
+
+
+def test_all_nine_tiers_and_related_toggle(client):
+    client.post("/api/profile/demo-seed")
+    with get_session_factory()() as db:
+        for tier in reversed(range(1,10)):
+            db.add(JobCanonical(canonical_title="Junior Data Analyst",normalized_role_family="data_analyst",
+                employer_name="Role Filter",canonical_url=f"https://example.org/{tier}",official_apply_url=f"https://example.org/{tier}",
+                dedup_fingerprint=f"filter-{tier}",geo_tier=tier,verification_status="probably_open"))
+        db.add(JobCanonical(canonical_title="Creative Survey",normalized_role_family="other",employer_name="Role Filter",
+            canonical_url="https://example.org/s",official_apply_url="https://example.org/s",dedup_fingerprint="filter-s",geo_tier=1))
+        db.commit()
+    path="/api/jobs?q=Role%20Filter"
+    assert client.get(path).json()["total"]==10
+    filtered=client.get(path+"&target_only=true").json()
+    assert [r["geo_tier"] for r in filtered["items"]]==list(range(1,10))

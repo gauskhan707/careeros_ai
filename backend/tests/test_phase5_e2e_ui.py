@@ -118,6 +118,20 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
             page.get_by_text('"external_side_effects": false').wait_for()
             page.screenshot(path=str(SCREENSHOT_DIR / "ui_desktop_applications.png"), full_page=True)
 
+            with page.expect_download() as download:
+                page.get_by_role("button",name="Download",exact=True).first.click()
+            assert download.value.path().stat().st_size>500
+            page.locator(".nav-btn").nth(3).click()
+            page.get_by_text("Generate Interview Brief").click()
+            page.get_by_text("Practice only").wait_for()
+            page.locator("#out-to").fill("review@example.invalid")
+            page.locator("#out-subj").fill("Role questions")
+            page.locator("#out-body").fill("What would the first project involve?")
+            page.get_by_role("button",name="Queue for Approval").click()
+            page.get_by_role("button",name="Approve dry run").click()
+            page.get_by_role("button",name="Rehearse outreach").click()
+            page.get_by_text("Rehearsal complete. Nothing sent.").wait_for()
+
             # Sources & Discovery tab check
             page.get_by_role("button", name=re.compile("Sources & Discovery", re.I)).click()
             page.get_by_text("Freehire (India & Global Direct Career Index)").wait_for()
@@ -133,7 +147,7 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
 
             page.get_by_role("button",name="Close navigation").click()
             axe = ROOT_DIR / "frontend/node_modules/axe-core/axe.min.js"
-            page.add_script_tag(path=str(axe))
+            page.evaluate(axe.read_text(encoding="utf8")+"\nvoid 0")
             violations={}
             for width,height,mode in [(1440,900,"desktop"),(390,844,"mobile")]:
                 page.set_viewport_size({"width":width,"height":height})

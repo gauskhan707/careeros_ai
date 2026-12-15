@@ -83,11 +83,15 @@ async def generate_daily_briefing(
 
     fresh_job_ids: list[int] = []
     top_highlights: list[dict[str, Any]] = []
+    jobs={j.id:j for j in db.query(JobCanonical).filter(JobCanonical.id.in_(elig_map.keys()))}
     for jid, elig in elig_map.items():
         if jid in already_notified:
             continue
-        job = db.get(JobCanonical, jid)
+        job = jobs.get(jid)
         if job is None or job.is_demo or job.verification_status in {"expired", "withdrawn","unknown"}:
+            continue
+        from careeros.agents.discovery.normalizer import is_target_role
+        if not job.is_demo and not is_target_role(job.canonical_title,job.normalized_role_family,profile.preferences.target_roles_json):
             continue
         m = matches.get(jid)
         fresh_job_ids.append(jid)
@@ -103,7 +107,7 @@ async def generate_daily_briefing(
             }
         )
 
-    top_highlights.sort(key=lambda h: (h["geo_tier"], -float(h["score"])))
+    top_highlights.sort(key=lambda h: (h["geo_tier"],h["eligibility"]!="eligible", -float(h["score"])))
 
     # Surface partial failures from latest discovery TaskRun if not explicitly passed
     warnings_list = list(partial_warnings or [])
@@ -229,7 +233,7 @@ async def evaluate_missed_runs_on_startup(
 def weekly_source_insights(db: Session) -> dict[str, Any]:
     """Generate weekly source performance and career pipeline insights without fake metrics."""
     sources = db.query(Source).all()
-    active = [s for s in sources if s.status == "active"]
+    active = [s for s in sources if s.status=="active" and s.access_method in {"rss","public_api"}]
     low_health = [
         {"adapter_key": s.adapter_key, "health_score": s.health_score, "last_error": s.last_error}
         for s in active

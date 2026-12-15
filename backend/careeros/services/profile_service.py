@@ -163,7 +163,7 @@ def get_or_create_active_profile(db: Session) -> Profile:
         version=1,
         is_active=True,
         country="India",
-        authorized_countries_json=["India"],
+        authorized_countries_json=[],
         needs_sponsorship=True,
         source_mode="live",
     )
@@ -253,11 +253,35 @@ def _replace_skill_evidence(
                 is_current=item.is_current,
                 duration_months=item.duration_months,
                 description=item.description,
-                skills_json=item.skills,
+                skills_json=list(dict.fromkeys(s.strip() for s in item.skills if s.strip())),
                 evidence_url=item.evidence_url,
                 verified_by_user=item.verified_by_user,
             )
         )
+
+
+def _employment_months(evidence: list[SkillEvidence]) -> int:
+    """Count only confirmed employment. Use declared duration for undated work."""
+    from careeros.services.resume_parser import _parse_month_year
+    today=utcnow()
+    seen=set()
+    declared=0
+    for item in evidence:
+        if item.category!="employment" or not item.verified_by_user or not item.title.strip():
+            continue
+        start=_parse_month_year(item.start_date or "")
+        end=_parse_month_year(item.end_date or "")
+        if start and end:
+            seen.update(range(12*start[0]+start[1],min(12*end[0]+end[1],12*today.year+today.month)+1))
+        else:
+            declared+=item.duration_months
+    return len(seen)+declared
+
+
+def clear_assessments(db: Session,profile_id:int):
+    from careeros.db.models import EligibilityAssessment, MatchAssessment
+    db.query(MatchAssessment).filter_by(profile_id=profile_id).delete()
+    db.query(EligibilityAssessment).filter_by(profile_id=profile_id).delete()
 
 
 def update_profile(db: Session, payload: ProfileUpdateIn, resume_id: int | None = None) -> ProfileOut:
@@ -271,7 +295,7 @@ def update_profile(db: Session, payload: ProfileUpdateIn, resume_id: int | None 
     ]
     for field in simple_fields:
         val = getattr(payload, field)
-        if val is not None:
+        if val is not None or (field=="notice_period_days" and field in payload.model_fields_set):
             setattr(profile, field, val)
     if payload.authorized_countries is not None:
         profile.authorized_countries_json = payload.authorized_countries
@@ -287,6 +311,12 @@ def update_profile(db: Session, payload: ProfileUpdateIn, resume_id: int | None 
     if payload.skill_evidence is not None:
         _replace_skill_evidence(db, profile.id, payload.skill_evidence,resume_id)
 
+    db.flush()
+    if payload.confirm and profile.experience_months_verified:
+        entries=db.query(SkillEvidence).filter_by(profile_id=profile.id).all()
+        if profile.experience_months_verified>_employment_months(entries):
+            raise ValueError("Verified months exceed employment evidence. Add employment dates or duration. Exclude projects and internships.")
+    clear_assessments(db,profile.id)
     profile.version += 1
     if payload.confirm:
         profile.confirmed_by_user_at = utcnow()

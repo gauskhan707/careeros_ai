@@ -70,7 +70,21 @@ def shortlist_job(db: Session, job_id: int, notes: str = "") -> Application:
     if existing is not None:
         return existing
 
-    idem = hashlib.sha256(f"{profile.id}:{job.id}:{job.requisition_id}".encode()).hexdigest()[:32]
+    from careeros.agents.discovery.normalizer import normalize_employer_slug
+    requisition=(job.requisition_id or "").strip().casefold()
+    employer=normalize_employer_slug(job.employer_name)
+    identity=f"job:{job.id}"
+    if requisition and employer!="unknown-employer":
+        # Locations may remain distinct in search while sharing a requisition.
+        identity=f"req:{employer}:{requisition}"
+        previous=db.query(Application,JobCanonical).join(JobCanonical,
+            JobCanonical.id==Application.job_canonical_id).filter(
+            Application.profile_id==profile.id,JobCanonical.is_demo==job.is_demo,
+            JobCanonical.requisition_id!="")
+        if any((j.requisition_id or "").strip().casefold()==requisition and
+               normalize_employer_slug(j.employer_name)==employer for _,j in previous):
+            raise ValueError("Already tracking this employer requisition at another location")
+    idem=hashlib.sha256(f"{profile.id}:{job.is_demo}:{identity}".encode()).hexdigest()
     app = Application(
         profile_id=profile.id,
         job_canonical_id=job.id,
@@ -84,7 +98,10 @@ def shortlist_job(db: Session, job_id: int, notes: str = "") -> Application:
         db.commit()
     except IntegrityError:
         db.rollback()
-        return db.query(Application).filter_by(profile_id=profile.id,job_canonical_id=job.id).one()
+        stored=db.query(Application).filter_by(profile_id=profile.id,job_canonical_id=job.id).first()
+        if stored:
+            return stored
+        raise ValueError("Already tracking a conflicting application") from None
     db.refresh(app)
     log_audit_event(
         db,
@@ -246,6 +263,11 @@ def prepare_application_package(db: Session, app_id: int) -> dict[str, Any]:
     db.flush()
 
     answers, unknowns = _build_screening_qa(db, profile.id, job)
+    # Keep local edits when regenerating the package for this same application.
+    if app.screening_answers_json:
+        allowed=set(answers)|{q["question_key"] for q in unknowns}
+        answers.update({k:v for k,v in app.screening_answers_json.items() if k in allowed and v})
+        unknowns=[q for q in unknowns if q["question_key"] not in answers]
     outreach_draft = (
         f"Hi {job.employer_name} Recruiting Team,\n\n"
         f"I recently reviewed your {job.canonical_title} opening ({job.official_apply_url}). "
@@ -383,7 +405,7 @@ def request_application_approval(
     dest = job.official_apply_url or job.canonical_url
     refresh_expiry(db)
     validate_link(dest)
-    if job.verification_status in {"expired","withdrawn"} or dry_run is False:
+    if job.verification_status in {"unknown","expired","withdrawn"} or dry_run is False:
         raise ApprovalError("Only dry runs for active listings are supported")
     use_dry_run = True
     invalidate_application_approvals(db,application_id=app.id,reason="new_review")
@@ -450,7 +472,7 @@ def execute_submission(
     if approval_id is None:
         raise ApprovalError("Explicit approval_id is required for automated/dry-run submission")
 
-    if job.verification_status in {"expired","withdrawn"} or mode!="dry_run":
+    if job.verification_status in {"unknown","expired","withdrawn"} or mode!="dry_run":
         raise ApprovalError("Unavailable listing or unsupported submission mode")
     dry_run_flag=True
     dest = job.official_apply_url or job.canonical_url

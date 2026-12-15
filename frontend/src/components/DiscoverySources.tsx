@@ -124,7 +124,7 @@ export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryComplete
             </div>
           </div>
           <div className="field">
-            <label htmlFor="inspect-jd">Paste Job Description (optional for login-walled sites like Naukri/LinkedIn)</label>
+            <label htmlFor="inspect-jd">Paste job description (required outside supported ATS APIs)</label>
             <textarea id="inspect-jd" rows={2} value={inspectJd} onChange={(e) => setInspectJd(e.target.value)} />
           </div>
           <div>
@@ -136,6 +136,15 @@ export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryComplete
       </section>
 
       <section className="card">
+        <form className="actions" style={{marginBottom:20}} onSubmit={async e=>{
+          e.preventDefault(); const form=e.currentTarget;setError('')
+          try {await api.proposeBoard(String(new FormData(form).get('url')));form.reset();await onDiscoveryCompleted();setInspectMsg('Board queued for review in the registry below.')}
+          catch(err){setError(String(err))}
+        }}>
+          <label className="field" style={{flex:'1 1 260px'}}>Employer board URL · Greenhouse, Lever, Ashby or SmartRecruiters
+            <input required name="url" type="url" placeholder="https://jobs.lever.co/company"/></label>
+          <button className="btn">Add for review</button>
+        </form>
         <h3 className="card-title" style={{ marginBottom: '10px' }}>Source Registry ({sources.length})</h3>
         <div tabIndex={0} role="region" aria-label="Provider performance and controls" style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', minWidth: '680px', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
@@ -161,27 +170,27 @@ export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryComplete
                   <td style={{ padding: '8px' }}>{String(s.access_method)}</td>
                   <td style={{ padding: '8px' }}>
                     <span className={`badge ${s.status === 'active' ? 'badge-live' : s.status === 'quarantined' ? 'badge-warn' : 'badge-neutral'}`}>
-                      {String(s.status)}
+                      {s.status==='active'&&s.access_method==='quarantined'?'Reviewed only':String(s.status)}
                     </span>
                   </td>
                   <td style={{ padding: '8px' }}>{String(s.yield_count ?? 0)}</td>
                   <td style={{ padding: '8px' }}>{s.last_successful_run_at?String(s.avg_latency_ms)+' ms':'—'}</td>
                   <td style={{ padding: '8px', color: 'var(--text-muted)', maxWidth: '300px' }}>{String(s.terms_notes || '')}{!!s.last_error&&<p style={{color:'var(--danger)'}}>{String(s.last_error)}</p>}</td>
                   <td style={{ padding: '8px' }}>
-                    {['active','disabled'].includes(String(s.status)) && !s.requires_credentials && !s.cost_per_call_usd && ['public_api','rss','public_rss','official_api'].includes(String(s.access_method)) &&
+                    {['active','disabled'].includes(String(s.status)) && !s.requires_credentials && !s.cost_per_call_usd && ['board','public_api','rss','public_rss','official_api'].includes(String(s.access_method)) &&
                     <button className="btn" onClick={async()=>{try{await api.updateSourceStatus(Number(s.id),s.status==='active'?'disable':'enable');await onDiscoveryCompleted()}catch(e){setError(String(e))}}}>{s.status==='active'?'Disable':'Enable'}</button>}
                     {s.status === 'quarantined' && (
                       <button
                         type="button"
                         className="btn"
                         onClick={async () => {
-                          const req = await api.updateSourceStatus(Number(s.id), 'approve_quarantined');
+                          try { const req = await api.updateSourceStatus(Number(s.id), 'approve_quarantined');
                           const apId = Number(req.approval_id);
-                          if (apId && window.confirm(`Approve ${String(s.name)} in the registry? This does not install a connector.`)) {
+                          if (apId && window.confirm(`Approve ${String(s.name)} in the registry? ${s.access_method==='board'?'Include this board in future direct searches.':'Review only. No connector installed.'}`)) {
                             await api.decideSourceApproval(apId, true);
                             await api.updateSourceStatus(Number(s.id), 'approve_quarantined', apId);
                             await onDiscoveryCompleted();
-                          }
+                          }} catch(err){setError(String(err))}
                         }}
                       >
                         Review & Approve

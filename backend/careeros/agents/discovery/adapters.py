@@ -67,7 +67,7 @@ def _select(rows: list[RawJobCandidate], query: DiscoveryQuery) -> list[RawJobCa
         if not row.title or not row.external_id or (row.employer_name, row.external_id) in seen:
             continue
         seen.add((row.employer_name, row.external_id))
-        if re.search(r"\b(?:video (?:ad )?editor|marketing manager|sales executive|account executive|recruiter|content creator)\b",row.title,re.I) and not any(
+        if re.search(r"\b(?:l1 support|sales business analyst|video (?:ad )?editor|marketing manager|sales executive|account executive|recruiter|content creator)\b",row.title,re.I) and not any(
                 role.casefold() in row.title.casefold() for role in query.target_roles if role.casefold() not in {"generative ai","ai"}):
             continue
         title_hit = _matches_role_keywords(row.title, query)
@@ -146,7 +146,7 @@ class FreehireIndiaAdapter:
                     url,
                     params={"q": term, "limit": max(15,per_term), "sort":"posted_at", "order":"desc",
                             "posted_within_days":30, **({"countries":"in"} if self.source_key=="freehire"
-                            else {"work_mode":"remote"})},
+                            else {"work_mode":"remote","regions":"global"})},
                     timeout=15.0,
                 )
                 last_status = status_code
@@ -710,6 +710,21 @@ DEFAULT_SMARTRECRUITERS_BOARDS = [
 ]
 
 
+DEFAULT_BOARDS = {
+    "greenhouse":DEFAULT_GREENHOUSE_BOARDS,
+    "lever":DEFAULT_LEVER_BOARDS,
+    "ashby":DEFAULT_ASHBY_BOARDS,
+    "smartrecruiters":DEFAULT_SMARTRECRUITERS_BOARDS,
+}
+
+
+def _board_list(platform: str, query: DiscoveryQuery) -> list[tuple[str,str]]:
+    if query.ats_boards_override and platform in query.ats_boards_override:
+        return [(s,s.title()) for s in query.ats_boards_override[platform]]
+    watches=[(s,s) for s in query.watchlist.get(platform,[])]
+    return watches+DEFAULT_BOARDS[platform]
+
+
 class GreenhouseDirectAdapter:
     """Worker 4: Official public Greenhouse Job Board JSON API."""
 
@@ -717,9 +732,7 @@ class GreenhouseDirectAdapter:
 
     async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
         t0 = time.perf_counter()
-        boards = DEFAULT_GREENHOUSE_BOARDS
-        if query.ats_boards_override and "greenhouse" in query.ats_boards_override:
-            boards = [(s, s.title()) for s in query.ats_boards_override["greenhouse"]]
+        boards = _board_list("greenhouse",query)
 
         candidates: list[RawJobCandidate] = []
         errors: list[str] = []
@@ -794,9 +807,7 @@ class LeverDirectAdapter:
 
     async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
         t0 = time.perf_counter()
-        boards = DEFAULT_LEVER_BOARDS
-        if query.ats_boards_override and "lever" in query.ats_boards_override:
-            boards = [(s, s.title()) for s in query.ats_boards_override["lever"]]
+        boards = _board_list("lever",query)
         candidates: list[RawJobCandidate] = []
         errors: list[str] = []
         for slug, company in boards:
@@ -869,9 +880,7 @@ class AshbyDirectAdapter:
 
     async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
         t0 = time.perf_counter()
-        boards = DEFAULT_ASHBY_BOARDS
-        if query.ats_boards_override and "ashby" in query.ats_boards_override:
-            boards = [(s, s.title()) for s in query.ats_boards_override["ashby"]]
+        boards = _board_list("ashby",query)
         candidates: list[RawJobCandidate] = []
         errors: list[str] = []
         for slug, company in boards:
@@ -944,9 +953,7 @@ class SmartRecruitersDirectAdapter:
 
     async def fetch_jobs(self, client: httpx.AsyncClient, query: DiscoveryQuery) -> AdapterResult:
         t0 = time.perf_counter()
-        boards = DEFAULT_SMARTRECRUITERS_BOARDS
-        if query.ats_boards_override and "smartrecruiters" in query.ats_boards_override:
-            boards = [(slug,slug.title()) for slug in query.ats_boards_override["smartrecruiters"]]
+        boards = _board_list("smartrecruiters",query)
         candidates: list[RawJobCandidate] = []
         errors: list[str] = []
         for slug, company in boards:
@@ -970,7 +977,7 @@ class SmartRecruitersDirectAdapter:
                         continue
                     loc = item.get("location") or {}
                     city = str(loc.get("city") or "")
-                    country = str(loc.get("country") or "in").upper()
+                    country = str(loc.get("country") or "").upper()
                     loc_raw = ", ".join(filter(None, [city,"India" if country=="IN" else country]))
                     pid = str(item.get("id") or "")
                     job_url = f"https://jobs.smartrecruiters.com/{slug}/{pid}" if pid else final_url
@@ -996,6 +1003,30 @@ class SmartRecruitersDirectAdapter:
             except Exception as exc:
                 errors.append(f"{slug}:{type(exc).__name__}")
 
+        # Index rows omit mandatory qualifications. Hydrate the strongest title
+        # matches using only the documented public posting resource.
+        selected=_select(candidates,query)
+        for row in selected[:8]:
+            slug=row.raw_payload["board"]
+            pid=str(row.raw_payload["id"])
+            if not re.fullmatch(r"[A-Za-z0-9_-]+",pid):
+                continue
+            try:
+                code,_,body,_=await safe_fetch_bytes(client,
+                    f"https://api.smartrecruiters.com/v1/companies/{slug}/postings/{pid}",timeout=6.0)
+                if code!=200:
+                    errors.append(f"{slug}:detail HTTP {code}")
+                    if code in {401,403,429}:
+                        break
+                    if code in {404,410}:
+                        row.is_closed=True
+                    continue
+                sections=json.loads(body)["jobAd"]["sections"]
+                row.description_html_or_text=" ".join(str((sections.get(k) or {}).get("text") or "")
+                    for k in ("jobDescription","qualifications","additionalInformation"))
+            except Exception as exc:
+                errors.append(f"{slug}:detail {type(exc).__name__}")
+                break
         if not candidates and errors:
             return AdapterResult(
                 source_key=self.source_key,
@@ -1060,7 +1091,8 @@ class HNHiringAdapter:
                 text = str(item.get("comment_text") or "")
                 if str(item.get("parent_id")) != str(story_id) or not _matches_role_keywords(text, query):
                     continue
-                first_line = text.split("<p>")[0].replace("&#x27;", "'")
+                from careeros.security.sanitizer import sanitize_untrusted_text
+                first_line = sanitize_untrusted_text(text.split("<p>")[0]).clean_text
                 parts = [p.strip() for p in first_line.split("|")]
                 company = parts[0][:120] if parts else "HN Startup"
                 role = next((part[:180] for part in parts[1:] if _matches_role_keywords(part, query)), "")

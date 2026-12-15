@@ -5,8 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException,UploadFile
+from pydantic import BaseModel,Field
+from typing import Literal
 from sqlalchemy.orm import Session
 
 from careeros.api.deps import verify_api_access
@@ -59,8 +60,11 @@ def list_briefings(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
 
 
 @router.get("/scheduler")
-def get_scheduler_status() -> dict[str, Any]:
-    return scheduler_runtime_status()
+def get_scheduler_status(db: Session=Depends(get_db)) -> dict[str, Any]:
+    from careeros.orchestrator.engine import get_or_create_budgets
+    monthly,daily=get_or_create_budgets(db)
+    return {**scheduler_runtime_status(),"requests_today":daily.used_calls,"request_cap":daily.limit_calls,
+            "monthly_spend":monthly.spent_usd}
 
 
 @router.post("/scheduler/run-window")
@@ -85,6 +89,21 @@ def create_backup(db: Session = Depends(get_db)) -> dict[str, Any]:
     return create_backup_archive(db)
 
 
+@router.post("/restore-archive")
+async def restore_encrypted(file: UploadFile,db: Session=Depends(get_db)):
+    from careeros.services.backup_service import read_archive
+    from zipfile import BadZipFile
+    from zlib import error
+    try:
+        raw=await file.read(10*1024**2+1)
+        if len(raw)>10*1024**2:
+            raise ValueError("Archive too large")
+        snapshot=read_archive(raw)
+        return restore_from_snapshot(db,snapshot)
+    except (BadZipFile,ValueError,TypeError,KeyError,RuntimeError,error) as exc:
+        raise HTTPException(400,"Invalid archive, incompatible profile or wrong local encryption key") from exc
+
+
 @router.post("/restore")
 def restore_backup(payload: RestoreIn, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
@@ -96,6 +115,9 @@ def restore_backup(payload: RestoreIn, db: Session = Depends(get_db)) -> dict[st
 class AutomationSettings(BaseModel):
     enabled: bool
     notifications: bool = True
+    discovery: str | None = Field(None,pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    briefing: str | None = Field(None,pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    missed: Literal["run_once_on_startup","skip_until_next_window"] | None=None
 
 
 @router.put("/scheduler")
@@ -107,6 +129,12 @@ async def configure_scheduler(payload: AutomationSettings,db: Session=Depends(ge
     pref=get_or_create_active_profile(db).preferences
     pref.scheduler_enabled=payload.enabled
     pref.notifications_enabled=payload.notifications
+    if payload.missed:
+        pref.missed_run_policy=payload.missed
+    for field,value in (("cron_discovery",payload.discovery),("cron_briefing",payload.briefing)):
+        if value:
+            hour,minute=map(int,value.split(":"))
+            setattr(pref,field,f"{minute} {hour} * * *")
     db.commit()
     stop_scheduler()
     if payload.enabled:

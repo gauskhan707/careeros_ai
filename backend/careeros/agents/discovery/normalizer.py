@@ -38,7 +38,7 @@ _FOREIGN_REMOTE_LOCATIONS = (
     "munich", "france", "paris", "sweden", "stockholm", "spain", "madrid", "barcelona",
     "portugal", "lisbon", "serbia", "belgrade", "netherlands", "amsterdam", "ireland", "dublin",
     "japan", "tokyo", "singapore", "australia", "sydney", "melbourne", "south africa",
-    "europe", "emea", "north america", "latam",
+    "europe", "emea", "north america", "latam", "korea", "poland", "brazil", "mexico", "middle east",
 )
 
 _GLOBAL_OPEN_MARKERS = (
@@ -65,16 +65,16 @@ _ROLE_FAMILY_RULES: list[tuple[str, tuple[str, ...]]] = [
 ]
 
 _EXP_RANGE_RE = re.compile(
-    r"(\d+(?:\.\d+)?)\s*(?:-|to|–|—)\s*(\d+(?:\.\d+)?)\s*\+?\s*(?:years|yrs)\b",
+    r"(\d+(?:\.\d+)?)\s*(?:(?:years?|yrs?)\s*)?(?:-|to|–|—)\s*(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\b",
     re.IGNORECASE,
 )
 _EXP_MIN_RE = re.compile(
-    r"(?:minimum|at\s+least|min\.?)?\s*(\d+(?:\.\d+)?)\s*\+\s*(?:years|yrs)\b|"
-    r"(?:minimum|at\s+least)\s*(\d+(?:\.\d+)?)\s*(?:years|yrs)\b",
+    r"(?:minimum|at\s+least|min\.?)?\s*(\d+(?:\.\d+)?)\s*\+\s*(?:years?|yrs?)\b|"
+    r"(?:minimum|at\s+least)\s*(\d+(?:\.\d+)?)\s*(?:years?|yrs?)\b",
     re.IGNORECASE,
 )
 _STRICT_EXP_RE = re.compile(
-    r"(?:minimum|at\s+least|must\s+have|required|non-negotiable|strictly).{0,40}(?:years|yrs)",
+    r"(?:minimum|at\s+least|must\s+have|required|non-negotiable|strictly).{0,40}(?:years?|yrs?)",
     re.IGNORECASE,
 )
 _FLEXIBLE_EXP_RE = re.compile(
@@ -184,6 +184,16 @@ def classify_role_family(title: str) -> str:
     return "other"
 
 
+def target_families(roles: list[str]) -> set[str]:
+    return {classify_role_family(role) for role in roles}-{"other"}
+
+
+def is_target_role(title: str, family: str, roles: list[str]) -> bool:
+    return not roles or family in target_families(roles) or any(
+        role.strip().lower() in title.lower() for role in roles if role.strip()
+    )
+
+
 def classify_geo_and_remote(
     *,
     location_raw: str,
@@ -278,6 +288,11 @@ def classify_geo_and_remote(
             return 2, work_mode, scope, evidence, city, state, country
         if foreign and not in_india and not allowed_in:
             return 2, work_mode, "country_restricted", evidence, city, state, country
+        timezone_rule=re.search(
+            r"\b(?:must|required|mandatory|expected to)\b[^.;\n]{0,48}?\b(?:us|u\.s\.|pst|est|gmt|cet|pacific|eastern) (?:working |business |core )?(?:hours|timezone|time zone|time)\b",
+            combined,re.I)
+        if timezone_rule:
+            return 2,work_mode,"timezone_restricted",timezone_rule.group(),city,state,country
         if tz_list and not any(t.lower() in {"5.5","ist","asia/kolkata","+05:30","utc+05:30"} for t in tz_list):
             return 2, work_mode, "timezone_restricted", evidence+" · "+", ".join(tz_list), city,state,country
         if global_scope or ((allowed_in or in_india) and (foreign or len(restr_low)>1 or len(countries_low)>1)) or explicit and not in_india:
@@ -305,20 +320,33 @@ def classify_geo_and_remote(
 def extract_experience_bounds(text: str, title: str = "") -> tuple[float | None, float | None, bool]:
     if not text and not title:
         return None, None, False
-    range_m = _EXP_RANGE_RE.search(text)
-    if range_m:
-        lo, hi = float(range_m.group(1)), float(range_m.group(2))
-        strict = bool(_STRICT_EXP_RE.search(text)) and not bool(_FLEXIBLE_EXP_RE.search(text))
-        return lo, hi, strict
-    min_m = _EXP_MIN_RE.search(text)
-    if min_m:
-        val = float(min_m.group(1) or min_m.group(2))
-        strict = bool(_STRICT_EXP_RE.search(text)) or ("+" in min_m.group(0) and not bool(_FLEXIBLE_EXP_RE.search(text)))
-        return val, None, strict
-
-    mandatory = re.search(r"\b(\d+(?:\.\d+)?)\s*(?:years?|yrs?)\b(?: of [^.;\n]{1,45})? (?:is )?(?:required|mandatory|minimum)\b",text,re.I)
-    if mandatory:
-        return float(mandatory[1]),None,True
+    # Resolve distinct requirements locally. A bonus skill in another
+    # sentence must not weaken an explicit minimum for the overall role.
+    candidates=[]
+    for pattern in (_EXP_RANGE_RE,_EXP_MIN_RE):
+        for found in pattern.finditer(text):
+            if pattern==_EXP_RANGE_RE:
+                lo,hi=map(float,found.groups())
+                if lo>hi:
+                    continue
+            else:
+                lo,hi=float(found[1] or found[2]),None
+            if lo>60:
+                continue
+            before=re.split(r"[.;\n]",text[max(0,found.start()-50):found.start()])[-1]
+            after=re.split(r"[.;\n]",text[found.end():found.end()+60])[0]
+            context=before+found.group()+after
+            strict=bool(_STRICT_EXP_RE.search(context) or re.search(r"\b(?:mandatory|required|minimum)\b",after,re.I))
+            strict=strict or ("+" in found.group() and not _FLEXIBLE_EXP_RE.search(context))
+            candidates.append((lo,hi,strict))
+    for match in re.finditer(r"\b(\d+(?:\.\d+)?)\s*(?:years?|yrs?)\b(?: of [^.;\n]{1,45})? (?:is )?(?:required|mandatory|minimum)\b",text,re.I):
+        if not re.search(r"(?:-|–|—|to)\s*$",text[:match.start()][-6:]):
+            candidates.append((float(match[1]),None,True))
+    if candidates:
+        return max(candidates,key=lambda row:(row[2],row[0]))
+    upper=re.search(r"\bup to (\d+)\s*(?:years?|yrs?)\b",text,re.I)
+    if upper:
+        return None,float(upper[1]),False
     title_low = (title or "").lower()
     # Seniority labels are signals, never evidence of a numeric employment requirement.
     if re.search(r"\b(?:fresher|entry.level|new grad|graduate trainee|intern|internship)\b", title_low):

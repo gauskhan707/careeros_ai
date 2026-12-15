@@ -8,7 +8,7 @@ interface Props {
   jobs: JobItem[];
   applications: ApplicationData[];
   briefings: DailyBriefingData[];
-  onNavigate: (tab: 'feed' | 'applications' | 'discovery' | 'profile') => void;
+  onNavigate: (tab: 'feed' | 'applications' | 'discovery' | 'profile',query?:string,eligibility?:string) => void;
   onRunMatching: () => Promise<void>;
   onSeedDemo: () => Promise<void>;
 }
@@ -28,6 +28,9 @@ export const BriefingView: React.FC<Props> = ({
   const run = async (fn:()=>Promise<void>)=>{setBusy(true);setError('');try{await fn()}catch(e){setError(String(e))}finally{setBusy(false)}}
   const pending=applications.filter(a=>a.approvals.some(p=>p.status==='pending')).length
   const latest=briefings[0]
+  const alertKey='careeros.alert.'+latest?.created_at
+  const [dismissed,setDismissed]=useState(sessionStorage.getItem(alertKey)==='yes')
+  const highlights=(latest?.highlights?.top_matches??[]) as Array<{job_id:number,title:string,employer:string}>
   const date=new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',timeZone:'Asia/Kolkata'})
   const cards=[
     {title:'Eligible Matches',value:metrics.eligible,icon:Target,tab:'feed'},
@@ -56,13 +59,17 @@ export const BriefingView: React.FC<Props> = ({
     </section>
     {error&&<div className="banner banner-error" role="alert">{error}</div>}
     {latest&&<div role="status" className="banner banner-info">{latest.summary_text} {latest.partial_warnings.join(' · ')}</div>}
-    <div className="kpi-grid">{cards.map(c=><button key={c.title} className="kpi-card" onClick={()=>onNavigate(c.tab)}>
+    {latest && profile?.preferences.notifications_enabled && latest.notified_job_ids.length>0 && !dismissed &&
+      <section className="card" role="status"><div className="card-header"><h2 className="card-title">New since your previous briefing · {latest.notified_job_ids.length}</h2>
+        <button className="btn" onClick={()=>{sessionStorage.setItem(alertKey,'yes');setDismissed(true)}}>Dismiss</button></div>
+        {highlights.map(h=><p key={h.job_id}>{h.title} · {h.employer}</p>)}</section>}
+    <div className="kpi-grid">{cards.map(c=><button key={c.title} className="kpi-card" onClick={()=>onNavigate(c.tab,'',c.title==='Eligible Matches'?'eligible':c.title==='Stretch roles'?'potentially_eligible':'')}>
       <c.icon size={20}/><span className="kpi-label">{c.title}</span><strong className="kpi-value">{c.value}</strong></button>)}</div>
     <section className="card shortlist">
       <div className="card-header"><div><h2 className="card-title">Priority matches</h2><small>Grouped by location preference · Fit scores are estimates</small></div>
       <button className="btn" onClick={()=>onNavigate('feed')}>Open feed <ArrowUpRight size={16}/></button></div>
       {!jobs.length && <p>No priority matches yet. Confirm your profile and run discovery to start reviewing roles.</p>}
-      {jobs.map(j=><button key={j.id} className="match-row" onClick={()=>onNavigate('feed')}>
+      {jobs.map(j=><button key={j.id} className="match-row" onClick={()=>onNavigate('feed',j.canonical_title)}>
         <span className="monogram">{j.employer_name.slice(0,2).toUpperCase()}</span>
         <span><strong>{j.canonical_title}</strong><small>{j.employer_name} · {j.is_demo?'Demo':j.verification_status.replaceAll('_',' ')}</small></span>
         <span className="where"><MapPin size={14}/> {j.location_raw||'Location unknown'} · Tier {j.geo_tier}</span>

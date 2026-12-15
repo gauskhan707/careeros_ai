@@ -53,13 +53,6 @@ def _collect_profile_skills(profile: Profile, evidences: list[SkillEvidence]) ->
             key = sk.strip().lower()
             if key and key not in skill_sources:
                 skill_sources[key] = prov
-        # Also parse comma-separated skills in description for category == 'skill'
-        if ev.category == "skill" and ev.description:
-            for tok in re.split(r"[,;|]+", ev.description):
-                key = tok.strip().lower()
-                if key and key not in skill_sources:
-                    skill_sources[key] = prov
-
     return skill_sources, employment, internships, projects
 
 
@@ -188,7 +181,7 @@ def _evaluate_eligibility(
     # 3. Experience check — strictly uses verified full-time employment months (never inflates with projects!)
     emp_years = round((profile.experience_months_verified or 0) / 12.0, 2)
     senior = re.search(r"\b(?:staff|principal|architect|director|vp|head|senior|sr|lead|manager|iii|iv|am/m)\b",job.canonical_title,re.I)
-    if senior and emp_years < 2 and (job.experience_min_years is None or senior.group().lower() in {"director","head","vp"}):
+    if senior and emp_years < 2 and not re.search(r"\b(?:junior|assistant|trainee|intern)\b",job.canonical_title,re.I):
         ineligible_reasons.append("Outside early-career target based on title seniority")
         checks.append({"constraint":"seniority", "outcome":"fail", "strictness":"heuristic",
             "evidence_quote":job.canonical_title, "source_url":job.canonical_url,"timestamp":now_iso})
@@ -276,6 +269,11 @@ def _evaluate_eligibility(
         ineligible_reasons.append("Stretch roles disabled")
     if job.experience_min_years is not None and job.experience_min_years > pref.experience_max_years and not pref.include_stretch_roles:
         ineligible_reasons.append("Exceeds preferred experience range")
+    if job.remote_scope=="global_remote_india_eligible" and job.experience_min_years is None and (
+        len(job.description_sanitized.strip())<125 or re.search(r"\b(?:ii|iii|experienced)\b",job.canonical_title,re.I)):
+        uncertain.append("Limited evidence for a global role. Verify seniority and India hiring with the employer.")
+    if not job.description_sanitized.strip() and job.experience_min_years is None:
+        uncertain.append("Posting has no description. Check the requirements with the employer.")
     if job.verification_status=="unknown":
         uncertain.append("Open status has not been verified.")
     if job.injection_flags_json:

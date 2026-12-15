@@ -173,7 +173,7 @@ def shortlist(payload: ShortlistIn, db: Session = Depends(get_db)) -> dict[str, 
         app = shortlist_job(db, payload.job_canonical_id, payload.notes)
         return {"id": app.id, "status": app.status, "job_canonical_id": app.job_canonical_id}
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        raise HTTPException(status_code=409 if "tracking" in str(exc) else 404, detail=str(exc)) from exc
 
 
 @router.post("/{app_id}/prepare")

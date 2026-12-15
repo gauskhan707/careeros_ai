@@ -16,6 +16,7 @@ class DiscoveryQuery:
     role_synonyms: list[str] = field(default_factory=list)
     max_per_source: int = 25
     include_international_relocation: bool = True
+    watchlist: dict[str,list[str]] = field(default_factory=dict)
     ats_boards_override: dict[str, list[str]] | None = None
 
 

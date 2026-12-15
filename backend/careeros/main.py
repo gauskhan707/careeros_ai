@@ -77,6 +77,12 @@ def create_app() -> FastAPI:
     if settings.careeros_host not in local or settings.careeros_env == "production":
         if len(settings.careeros_auth_token.strip()) < 32 or settings.careeros_auth_token.startswith("change-"):
             raise RuntimeError("Set a private CAREEROS_AUTH_TOKEN with at least 32 characters")
+    if settings.careeros_env == "production" and (
+        len(settings.careeros_secret_key.strip())<32
+        or settings.careeros_secret_key.startswith(("dev-local-", "replace-with-", "change-"))
+        or settings.careeros_secret_key==settings.careeros_auth_token
+    ):
+        raise RuntimeError("Set a separate random CAREEROS_SECRET_KEY of at least 32 characters")
     allowed_origins = settings.cors_origins_list
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(local | {urlparse(x).hostname for x in allowed_origins if urlparse(x).hostname}))
 
@@ -87,9 +93,19 @@ def create_app() -> FastAPI:
             return JSONResponse({"detail": "Untrusted browser origin"}, status_code=403)
         if not settings.careeros_auth_token and request.client and request.client.host not in {"127.0.0.1", "::1", "testclient"}:
             return JSONResponse({"detail": "Local access only"}, status_code=403)
-        if int(request.headers.get("content-length", "0") or 0) > 12 * 1024 * 1024:
+        length=request.headers.get("content-length","0")
+        if not length.isascii() or not length.isdecimal() or len(length)>10:
+            return JSONResponse({"detail":"Invalid length"},status_code=400)
+        if request.method in {"POST","PUT","PATCH"} and "transfer-encoding" in request.headers:
+            return JSONResponse({"detail":"Send a body with a known size"},status_code=411)
+        if int(length) > 12 * 1024 * 1024:
             return JSONResponse({"detail": "Request too large"}, status_code=413)
         response = await call_next(request)
+        if not request.url.path.startswith(("/docs","/redoc")):
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+            )
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Content-Type-Options"] = "nosniff"

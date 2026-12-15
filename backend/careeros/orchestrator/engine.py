@@ -157,7 +157,9 @@ async def _discover(
             continue
         selected_sources.append(src)
 
+    from careeros.agents.discovery.workers import active_boards
     query = DiscoveryQuery(
+        watchlist=active_boards(sources),
         target_roles=pref.target_roles_json if pref else ["Data Scientist", "AI Engineer"],
         role_synonyms=pref.role_synonyms_json if pref else [],
         max_per_source=max_per_source,

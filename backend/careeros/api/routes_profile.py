@@ -29,7 +29,10 @@ def read_profile(db: Session = Depends(get_db)) -> ProfileOut:
 
 @router.put("", response_model=ProfileOut)
 def edit_profile(payload: ProfileUpdateIn, db: Session = Depends(get_db)) -> ProfileOut:
-    return update_profile(db, payload)
+    try:
+        return update_profile(db,payload)
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from exc
 
 
 @router.post("/resume/upload", response_model=ResumeVersionOut)
@@ -78,7 +81,7 @@ def confirm_resume(payload: ConfirmResumeFactsIn, db: Session = Depends(get_db))
     try:
         return confirm_resume_facts(db, payload)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
 @router.post("/demo-seed")

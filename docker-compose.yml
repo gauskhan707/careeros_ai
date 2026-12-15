@@ -3,7 +3,7 @@ services:
     image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: careeros
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-careeros-local-change-me}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a unique URL-safe PostgreSQL password}
       POSTGRES_DB: careeros
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -20,12 +20,14 @@ services:
     environment:
       CAREEROS_ENV: production
       CAREEROS_HOST: 0.0.0.0
-      CAREEROS_DATABASE_URL: postgresql+psycopg://careeros:${POSTGRES_PASSWORD:-careeros-local-change-me}@postgres:5432/careeros
-      CAREEROS_SCHEDULER_ENABLED: "true"
+      CAREEROS_DATABASE_URL: postgresql+psycopg://careeros:${POSTGRES_PASSWORD:?Set a unique URL-safe PostgreSQL password}@postgres:5432/careeros
+      CAREEROS_SCHEDULER_ENABLED: "${CAREEROS_SCHEDULER_ENABLED:-false}"
+      CAREEROS_CORS_ORIGINS: "${CAREEROS_CORS_ORIGINS:-http://127.0.0.1:8000}"
+      CAREEROS_INCREMENTAL_ENABLED: "${CAREEROS_INCREMENTAL_ENABLED:-false}"
       CAREEROS_TIMEZONE: Asia/Kolkata
       CAREEROS_DRY_RUN_DEFAULT: "true"
-      CAREEROS_AUTH_TOKEN: ${CAREEROS_AUTH_TOKEN:-change-this-token-before-exposing}
-      CAREEROS_SECRET_KEY: ${CAREEROS_SECRET_KEY:-change-this-secret-before-exposing}
+      CAREEROS_AUTH_TOKEN: ${CAREEROS_AUTH_TOKEN:?Set a random bearer token of at least 32 characters}
+      CAREEROS_SECRET_KEY: ${CAREEROS_SECRET_KEY:?Set an independent random encryption secret}
     volumes:
       - careeros_data:/app/data
     depends_on:

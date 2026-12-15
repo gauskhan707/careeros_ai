@@ -36,6 +36,7 @@ def list_jobs(
     max_years: float | None = Query(default=None,ge=0,le=50),
     salary_known: bool = False,
     verified_only: bool = False,
+    target_only: bool = False,
     include_closed: bool = False,
     sort_by: str = Query(default="geo_priority"),
     limit: int = Query(default=50, ge=1, le=200),
@@ -50,6 +51,14 @@ def list_jobs(
     ).outerjoin(MatchAssessment,MatchAssessment.eligibility_id==EligibilityAssessment.id)
     if not include_closed:
         query = query.filter(JobCanonical.verification_status.notin_(["expired","withdrawn"]))
+    if target_only and profile.preferences.target_roles_json:
+        from sqlalchemy import or_
+        from careeros.agents.discovery.normalizer import target_families
+        roles=profile.preferences.target_roles_json
+        query=query.filter(or_(
+            JobCanonical.normalized_role_family.in_(target_families(roles)),
+            *(JobCanonical.canonical_title.icontains(role.strip(),autoescape=True) for role in roles if role.strip())
+        ))
     if eligibility:
         query=query.filter(EligibilityAssessment.status==eligibility)
     if employment_type:
@@ -82,7 +91,7 @@ def list_jobs(
     fit=MatchAssessment.overall_score.desc().nulls_last()
     recency=JobCanonical.posted_at.desc().nulls_last()
     order=[rank,fit,recency,JobCanonical.geo_tier] if sort_by=="relevance" else [
-        case((EligibilityAssessment.status=="ineligible",1),else_=0),JobCanonical.geo_tier,rank,fit,recency]
+        case((rank<=1,0),else_=rank),JobCanonical.geo_tier,rank,fit,recency]
     total=query.count()
     rows=query.options(selectinload(JobCanonical.source_evidences)).order_by(*order,JobCanonical.id).offset(offset).limit(limit)
     source_names = {s.id: s.name for s in db.query(Source).all()}

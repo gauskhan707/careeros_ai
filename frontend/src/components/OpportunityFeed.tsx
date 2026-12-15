@@ -88,10 +88,10 @@ export const OpportunityFeed: React.FC<Props> = ({
   };
 
   const handleFeedback = async (jobId: number, signal: string) => {
-    await api.sendFeedback(jobId, signal);
+    try { await api.sendFeedback(jobId, signal);
     await api.runMatching();
     await onRefresh();
-    setActionMsg(`Recorded feedback (${signal}) and updated matching calibration.`);
+    setActionMsg(`Recorded feedback (${signal}) and updated matching calibration.`); }catch(e){setActionMsg(String(e))}
   };
 
   const formatGeoBadge = (job: JobItem): string => {
@@ -208,7 +208,7 @@ export const OpportunityFeed: React.FC<Props> = ({
           <div>
             <h2 className="card-title">Opportunity Feed ({total} results)</h2>
             <p style={{ margin: '3px 0 0', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-              Default view prioritizes India-first geographic tiers 1–9 before heuristic score.
+              Eligible and stretch roles appear first, grouped by location. Clear Target roles to include matches found only in descriptions.
             </p>
           </div>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -320,6 +320,7 @@ export const OpportunityFeed: React.FC<Props> = ({
               <select id={key} value={filters[key]||''} onChange={e=>{setPage(0);setFilters({...filters,[key]:e.target.value})}}>
               <option value="">Any</option>{values.map(v=><option key={v} value={v}>{key==='freshness_days'?v+' days':key==='max_years'?'Up to '+v+' years':v.replaceAll('_',' ')}</option>)}
               </select></div>)}
+          <label className="check"><input type="checkbox" checked={!!filters.target_only} onChange={e=>{setPage(0);setFilters({...filters,target_only:e.target.checked?'true':''})}}/>Target roles</label>
           {['salary_known','verified_only'].map(k=><label key={k} className="check"><input type="checkbox" checked={!!filters[k]} onChange={e=>{setPage(0);setFilters({...filters,[k]:e.target.checked?'true':''})}}/>{k==='salary_known'?'Salary disclosed':'Verified open'}</label>)}
         </div>
       </section>

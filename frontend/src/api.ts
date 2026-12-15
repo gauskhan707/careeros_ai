@@ -35,7 +35,8 @@ function post<T>(path:string,body:unknown,method='POST'){
 export const api = {
   previewGitHub: (url:string) => post<Array<{title:string;description:string;language:string;evidence_url:string}>>('/api/integrations/github',{url}),
   previewGoogle: (service:'gmail'|'calendar') => post<Array<Record<string,string>>>('/api/integrations/google/'+service,{confirm_read:true}),
-  configureScheduler: (enabled:boolean,notifications:boolean) => post('/api/ops/scheduler',{enabled,notifications},'PUT'),
+  configureScheduler: (enabled:boolean,notifications:boolean,schedule:Record<string,string>={}) => post('/api/ops/scheduler',{enabled,notifications,...schedule},'PUT'),
+  proposeBoard: (url:string)=>post("/api/discovery/boards",{url}),
   cancelRun: (id:number) => post('/api/discovery/runs/'+id+'/cancel',{}),
   download: async (app:number,id:number,name:string) => {
     const token=window.sessionStorage.getItem('careeros_auth_token')
@@ -209,6 +210,10 @@ export const api = {
       body: JSON.stringify({ trigger: 'manual' }),
     }),
   createBackup: () => request<Record<string, unknown>>('/api/ops/backup', { method: 'POST' }),
+  restoreEncrypted:(file:File)=>{
+    const body=new FormData();body.append('file',file)
+    return request<Record<string,unknown>>('/api/ops/restore-archive',{method:'POST',body})
+  },
   restoreBackup: (snapshot: Record<string, unknown>) =>
     request<Record<string, unknown>>('/api/ops/restore', {
       method: 'POST',
