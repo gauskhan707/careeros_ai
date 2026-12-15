@@ -15,12 +15,7 @@ import pytest
 from playwright.sync_api import sync_playwright
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
-SCREENSHOT_DIR = Path(
-    os.environ.get(
-        "CAREEROS_SCREENSHOT_DIR",
-        r"C:\Users\shahn\.gemini\antigravity\brain\49c2afdb-8beb-4cba-bf47-04b459a202a1",
-    )
-)
+SCREENSHOT_DIR = Path(os.getenv("CAREEROS_SCREENSHOT_DIR", ROOT_DIR / "data/audit/screens"))
 
 
 def _find_free_port() -> int:
@@ -38,6 +33,7 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
     db_path = tmp_path / "e2e_careeros.db"
     env = os.environ.copy()
     env["CAREEROS_DATABASE_URL"] = f"sqlite:///{db_path.as_posix()}"
+    env["DATA_DIR"] = str(tmp_path / "private")
     env["CAREEROS_AUTH_TOKEN"] = ""
     env["CAREEROS_SCHEDULER_ENABLED"] = "false"
     env["CAREEROS_DRY_RUN_DEFAULT"] = "true"
@@ -76,7 +72,7 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
 
         SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
         with sync_playwright() as p:
-            browser = p.chromium.launch(channel="msedge", headless=True)
+            browser = p.chromium.launch(channel=os.getenv("CAREEROS_BROWSER", "chrome"), headless=True)
             context = browser.new_context(viewport={"width": 1440, "height": 900})
             page = context.new_page()
 
