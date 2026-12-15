@@ -1,0 +1,97 @@
+"""Profile, resume onboarding, preferences, export, deletion, and demo fixture routes."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from sqlalchemy.orm import Session
+
+from careeros.api.deps import verify_api_access
+from careeros.db.base import get_db
+from careeros.schemas import ConfirmResumeFactsIn, ProfileOut, ProfileUpdateIn, ResumeVersionOut
+from careeros.security.sanitizer import UnsafeUploadError
+from careeros.services.profile_service import (
+    confirm_resume_facts,
+    delete_profile_completely,
+    export_profile_bundle,
+    get_active_profile_out,
+    seed_sample_profile_and_demo_jobs,
+    update_profile,
+    upload_and_parse_resume,
+)
+
+router = APIRouter(prefix="/api/profile", tags=["profile"], dependencies=[Depends(verify_api_access)])
+
+
+@router.get("", response_model=ProfileOut)
+def read_profile(db: Session = Depends(get_db)) -> ProfileOut:
+    return get_active_profile_out(db)
+
+
+@router.put("", response_model=ProfileOut)
+def edit_profile(payload: ProfileUpdateIn, db: Session = Depends(get_db)) -> ProfileOut:
+    return update_profile(db, payload)
+
+
+@router.post("/resume/upload", response_model=ResumeVersionOut)
+async def upload_resume(
+    file: UploadFile = File(...),
+    label: str = Form(default="Master Resume"),
+    db: Session = Depends(get_db),
+) -> ResumeVersionOut:
+    content = await file.read()
+    try:
+        rv = upload_and_parse_resume(
+            db,
+            filename=file.filename or "resume.txt",
+            content=content,
+            mime_type=file.content_type or "application/octet-stream",
+            label=label,
+        )
+    except UnsafeUploadError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Failed to parse uploaded resume: {exc}",
+        ) from exc
+
+    return ResumeVersionOut(
+        id=rv.id,
+        profile_id=rv.profile_id,
+        version_number=rv.version_number,
+        label=rv.label,
+        is_master=rv.is_master,
+        original_filename=rv.original_filename,
+        file_hash_sha256=rv.file_hash_sha256,
+        mime_type=rv.mime_type,
+        status=rv.status,
+        parsed_facts=rv.parsed_facts_json,
+        confirmed_facts=rv.confirmed_facts_json,
+        created_at=rv.created_at,
+    )
+
+
+@router.post("/resume/confirm", response_model=ProfileOut)
+def confirm_resume(payload: ConfirmResumeFactsIn, db: Session = Depends(get_db)) -> ProfileOut:
+    try:
+        return confirm_resume_facts(db, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/demo-seed")
+def seed_demo(db: Session = Depends(get_db)) -> dict:
+    return seed_sample_profile_and_demo_jobs(db)
+
+
+@router.get("/export")
+def export_profile(db: Session = Depends(get_db)) -> dict:
+    return export_profile_bundle(db)
+
+
+@router.delete("")
+def delete_profile(
+    delete_demo_jobs: bool = Query(default=False),
+    db: Session = Depends(get_db),
+) -> dict:
+    return delete_profile_completely(db, delete_demo_jobs=delete_demo_jobs)

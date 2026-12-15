@@ -1,0 +1,173 @@
+"""Pydantic v2 request and response contracts for CareerOS AI."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+
+class SkillEvidenceIn(BaseModel):
+    category: Literal["employment", "internship", "project", "education", "certification", "skill"]
+    title: str = Field(min_length=1, max_length=240)
+    organization: str = Field(default="", max_length=240)
+    location: str = Field(default="", max_length=160)
+    start_date: str = Field(default="", max_length=32)
+    end_date: str = Field(default="", max_length=32)
+    is_current: bool = False
+    duration_months: int = Field(default=0, ge=0, le=600)
+    description: str = Field(default="", max_length=4000)
+    skills: list[str] = Field(default_factory=list)
+    evidence_url: str = Field(default="", max_length=500)
+    verified_by_user: bool = True
+
+
+class SkillEvidenceOut(SkillEvidenceIn):
+    id: int
+    profile_id: int
+    resume_version_id: int | None = None
+    created_at: datetime
+
+
+class GeoTierConfig(BaseModel):
+    tier: int = Field(ge=1, le=9)
+    key: str
+    label: str
+    enabled: bool = True
+
+
+class PreferenceUpdateIn(BaseModel):
+    target_roles: list[str] | None = None
+    role_synonyms: list[str] | None = None
+    experience_min_years: float | None = Field(default=None, ge=0.0, le=50.0)
+    experience_max_years: float | None = Field(default=None, ge=0.0, le=50.0)
+    include_stretch_roles: bool | None = None
+    employment_types: list[str] | None = None
+    work_modes: list[str] | None = None
+    geo_priority_tiers: list[GeoTierConfig] | None = None
+    mumbai_radius_km: int | None = Field(default=None, ge=5, le=200)
+    salary_min: int | None = Field(default=None, ge=0)
+    salary_max: int | None = Field(default=None, ge=0)
+    salary_currency: str | None = Field(default=None, max_length=16)
+    salary_period: str | None = Field(default=None, max_length=24)
+    weights: dict[str, float] | None = None
+    cron_discovery: str | None = None
+    cron_briefing: str | None = None
+    timezone: str | None = None
+    scheduler_enabled: bool | None = None
+    notifications_enabled: bool | None = None
+    missed_run_policy: Literal["run_once_on_startup", "skip_until_next_window"] | None = None
+    dry_run_default: bool | None = None
+
+
+class PreferenceOut(BaseModel):
+    id: int
+    profile_id: int
+    target_roles: list[str]
+    role_synonyms: list[str]
+    experience_min_years: float
+    experience_max_years: float
+    include_stretch_roles: bool
+    employment_types: list[str]
+    work_modes: list[str]
+    geo_priority_tiers: list[GeoTierConfig]
+    mumbai_radius_km: int
+    salary_min: int | None
+    salary_max: int | None
+    salary_currency: str
+    salary_period: str
+    weights: dict[str, float]
+    cron_discovery: str
+    cron_briefing: str
+    timezone: str
+    scheduler_enabled: bool
+    notifications_enabled: bool
+    missed_run_policy: str
+    dry_run_default: bool
+
+
+class ProfileUpdateIn(BaseModel):
+    full_name: str | None = Field(default=None, max_length=200)
+    email: str | None = Field(default=None, max_length=255)
+    phone: str | None = Field(default=None, max_length=64)
+    headline: str | None = Field(default=None, max_length=300)
+    summary: str | None = Field(default=None, max_length=5000)
+    city: str | None = Field(default=None, max_length=120)
+    state: str | None = Field(default=None, max_length=120)
+    country: str | None = Field(default=None, max_length=120)
+    authorized_countries: list[str] | None = None
+    needs_sponsorship: bool | None = None
+    visa_notes: str | None = Field(default=None, max_length=2000)
+    notice_period_days: int | None = Field(default=None, ge=0, le=365)
+    available_from: str | None = Field(default=None, max_length=64)
+    links: dict[str, str] | None = None
+    experience_months_verified: int | None = Field(default=None, ge=0, le=600)
+    confirm: bool = False
+    skill_evidence: list[SkillEvidenceIn] | None = None
+    preferences: PreferenceUpdateIn | None = None
+
+
+class ResumeVersionOut(BaseModel):
+    id: int
+    profile_id: int
+    version_number: int
+    label: str
+    is_master: bool
+    original_filename: str
+    file_hash_sha256: str
+    mime_type: str
+    status: str
+    parsed_facts: dict[str, Any]
+    confirmed_facts: dict[str, Any]
+    created_at: datetime
+
+
+class ProfileOut(BaseModel):
+    id: int
+    version: int
+    is_active: bool
+    full_name: str
+    email: str
+    phone: str
+    headline: str
+    summary: str
+    city: str
+    state: str
+    country: str
+    authorized_countries: list[str]
+    needs_sponsorship: bool
+    visa_notes: str
+    notice_period_days: int | None
+    available_from: str
+    links: dict[str, str]
+    experience_months_verified: int
+    source_mode: str
+    confirmed_by_user_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    preferences: PreferenceOut
+    skill_evidence: list[SkillEvidenceOut]
+    resumes: list[ResumeVersionOut]
+
+
+class ConfirmResumeFactsIn(BaseModel):
+    resume_version_id: int
+    profile: ProfileUpdateIn
+    skill_evidence: list[SkillEvidenceIn]
+    preferences: PreferenceUpdateIn | None = None
+
+
+class SystemStatusOut(BaseModel):
+    status: str
+    version: str
+    environment: str
+    database_dialect: str
+    dry_run_default: bool
+    scheduler_enabled: bool
+    timezone: str
+    monthly_budget_usd: float
+    capabilities: dict[str, bool]
+    active_profile_id: int | None
+    active_profile_mode: str | None
+    counts: dict[str, int]

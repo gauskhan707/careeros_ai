@@ -1,0 +1,177 @@
+"""Job feed and evidence inspection routes (supports demo fixtures in Phase 1 and live + matched jobs in Phases 2-3)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.orm import Session
+
+from careeros.api.deps import verify_api_access
+from careeros.db.base import get_db
+from careeros.db.models import (
+    EligibilityAssessment,
+    JobCanonical,
+    JobSourceEvidence,
+    MatchAssessment,
+    Source,
+)
+from careeros.services.profile_service import get_or_create_active_profile
+
+router = APIRouter(prefix="/api/jobs", tags=["jobs"], dependencies=[Depends(verify_api_access)])
+
+
+@router.get("")
+def list_jobs(
+    include_demo: bool = Query(default=True),
+    geo_tier: int | None = Query(default=None, ge=1, le=9),
+    work_mode: str | None = Query(default=None),
+    eligibility: str | None = Query(default=None),
+    q: str | None = Query(default=None),
+    sort_by: str = Query(default="geo_priority"),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    profile = get_or_create_active_profile(db)
+    query = db.query(JobCanonical)
+
+    if not include_demo:
+        query = query.filter(JobCanonical.is_demo.is_(False))
+    if geo_tier is not None:
+        query = query.filter(JobCanonical.geo_tier == geo_tier)
+    if work_mode:
+        query = query.filter(JobCanonical.work_mode == work_mode)
+    if q:
+        like = f"%{q.strip()}%"
+        query = query.filter(
+            JobCanonical.canonical_title.ilike(like)
+            | JobCanonical.employer_name.ilike(like)
+            | JobCanonical.location_raw.ilike(like)
+        )
+
+    jobs = query.all()
+    elig_map = {
+        e.job_canonical_id: e
+        for e in db.query(EligibilityAssessment).filter(EligibilityAssessment.profile_id == profile.id).all()
+    }
+    match_map = {
+        m.job_canonical_id: m
+        for m in db.query(MatchAssessment).filter(MatchAssessment.profile_id == profile.id).all()
+    }
+    source_names = {s.id: s.name for s in db.query(Source).all()}
+
+    items: list[dict[str, Any]] = []
+    for job in jobs:
+        elig = elig_map.get(job.id)
+        match = match_map.get(job.id)
+        if eligibility and (elig is None or elig.status != eligibility):
+            continue
+        evidences = (
+            db.query(JobSourceEvidence)
+            .filter(JobSourceEvidence.job_canonical_id == job.id)
+            .all()
+        )
+        items.append(
+            {
+                "id": job.id,
+                "employer_name": job.employer_name,
+                "canonical_title": job.canonical_title,
+                "normalized_role_family": job.normalized_role_family,
+                "requisition_id": job.requisition_id,
+                "canonical_url": job.canonical_url,
+                "official_apply_url": job.official_apply_url,
+                "location_raw": job.location_raw,
+                "city": job.city,
+                "state": job.state,
+                "country": job.country,
+                "geo_tier": job.geo_tier,
+                "work_mode": job.work_mode,
+                "remote_scope": job.remote_scope,
+                "remote_restrictions_text": job.remote_restrictions_text,
+                "employment_type": job.employment_type,
+                "experience_min_years": job.experience_min_years,
+                "experience_max_years": job.experience_max_years,
+                "experience_strict": job.experience_strict,
+                "salary_min": job.salary_min,
+                "salary_max": job.salary_max,
+                "salary_currency": job.salary_currency,
+                "salary_period": job.salary_period,
+                "salary_known": job.salary_known,
+                "required_skills": job.required_skills_json,
+                "preferred_skills": job.preferred_skills_json,
+                "description_sanitized": job.description_sanitized,
+                "injection_flags": job.injection_flags_json,
+                "verification_status": job.verification_status,
+                "posted_at": job.posted_at,
+                "first_seen_at": job.first_seen_at,
+                "last_seen_at": job.last_seen_at,
+                "verified_at": job.verified_at,
+                "is_demo": job.is_demo,
+                "sources": [
+                    {
+                        "source_name": source_names.get(ev.source_id, "Unknown"),
+                        "source_url": ev.source_url,
+                        "apply_url": ev.apply_url,
+                        "attribution_text": ev.attribution_text,
+                        "verified_at": ev.verified_at,
+                    }
+                    for ev in evidences
+                ],
+                "eligibility": (
+                    {
+                        "status": elig.status,
+                        "is_stretch_role": elig.is_stretch_role,
+                        "mandatory_checks": elig.mandatory_checks_json,
+                        "missing_requirements": elig.missing_requirements_json,
+                        "uncertain_fields": elig.uncertain_fields_json,
+                        "assessed_at": elig.assessed_at,
+                    }
+                    if elig
+                    else None
+                ),
+                "match": (
+                    {
+                        "score_version": match.score_version,
+                        "overall_score": match.overall_score,
+                        "skills_score": match.skills_score,
+                        "experience_score": match.experience_score,
+                        "location_score": match.location_score,
+                        "portfolio_score": match.portfolio_score,
+                        "alignment_score": match.alignment_score,
+                        "matched_skills": match.matched_skills_json,
+                        "skill_gaps": match.skill_gaps_json,
+                        "evidence_citations": match.evidence_citations_json,
+                        "salary_uncertainty_note": match.salary_uncertainty_note,
+                        "learning_recommendations": match.learning_recommendations_json,
+                        "interview_topics": match.interview_topics_json,
+                        "next_action": match.next_action,
+                    }
+                    if match
+                    else None
+                ),
+            }
+        )
+
+    elig_rank = {"eligible": 0, "potentially_eligible": 1, "unknown": 2, "ineligible": 3}
+    if sort_by == "relevance":
+        items.sort(
+            key=lambda x: (
+                elig_rank.get((x["eligibility"] or {}).get("status", "unknown"), 2),
+                -(x["match"]["overall_score"] if x["match"] else 0.0),
+                x["geo_tier"],
+            )
+        )
+    else:
+        items.sort(
+            key=lambda x: (
+                x["geo_tier"],
+                elig_rank.get((x["eligibility"] or {}).get("status", "unknown"), 2),
+                -(x["match"]["overall_score"] if x["match"] else 0.0),
+                x["id"],
+            )
+        )
+
+    total = len(items)
+    paged = items[offset : offset + limit]
+    return {"total": total, "limit": limit, "offset": offset, "items": paged}

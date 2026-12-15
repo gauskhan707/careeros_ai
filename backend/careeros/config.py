@@ -1,0 +1,107 @@
+"""Application configuration for CareerOS AI with safe local-first defaults."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    """Typed runtime settings loaded from environment and optional local .env file."""
+
+    model_config = SettingsConfigDict(
+        env_file=str(ROOT_DIR / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    careeros_env: str = Field(default="development")
+    careeros_host: str = Field(default="127.0.0.1")
+    careeros_port: int = Field(default=8000)
+    careeros_cors_origins: str = Field(default="http://localhost:5173,http://127.0.0.1:5173")
+    careeros_auth_token: str = Field(default="")
+    careeros_secret_key: str = Field(default="dev-local-only-secret-change-me")
+    careeros_database_url: str = Field(
+        default=f"sqlite:///{(ROOT_DIR / 'data' / 'careeros.db').as_posix()}"
+    )
+
+    careeros_dry_run_default: bool = Field(default=True)
+    careeros_max_monthly_usd_budget: float = Field(default=0.0, ge=0.0)
+    careeros_max_daily_provider_calls: int = Field(default=100, ge=1)
+    careeros_log_level: str = Field(default="INFO")
+
+    careeros_llm_provider: str = Field(default="none")
+    openai_api_key: str = Field(default="")
+    anthropic_api_key: str = Field(default="")
+    gemini_api_key: str = Field(default="")
+    ollama_base_url: str = Field(default="http://127.0.0.1:11434")
+
+    adzuna_app_id: str = Field(default="")
+    adzuna_app_key: str = Field(default="")
+    brave_search_api_key: str = Field(default="")
+    exa_api_key: str = Field(default="")
+    jsearch_api_key: str = Field(default="")
+    theirstack_api_key: str = Field(default="")
+
+    google_client_id: str = Field(default="")
+    google_client_secret: str = Field(default="")
+    google_redirect_uri: str = Field(
+        default="http://127.0.0.1:8000/api/integrations/google/callback"
+    )
+
+    careeros_scheduler_enabled: bool = Field(default=False)
+    careeros_timezone: str = Field(default="Asia/Kolkata")
+    careeros_discovery_cron: str = Field(default="0 6 * * *")
+    careeros_briefing_cron: str = Field(default="0 8 * * *")
+
+    data_dir: Path = Field(default=ROOT_DIR / "data")
+
+    @property
+    def uploads_dir(self) -> Path:
+        return self.data_dir / "uploads"
+
+    @property
+    def exports_dir(self) -> Path:
+        return self.data_dir / "exports"
+
+    @property
+    def backups_dir(self) -> Path:
+        return self.data_dir / "backups"
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        return [origin.strip() for origin in self.careeros_cors_origins.split(",") if origin.strip()]
+
+    def ensure_directories(self) -> None:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.uploads_dir.mkdir(parents=True, exist_ok=True)
+        self.exports_dir.mkdir(parents=True, exist_ok=True)
+        self.backups_dir.mkdir(parents=True, exist_ok=True)
+
+    def capability_flags(self) -> dict[str, bool]:
+        """Return non-secret boolean availability flags for external integrations."""
+        return {
+            "openai_llm": bool(self.openai_api_key.strip()),
+            "anthropic_llm": bool(self.anthropic_api_key.strip()),
+            "gemini_llm": bool(self.gemini_api_key.strip()),
+            "adzuna": bool(self.adzuna_app_id.strip() and self.adzuna_app_key.strip()),
+            "brave_search": bool(self.brave_search_api_key.strip()),
+            "exa": bool(self.exa_api_key.strip()),
+            "jsearch": bool(self.jsearch_api_key.strip()),
+            "theirstack": bool(self.theirstack_api_key.strip()),
+            "google_oauth": bool(self.google_client_id.strip() and self.google_client_secret.strip()),
+        }
+
+
+@lru_cache
+def get_settings() -> Settings:
+    settings = Settings()
+    settings.ensure_directories()
+    return settings
