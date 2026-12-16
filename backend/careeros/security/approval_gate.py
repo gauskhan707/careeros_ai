@@ -36,7 +36,9 @@ def compute_payload_hash(
         "dry_run": bool(dry_run),
         "extra": extra or {},
     }
-    encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"), default=str).encode(
+        "utf-8"
+    )
     return hashlib.sha256(encoded).hexdigest()
 
 
@@ -134,10 +136,19 @@ def decide_approval(
         db.commit()
         raise ApprovalError(f"Approval {approval_id} has expired")
 
-    changed = db.query(Approval).filter_by(id=approval_id,status="pending").update(
-        {"status":"approved" if approve else "rejected","decided_at":now,"decision_note":decision_note.strip()},
-        synchronize_session=False)
-    if changed!=1:
+    changed = (
+        db.query(Approval)
+        .filter_by(id=approval_id, status="pending")
+        .update(
+            {
+                "status": "approved" if approve else "rejected",
+                "decided_at": now,
+                "decision_note": decision_note.strip(),
+            },
+            synchronize_session=False,
+        )
+    )
+    if changed != 1:
         db.rollback()
         raise ApprovalError("Decision already recorded")
     db.refresh(approval)
@@ -157,7 +168,9 @@ def invalidate_application_approvals(db: Session, *, application_id: int, reason
     """Invalidate pending/approved approvals whenever materials or answers change."""
     approvals = (
         db.query(Approval)
-        .filter(Approval.application_id == application_id, Approval.status.in_(["pending", "approved"]))
+        .filter(
+            Approval.application_id == application_id, Approval.status.in_(["pending", "approved"])
+        )
         .all()
     )
     for app in approvals:
@@ -234,7 +247,10 @@ def verify_and_consume_approval(
         dry_run=expected_dry_run,
         extra=extra,
     )
-    if approval.payload_hash != expected_hash or approval.target_destination != expected_destination.strip():
+    if (
+        approval.payload_hash != expected_hash
+        or approval.target_destination != expected_destination.strip()
+    ):
         approval.status = "invalidated"
         _record_gate_audit(
             db,
@@ -244,15 +260,25 @@ def verify_and_consume_approval(
             details={"reason": "payload_or_destination_mismatch"},
         )
         db.commit()
-        raise ApprovalError("Approval invalidated: destination, artifacts, or answers changed after approval")
+        raise ApprovalError(
+            "Approval invalidated: destination, artifacts, or answers changed after approval"
+        )
 
-    changed = db.query(Approval).filter(
-        Approval.id==approval_id,Approval.status=="approved",Approval.nonce==approval.nonce,
-        Approval.expires_at>now,Approval.action_type==expected_action_type,
-        Approval.target_destination==expected_destination.strip(),Approval.dry_run==expected_dry_run,
-        Approval.payload_hash==expected_hash,
-    ).update({"status":"consumed","consumed_at":now},synchronize_session=False)
-    if changed!=1:
+    changed = (
+        db.query(Approval)
+        .filter(
+            Approval.id == approval_id,
+            Approval.status == "approved",
+            Approval.nonce == approval.nonce,
+            Approval.expires_at > now,
+            Approval.action_type == expected_action_type,
+            Approval.target_destination == expected_destination.strip(),
+            Approval.dry_run == expected_dry_run,
+            Approval.payload_hash == expected_hash,
+        )
+        .update({"status": "consumed", "consumed_at": now}, synchronize_session=False)
+    )
+    if changed != 1:
         db.rollback()
         raise ApprovalError("Approval changed, expired or already consumed")
     _record_gate_audit(

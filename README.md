@@ -1,73 +1,26 @@
 # CareerOS AI
 
-> An India-first, local-first personal career intelligence, worldwide job discovery, evidence-based matching, and human-approved application platform.
+A private, single-user career dashboard for searching public job feeds, reviewing eligibility and preparing applications. Runs on your own computer without Codex. Public searches need internet access. Profile editing, stored jobs, matching and document preparation work locally. No paid service or third-party login is required.
 
-CareerOS AI brings three specialized intelligent agents and a deterministic central orchestrator into one maintainable local web application:
-1. **Agent 1 — Global Discovery & Deep Research:** Queries permitted free public job feeds & direct company ATS APIs (`Freehire India`, `Himalayas`, `Remotive`, `Jobicy`, `Remote OK`, `Working Nomads`, `We Work Remotely`, `Arbeitnow`, `Greenhouse`, `Lever`, `Ashby`, `SmartRecruiters`, `HN Who is Hiring`), quarantines newly discovered domains until approved, deduplicates conservatively while retaining all source links, and surfaces partial failures visibly.
-2. **Agent 2 — Career Intelligence & Matching:** Evaluates mandatory constraints first (`eligible`, `potentially_eligible`, `unknown`, `ineligible`) with quoted evidence and timestamps—never assuming `"remote"` means India-eligible and never inflating academic projects into employment years—before computing explainable subscores (`Skills 30%`, `Experience 25%`, `Location 20%`, `Portfolio 15%`, `Alignment 10%`) and sorting by exact India-first geographic priority tiers 1–9.
-3. **Agent 3 — Application & Career Management:** Prepares truthful tailored resumes (`.md`, ATS-readable `.docx`, and `.pdf`), unified diffs against your master résumé, cover letters, screening Q&A (flagging sensitive unknowns), interview prep briefs, and communication tracking—enforced by a cryptographic SHA-256 `ApprovalGate` with `dry_run=true` default.
+## Start on Windows
 
----
-
-## Quick Start (Beginner-Friendly — Windows PowerShell)
-
-1. **Launch in one command:**
-   ```powershell
-   .\scripts\start_windows.ps1
-   ```
-   Or manually:
-   ```powershell
-   .\.venv\Scripts\alembic.exe upgrade head
-   .\.venv\Scripts\uvicorn.exe careeros.main:app --host 127.0.0.1 --port 8000
-   ```
-2. Open **http://127.0.0.1:8000** in your browser.
-3. **Upload your résumé** (PDF/DOCX/TXT/MD) under **Career Profile** -> confirm separated Employment, Internships, Projects, and Education -> save your preferences. *(Or click **Load 6M Sample Fixture** to explore safely using hypothetical sample data).*
-4. Open **Sources & Discovery** -> click **Run Live Discovery Now** (or paste individual job URLs/descriptions into **Manual URL / Restricted Portal Import**).
-5. Review ranked matches in **Opportunity Feed**, shortlist roles, generate tailored DOCX/PDF packages in **Applications & Approvals**, answer any flagged sensitive questions, and approve dry-run or manual submissions.
-
-> **Important:** Automated daily scheduling (`06:00 IST` discovery / `08:00 IST` briefing) runs **only while your computer is awake and CareerOS AI is running** (unless deployed to an always-on host via `docker-compose.yml`). See [docs/OPERATIONS.md](docs/OPERATIONS.md).
-
----
-
-## Live vs. Disabled Sources (Honest Status)
-
-- **Active Free Live Sources ($0.00, No Keys Required):** `freehire`, `himalayas`, `remotive`, `jobicy`, `remoteok`, `workingnomads`, `weworkremotely`, `arbeitnow`, `greenhouse_direct`, `lever_direct`, `ashby_direct`, `smartrecruiters_direct`, `hn_hiring`.
-- **Optional Keyed Sources (Disabled Until You Supply Keys in `.env`):** `adzuna` (`ADZUNA_APP_ID` + `ADZUNA_APP_KEY`), `exa` (`EXA_API_KEY`), `brave_search` (`BRAVE_SEARCH_API_KEY`), `jsearch` (`JSEARCH_API_KEY`), `theirstack` (`THEIRSTACK_API_KEY`), Google Gmail/Calendar OAuth (`GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`).
-- **Policy-Disabled Restricted Portals:** Automated scraping of `Naukri`, `LinkedIn`, `Indeed`, `Internshala`, `Unstop`, `Foundit`, `Shine` is disabled to respect Terms of Service and anti-bot controls; use `Freehire` (which surfaces legitimate public listings) or paste individual URLs into the **Manual URL / JD Inspector**.
-
----
-
-## Running Tests & Audits
+Install Python 3.12 with the Windows `py` launcher, Node 24 LTS and npm. From this repository in a regular PowerShell window run
 
 ```powershell
-# Backend unit, integration, security, ops & Playwright E2E tests
-.\.venv\Scripts\python.exe -m pytest -v
-
-# Linter & dependency CVE audit
-.\.venv\Scripts\ruff.exe check backend/careeros backend/tests
-.\.venv\Scripts\pip-audit.exe
-
-# Frontend unit tests & production build
-cd frontend; npm test; npm run build
-
-# Reproducible live provider coverage benchmark
-.\.venv\Scripts\python.exe scripts/run_provider_benchmark.py
+.\scripts\start_windows.ps1
 ```
 
----
+The first run creates the virtual environment if needed, installs locked frontend packages and pinned Python dependencies, builds the UI and migrates the database. Open [CareerOS AI](http://127.0.0.1:8000). Leave the window running. Ctrl+C stops the server and scheduler. No environment file is needed for local use. Keep `data/` and any exported files private. See [operations](docs/OPERATIONS.md) before upgrading an existing database or enabling scheduling.
 
-## Known Limitations
-- Paid LLM providers (`OpenAI`, `Anthropic`, `Gemini`) and paid search providers (`Exa`, `Brave`, `JSearch`, `TheirStack`) are disabled by default until keys and a non-zero monthly USD budget are explicitly configured; deterministic rule/TF-IDF matching and template synthesis run locally with zero cost.
-- Unauthenticated ATS boards do not permit automated blind submission; assisted/manual package export + official apply links remain the safe default unless explicit authorized API submission is supported.
-- Level-suffix Roman numerals (e.g., `Data Scientist III`) without explicit year counts in job descriptions may not trigger seniority floors without an explicit years mention.
+## First session
 
----
+1. Open **Career Profile**, upload a PDF, DOCX, TXT or Markdown résumé up to 10 MB and check each proposed fact. Enter the countries where you can work, dates, verified employment months, target roles, modes, salary units and notice period. Keep projects, education and internships separate. GitHub preview reads public repositories only when requested. Confirm each project before adding it. Use **Confirm & Save Profile** to make evidence available to matching.
+2. For a trial, load the clearly labeled synthetic six-month sample in an empty profile. Delete the sample before using your own details. The sample is not a statement about your experience.
+3. Go to **Sources & Discovery** and choose **Run Live Discovery Now**. Check coverage warnings. Review proposed employer boards individually. For restricted portals, paste a job description that you are permitted to use together with its link.
+4. Open **Opportunity Feed**. The default target filter emphasizes your role families. Clear it to inspect adjacent roles. Review a posting, source dates, location restrictions, qualification gaps and evidence. Confirm availability with the employer. Shortlist individually or in a batch.
+5. In **Applications & Approvals**, prepare the package, inspect each file, compare the résumé, review answers and download the exports. Saving profile corrections requires regenerating the package. Request an approval, approve and execute a **dry run** to rehearse. Nothing is sent. To actually apply, use the employer portal yourself and record a receipt only after submitting there.
+6. In **Interviews & Comms**, prepare an interview, log a reply or rehearse a draft. In **Security & Ops**, set daily times, review budget usage, manage alerts and export a private profile backup. Scheduling is off by default.
 
-## Documentation Map
-- [Architecture & ADRs](docs/ARCHITECTURE.md)
-- [Provider Audit & Phase 7 Empirical Benchmark](docs/PROVIDER_AUDIT.md)
-- [Security & Privacy Architecture](docs/SECURITY.md)
-- [Acceptance Test Matrix](docs/ACCEPTANCE.md)
-- [Operations, Scheduling & Deployment](docs/OPERATIONS.md)
-- [Contributor & Codex Audit Guide](AGENTS.md)
-- [Living Implementation Status](STATUS.md)
+## Evidence and limits
+
+Read the [independent audit](docs/INDEPENDENT_AUDIT.md), [acceptance results](docs/ACCEPTANCE.md), [provider comparison](docs/PROVIDER_AUDIT.md), [architecture](docs/ARCHITECTURE.md), [development tools](docs/TOOLING.md), [security](docs/SECURITY.md) and [operating guide](docs/OPERATIONS.md). [STATUS.md](STATUS.md) tracks the last verification. There is no autonomous external application, recruiter send, paid model use or deployed cloud worker.

@@ -1,19 +1,15 @@
 import React, { useState } from 'react';
-import {
-  BookmarkPlus,
-  ExternalLink,
-  MapPin,
-  ShieldAlert,
-  ThumbsDown,
-  ThumbsUp,
-} from 'lucide-react';
+import { BookmarkPlus, ExternalLink, MapPin, ShieldAlert, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { api } from '../api';
 import type { JobItem } from '../types';
 
 interface Props {
   jobs: JobItem[];
-  page:number; total:number; setPage:React.Dispatch<React.SetStateAction<number>>;
-  filters:Record<string,string>;setFilters:(value:Record<string,string>)=>void;
+  page: number;
+  total: number;
+  setPage: React.Dispatch<React.SetStateAction<number>>;
+  filters: Record<string, string>;
+  setFilters: (value: Record<string, string>) => void;
   loading: boolean;
   includeDemo: boolean;
   onToggleDemo: (next: boolean) => void;
@@ -44,7 +40,12 @@ const GEO_TIER_LABELS: Record<number, string> = {
 };
 
 export const OpportunityFeed: React.FC<Props> = ({
-  jobs, total,page,setPage,filters,setFilters,
+  jobs,
+  total,
+  page,
+  setPage,
+  filters,
+  setFilters,
   loading,
   includeDemo,
   onToggleDemo,
@@ -61,10 +62,12 @@ export const OpportunityFeed: React.FC<Props> = ({
   onRefresh,
   onShortlisted,
 }) => {
-  const [selection,setSelectedJob]=useState<JobItem|null>(null)
-  const selectedJob=jobs.find(job=>job.id===selection?.id)
-  const details=React.useRef<HTMLElement>(null)
-  React.useEffect(()=>{if(selectedJob)details.current?.focus()},[selectedJob?.id])
+  const [selection, setSelectedJob] = useState<JobItem | null>(null);
+  const selectedJob = jobs.find((job) => job.id === selection?.id);
+  const details = React.useRef<HTMLElement>(null);
+  React.useEffect(() => {
+    if (selectedJob) details.current?.focus();
+  }, [selectedJob?.id]);
   const [batchIds, setBatchIds] = useState<number[]>([]);
 
   const [actionMsg, setActionMsg] = useState('');
@@ -79,30 +82,38 @@ export const OpportunityFeed: React.FC<Props> = ({
 
   const handleShortlist = async (ids: number[]) => {
     if (ids.length === 0) return;
-    try { for (const id of ids) {
-      await api.shortlistJob(id);
+    try {
+      for (const id of ids) {
+        await api.shortlistJob(id);
+      }
+      setBatchIds([]);
+      setActionMsg(`Shortlisted ${ids.length} role(s) into Applications queue.`);
+      await onShortlisted();
+    } catch (e) {
+      setActionMsg(String(e));
     }
-    setBatchIds([]);
-    setActionMsg(`Shortlisted ${ids.length} role(s) into Applications queue.`);
-    await onShortlisted(); }catch(e){setActionMsg(String(e))}
   };
 
   const handleFeedback = async (jobId: number, signal: string) => {
-    try { await api.sendFeedback(jobId, signal);
-    await api.runMatching();
-    await onRefresh();
-    setActionMsg(`Recorded feedback (${signal}) and updated matching calibration.`); }catch(e){setActionMsg(String(e))}
+    try {
+      await api.sendFeedback(jobId, signal);
+      await api.runMatching();
+      await onRefresh();
+      setActionMsg(`Recorded feedback (${signal}) and updated matching calibration.`);
+    } catch (e) {
+      setActionMsg(String(e));
+    }
   };
 
   const formatGeoBadge = (job: JobItem): string => {
-  if (job.geo_tier === 2) {
-    if (job.remote_scope === 'country_restricted') return 'Tier 2 · Remote (Country Restricted)';
-    if (job.remote_scope === 'timezone_restricted') return 'Tier 2 · Remote (Timezone Restricted)';
-    if (job.remote_scope === 'unknown') return 'Tier 2 · Remote (Eligibility Unknown)';
-    return 'Tier 2 · Intl Remote (India Eligible)';
-  }
-  return GEO_TIER_LABELS[job.geo_tier] || `Tier ${job.geo_tier}`;
-};
+    if (job.geo_tier === 2) {
+      if (job.remote_scope === 'country_restricted') return 'Tier 2 · Remote (Country Restricted)';
+      if (job.remote_scope === 'timezone_restricted') return 'Tier 2 · Remote (Timezone Restricted)';
+      if (job.remote_scope === 'unknown') return 'Tier 2 · Remote (Eligibility Unknown)';
+      return 'Tier 2 · Intl Remote (India Eligible)';
+    }
+    return GEO_TIER_LABELS[job.geo_tier] || `Tier ${job.geo_tier}`;
+  };
   const renderJobCard = (job: JobItem) => {
     const isChecked = batchIds.includes(job.id);
     return (
@@ -126,13 +137,19 @@ export const OpportunityFeed: React.FC<Props> = ({
               style={{ marginTop: '5px' }}
             />
             <div>
-              <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap', marginBottom: '6px' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  gap: '6px',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  marginBottom: '6px',
+                }}
+              >
                 <span className={`badge ${job.is_demo ? 'badge-demo' : 'badge-live'}`}>
                   {job.is_demo ? 'DEMO FIXTURE' : 'LIVE SOURCE'}
                 </span>
-                <span className="badge badge-neutral">
-                  {formatGeoBadge(job)}
-                </span>
+                <span className="badge badge-neutral">{formatGeoBadge(job)}</span>
                 <span className="badge badge-neutral" style={{ textTransform: 'capitalize' }}>
                   {job.work_mode}
                 </span>
@@ -151,9 +168,27 @@ export const OpportunityFeed: React.FC<Props> = ({
                   </span>
                 )}
               </div>
-              <h3 style={{ margin: '0 0 2px', fontSize: '1.03rem' }}><button className="title-btn" onClick={()=>setSelectedJob(job)}>{job.canonical_title}</button></h3>
-              <small>{job.verification_status.replaceAll('_',' ')} · {job.posted_at?new Date(job.posted_at).toLocaleDateString('en-IN'):'Posting date unknown'} · {job.employment_type.replaceAll('_',' ')}</small>
-              <div style={{ fontSize: '0.88rem', color: 'var(--text-muted)', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+              <h3 style={{ margin: '0 0 2px', fontSize: '1.03rem' }}>
+                <button className="title-btn" onClick={() => setSelectedJob(job)}>
+                  {job.canonical_title}
+                </button>
+              </h3>
+              <small>
+                {job.verification_status.replaceAll('_', ' ')} ·{' '}
+                {job.posted_at
+                  ? new Date(job.posted_at).toLocaleDateString('en-IN')
+                  : 'Posting date unknown'}{' '}
+                · {job.employment_type.replaceAll('_', ' ')}
+              </small>
+              <div
+                style={{
+                  fontSize: '0.88rem',
+                  color: 'var(--text-muted)',
+                  display: 'flex',
+                  gap: '12px',
+                  flexWrap: 'wrap',
+                }}
+              >
                 <span>{job.employer_name}</span>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                   <MapPin size={14} /> {job.location_raw || 'Unknown location'}
@@ -162,13 +197,22 @@ export const OpportunityFeed: React.FC<Props> = ({
               {job.match && (
                 <p style={{ margin: '6px 0 0', fontSize: '0.83rem', color: 'var(--text-muted)' }}>
                   <strong>Matched:</strong> {job.match.matched_skills.slice(0, 5).join(', ') || 'None'}
-                  {job.match.skill_gaps.length > 0 && ` · Gaps: ${job.match.skill_gaps.slice(0, 3).join(', ')}`}
+                  {job.match.skill_gaps.length > 0 &&
+                    ` · Gaps: ${job.match.skill_gaps.slice(0, 3).join(', ')}`}
                 </p>
               )}
             </div>
           </div>
 
-          <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
+          <div
+            style={{
+              textAlign: 'right',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'flex-end',
+              gap: '6px',
+            }}
+          >
             {job.match ? (
               <div>
                 <div style={{ fontSize: '1.3rem', fontWeight: 750, color: 'var(--primary)' }}>
@@ -208,7 +252,8 @@ export const OpportunityFeed: React.FC<Props> = ({
           <div>
             <h2 className="card-title">Opportunity Feed ({total} results)</h2>
             <p style={{ margin: '3px 0 0', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-              Eligible and stretch roles appear first, grouped by location. Clear Target roles to include matches found only in descriptions.
+              Eligible and stretch roles appear first, grouped by location. Clear Target roles to include
+              matches found only in descriptions.
             </p>
           </div>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -304,7 +349,15 @@ export const OpportunityFeed: React.FC<Props> = ({
             </select>
           </div>
           <div className="field" style={{ justifyContent: 'flex-end' }}>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', cursor: 'pointer', paddingBottom: '8px' }}>
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                cursor: 'pointer',
+                paddingBottom: '8px',
+              }}
+            >
               <input
                 type="checkbox"
                 checked={includeDemo}
@@ -315,30 +368,101 @@ export const OpportunityFeed: React.FC<Props> = ({
           </div>
         </div>
         <div className="filter-grid">
-          {Object.entries({employment_type:['Job type','full_time','internship','contract','freelance'],max_years:['Required experience','0','1','2','3','5'],freshness_days:['Posted within','1','7','14','30']}).map(([key,[label,...values]])=>
-            <div className="field" key={key}><label htmlFor={key}>{label}</label>
-              <select id={key} value={filters[key]||''} onChange={e=>{setPage(0);setFilters({...filters,[key]:e.target.value})}}>
-              <option value="">Any</option>{values.map(v=><option key={v} value={v}>{key==='freshness_days'?v+' days':key==='max_years'?'Up to '+v+' years':v.replaceAll('_',' ')}</option>)}
-              </select></div>)}
-          <label className="check"><input type="checkbox" checked={!!filters.target_only} onChange={e=>{setPage(0);setFilters({...filters,target_only:e.target.checked?'true':''})}}/>Target roles</label>
-          {['salary_known','verified_only'].map(k=><label key={k} className="check"><input type="checkbox" checked={!!filters[k]} onChange={e=>{setPage(0);setFilters({...filters,[k]:e.target.checked?'true':''})}}/>{k==='salary_known'?'Salary disclosed':'Verified open'}</label>)}
+          {Object.entries({
+            employment_type: ['Job type', 'full_time', 'internship', 'contract', 'freelance'],
+            max_years: ['Required experience', '0', '1', '2', '3', '5'],
+            freshness_days: ['Posted within', '1', '7', '14', '30'],
+          }).map(([key, [label, ...values]]) => (
+            <div className="field" key={key}>
+              <label htmlFor={key}>{label}</label>
+              <select
+                id={key}
+                value={filters[key] || ''}
+                onChange={(e) => {
+                  setPage(0);
+                  setFilters({ ...filters, [key]: e.target.value });
+                }}
+              >
+                <option value="">Any</option>
+                {values.map((v) => (
+                  <option key={v} value={v}>
+                    {key === 'freshness_days'
+                      ? v + ' days'
+                      : key === 'max_years'
+                        ? 'Up to ' + v + ' years'
+                        : v.replaceAll('_', ' ')}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ))}
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={!!filters.target_only}
+              onChange={(e) => {
+                setPage(0);
+                setFilters({ ...filters, target_only: e.target.checked ? 'true' : '' });
+              }}
+            />
+            Target roles
+          </label>
+          {['salary_known', 'verified_only'].map((k) => (
+            <label key={k} className="check">
+              <input
+                type="checkbox"
+                checked={!!filters[k]}
+                onChange={(e) => {
+                  setPage(0);
+                  setFilters({ ...filters, [k]: e.target.checked ? 'true' : '' });
+                }}
+              />
+              {k === 'salary_known' ? 'Salary disclosed' : 'Verified open'}
+            </label>
+          ))}
         </div>
       </section>
 
       {loading ? (
-        <div className="card" role="status">Loading opportunities...</div>
+        <div className="card" role="status">
+          Loading opportunities...
+        </div>
       ) : pagedJobs.length === 0 ? (
         <div className="card">
           <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-            No opportunities match your filters. Load the 6-month sample fixture in Profile or run Live Discovery in Sources.
+            No opportunities match your filters. Load the 6-month sample fixture in Profile or run Live
+            Discovery in Sources.
           </p>
         </div>
       ) : (
         <div className={`feed-layout ${selectedJob ? 'with-detail' : ''}`}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            {pagedJobs.map((job,i)=><React.Fragment key={job.id}>{sortBy==='geo_priority' && job.geo_tier!==jobs[i-1]?.geo_tier && <h3 className="group-title">{job.geo_tier===2?'Tier 2 · International remote — check restrictions':GEO_TIER_LABELS[job.geo_tier]}</h3>}{renderJobCard(job)}</React.Fragment>)}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '6px' }}>
-              <button type="button" className="btn" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
+            {pagedJobs.map((job, i) => (
+              <React.Fragment key={job.id}>
+                {sortBy === 'geo_priority' && job.geo_tier !== jobs[i - 1]?.geo_tier && (
+                  <h3 className="group-title">
+                    {job.geo_tier === 2
+                      ? 'Tier 2 · International remote — check restrictions'
+                      : GEO_TIER_LABELS[job.geo_tier]}
+                  </h3>
+                )}
+                {renderJobCard(job)}
+              </React.Fragment>
+            ))}
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                paddingTop: '6px',
+              }}
+            >
+              <button
+                type="button"
+                className="btn"
+                disabled={page === 0}
+                onClick={() => setPage((p) => p - 1)}
+              >
                 Previous
               </button>
               <span style={{ fontSize: '0.86rem', color: 'var(--text-muted)' }}>
@@ -356,7 +480,12 @@ export const OpportunityFeed: React.FC<Props> = ({
           </div>
 
           {selectedJob && (
-            <aside ref={details} tabIndex={-1} className="card detail" aria-label="Selected job evidence panel">
+            <aside
+              ref={details}
+              tabIndex={-1}
+              className="card detail"
+              aria-label="Selected job evidence panel"
+            >
               <div className="card-header">
                 <h3 className="card-title">{selectedJob.canonical_title}</h3>
                 <button type="button" className="btn" onClick={() => setSelectedJob(null)}>
@@ -367,39 +496,93 @@ export const OpportunityFeed: React.FC<Props> = ({
                 {selectedJob.employer_name} · {selectedJob.location_raw}
               </p>
 
+              {selectedJob.official_apply_url && !selectedJob.is_demo && (
+                <a
+                  className="btn btn-primary"
+                  target="_blank"
+                  rel="noreferrer"
+                  href={selectedJob.official_apply_url}
+                >
+                  Open application page <ExternalLink size={14} />
+                </a>
+              )}
+              <details style={{ margin: '12px 0' }}>
+                <summary>Read posting</summary>
+                <pre tabIndex={0}>
+                  {selectedJob.description_sanitized ||
+                    'No description provided. See the original listing before applying.'}
+                </pre>
+              </details>
               <div className="fact-box">
-                <strong>{selectedJob.verification_status.replaceAll('_',' ')}</strong>
-                <div>{selectedJob.verified_at?'Checked '+new Date(selectedJob.verified_at).toLocaleDateString('en-IN'):'Confirm availability on the source page'}</div>
-                <div>{selectedJob.salary_known?[selectedJob.salary_currency,selectedJob.salary_min,'–',selectedJob.salary_max,selectedJob.salary_period].join(' '):'Pay undisclosed'}</div>
-                {selectedJob.match?.skill_gaps.length ? <p>Skill gaps · {selectedJob.match.skill_gaps.join(', ')}</p>:null}
-                {selectedJob.eligibility?.missing_requirements.map(r=><p key={r}>{r}</p>)}
-                {selectedJob.eligibility?.uncertain_fields.map(r=><p key={r}>{r}</p>)}
-                {selectedJob.match?.evidence_citations.map((c,i)=><div key={i}>{c.claim} · {c.source}</div>)}
+                <strong>{selectedJob.verification_status.replaceAll('_', ' ')}</strong>
+                <div>
+                  {selectedJob.verified_at
+                    ? 'Checked ' +
+                      new Date(selectedJob.verified_at).toLocaleDateString('en-IN', {
+                        timeZone: 'Asia/Kolkata',
+                      })
+                    : 'Confirm availability on the source page'}
+                </div>
+                <div>
+                  {selectedJob.salary_known
+                    ? [
+                        selectedJob.salary_currency,
+                        selectedJob.salary_min,
+                        '–',
+                        selectedJob.salary_max,
+                        selectedJob.salary_period,
+                      ].join(' ')
+                    : 'Pay undisclosed'}
+                </div>
+                {selectedJob.match?.skill_gaps.length ? (
+                  <p>Skill gaps · {selectedJob.match.skill_gaps.join(', ')}</p>
+                ) : null}
+                {selectedJob.eligibility?.missing_requirements.map((r) => (
+                  <p key={r}>{r}</p>
+                ))}
+                {selectedJob.eligibility?.uncertain_fields.map((r) => (
+                  <p key={r}>{r}</p>
+                ))}
+                {selectedJob.match?.evidence_citations.map((c, i) => (
+                  <div key={i}>
+                    {c.claim} · {c.source}
+                  </div>
+                ))}
               </div>
               {selectedJob.injection_flags.length > 0 && (
                 <div className="banner banner-error" style={{ marginBottom: '12px' }}>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                    <ShieldAlert size={16} /> Untrusted prompt directives neutralized
+                    <ShieldAlert size={16} /> Untrusted text detected. Review the original carefully.
                   </span>
                 </div>
               )}
 
               {selectedJob.match && (
-                <div style={{ marginBottom: '14px', padding: '12px', background: 'var(--surface-muted)', borderRadius: '10px' }}>
+                <div
+                  style={{
+                    marginBottom: '14px',
+                    padding: '12px',
+                    background: 'var(--surface-muted)',
+                    borderRadius: '10px',
+                  }}
+                >
                   <div style={{ fontWeight: 700, marginBottom: '8px' }}>
-                    Heuristic Breakdown ({Math.round(selectedJob.match.overall_score)}% · {selectedJob.match.score_version})
+                    Heuristic Breakdown ({Math.round(selectedJob.match.overall_score)}% ·{' '}
+                    {selectedJob.match.score_version})
                   </div>
                   {(
                     [
-                      ['Skills (30%)', selectedJob.match.skills_score],
-                      ['Experience (25%)', selectedJob.match.experience_score],
-                      ['Location (20%)', selectedJob.match.location_score],
-                      ['Portfolio (15%)', selectedJob.match.portfolio_score],
-                      ['Alignment (10%)', selectedJob.match.alignment_score],
+                      ['Skills', selectedJob.match.skills_score],
+                      ['Experience', selectedJob.match.experience_score],
+                      ['Location', selectedJob.match.location_score],
+                      ['Portfolio', selectedJob.match.portfolio_score],
+                      ['Alignment', selectedJob.match.alignment_score],
                     ] as Array<[string, number]>
                   ).map(([lbl, val]) => (
                     <div key={lbl} style={{ marginBottom: '6px' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem' }}>
+                      <div
+                        style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem' }}
+                      >
                         <span>{lbl}</span>
                         <span>{Math.round(val)}%</span>
                       </div>
@@ -419,7 +602,9 @@ export const OpportunityFeed: React.FC<Props> = ({
 
               {selectedJob.eligibility && (
                 <div style={{ marginBottom: '12px' }}>
-                  <strong style={{ fontSize: '0.88rem' }}>Mandatory Eligibility Checks & Evidence:</strong>
+                  <strong style={{ fontSize: '0.88rem' }}>
+                    Mandatory Eligibility Checks & Evidence:
+                  </strong>
                   <ul style={{ paddingLeft: '18px', margin: '6px 0', fontSize: '0.83rem' }}>
                     {selectedJob.eligibility.mandatory_checks.map((c, idx) => (
                       <li key={idx}>
@@ -432,7 +617,9 @@ export const OpportunityFeed: React.FC<Props> = ({
 
               {selectedJob.match && selectedJob.match.learning_recommendations.length > 0 && (
                 <div style={{ marginBottom: '12px' }}>
-                  <strong style={{ fontSize: '0.88rem' }}>Gap Recommendations (No Credential Inflation):</strong>
+                  <strong style={{ fontSize: '0.88rem' }}>
+                    Gap Recommendations (No Credential Inflation):
+                  </strong>
                   <ul style={{ paddingLeft: '18px', margin: '6px 0', fontSize: '0.83rem' }}>
                     {selectedJob.match.learning_recommendations.map((lr, idx) => (
                       <li key={idx}>{lr}</li>
@@ -467,7 +654,9 @@ export const OpportunityFeed: React.FC<Props> = ({
                 </button>
               </div>
 
-              <p style={{ fontSize: '0.86rem', whiteSpace: 'pre-wrap' }}>{selectedJob.description_sanitized}</p>
+              <p style={{ fontSize: '0.86rem', whiteSpace: 'pre-wrap' }}>
+                {selectedJob.description_sanitized}
+              </p>
 
               <div style={{ marginTop: '10px', fontSize: '0.84rem' }}>
                 <strong>Sources ({selectedJob.sources.length}):</strong>

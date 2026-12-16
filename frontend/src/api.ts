@@ -29,24 +29,39 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return resp.json() as Promise<T>;
 }
 
-function post<T>(path:string,body:unknown,method='POST'){
-  return request<T>(path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+function post<T>(path: string, body: unknown, method = 'POST') {
+  return request<T>(path, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
 }
 export const api = {
-  previewGitHub: (url:string) => post<Array<{title:string;description:string;language:string;evidence_url:string}>>('/api/integrations/github',{url}),
-  previewGoogle: (service:'gmail'|'calendar') => post<Array<Record<string,string>>>('/api/integrations/google/'+service,{confirm_read:true}),
-  configureScheduler: (enabled:boolean,notifications:boolean,schedule:Record<string,string>={}) => post('/api/ops/scheduler',{enabled,notifications,...schedule},'PUT'),
-  proposeBoard: (url:string)=>post("/api/discovery/boards",{url}),
-  cancelRun: (id:number) => post('/api/discovery/runs/'+id+'/cancel',{}),
-  download: async (app:number,id:number,name:string) => {
-    const token=window.sessionStorage.getItem('careeros_auth_token')
-    const response=await fetch(`/api/applications/${app}/artifacts/${id}/download`,{headers:token?{Authorization:'Bearer '+token}:{}})
-    if(!response.ok) throw new Error('File unavailable or changed. Prepare a new package.')
-    const link=document.createElement('a')
-    link.href=URL.createObjectURL(await response.blob())
-    link.download=name+(name.endsWith('docx')?'.docx':'.pdf')
-    link.click()
-    setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+  previewGitHub: (url: string) =>
+    post<Array<{ title: string; description: string; language: string; evidence_url: string }>>(
+      '/api/integrations/github',
+      { url },
+    ),
+  previewGoogle: (service: 'gmail' | 'calendar') =>
+    post<Array<Record<string, string>>>('/api/integrations/google/' + service, { confirm_read: true }),
+  configureScheduler: (
+    enabled: boolean,
+    notifications: boolean,
+    schedule: Record<string, string> = {},
+  ) => post('/api/ops/scheduler', { enabled, notifications, ...schedule }, 'PUT'),
+  proposeBoard: (url: string) => post('/api/discovery/boards', { url }),
+  cancelRun: (id: number) => post('/api/discovery/runs/' + id + '/cancel', {}),
+  download: async (app: number, id: number, name: string) => {
+    const token = window.sessionStorage.getItem('careeros_auth_token');
+    const response = await fetch(`/api/applications/${app}/artifacts/${id}/download`, {
+      headers: token ? { Authorization: 'Bearer ' + token } : {},
+    });
+    if (!response.ok) throw new Error('File unavailable or changed. Prepare a new package.');
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(await response.blob());
+    link.download = name + (name.endsWith('docx') ? '.docx' : '.pdf');
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   },
   getStatus: () => request<SystemStatus>('/api/system/status'),
   getAudit: () => request<Array<Record<string, unknown>>>('/api/system/audit?limit=50'),
@@ -135,7 +150,7 @@ export const api = {
     }),
   prepareApplication: (appId: number) =>
     request<Record<string, unknown>>(`/api/applications/${appId}/prepare`, { method: 'POST' }),
-  saveAnswers: (appId: number, answers: Record<string, string>, reuse=false) =>
+  saveAnswers: (appId: number, answers: Record<string, string>, reuse = false) =>
     request<Record<string, unknown>>(`/api/applications/${appId}/answers`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -168,11 +183,11 @@ export const api = {
         manual_confirmation_note: note,
       }),
     }),
-  updateApplicationStatus: (appId: number, statusVal: string,note="") =>
+  updateApplicationStatus: (appId: number, statusVal: string, note = '') =>
     request<Record<string, unknown>>(`/api/applications/${appId}/status`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: statusVal,note }),
+      body: JSON.stringify({ status: statusVal, note }),
     }),
   listCommunications: () => request<CommunicationData[]>('/api/applications/communications'),
   ingestInboundComm: (payload: { subject: string; counterparty: string; body_text: string }) =>
@@ -195,7 +210,10 @@ export const api = {
       `/api/applications/communications/${commId}/send?approval_id=${approvalId}&dry_run=${dryRun}`,
       { method: 'POST' },
     ),
-  scheduleInterview: (appId: number, payload: { round_name: string; mode: string; scheduled_at?:string; meeting_link?: string }) =>
+  scheduleInterview: (
+    appId: number,
+    payload: { round_name: string; mode: string; scheduled_at?: string; meeting_link?: string },
+  ) =>
     request<Record<string, unknown>>(`/api/applications/${appId}/interviews`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -210,9 +228,10 @@ export const api = {
       body: JSON.stringify({ trigger: 'manual' }),
     }),
   createBackup: () => request<Record<string, unknown>>('/api/ops/backup', { method: 'POST' }),
-  restoreEncrypted:(file:File)=>{
-    const body=new FormData();body.append('file',file)
-    return request<Record<string,unknown>>('/api/ops/restore-archive',{method:'POST',body})
+  restoreEncrypted: (file: File) => {
+    const body = new FormData();
+    body.append('file', file);
+    return request<Record<string, unknown>>('/api/ops/restore-archive', { method: 'POST', body });
   },
   restoreBackup: (snapshot: Record<string, unknown>) =>
     request<Record<string, unknown>>('/api/ops/restore', {

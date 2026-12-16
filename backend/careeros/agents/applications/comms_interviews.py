@@ -34,25 +34,29 @@ def record_inbound_communication(
     matched_app_id: int | None = None
     apps = db.query(Application).filter(Application.profile_id == profile.id).all()
     haystack = f"{subject} {counterparty} {sanitized.clean_text[:500]}".lower()
-    matches=[]
+    matches = []
     if external_thread_id:
-        previous=db.query(Communication).filter_by(profile_id=profile.id,external_thread_id=external_thread_id[:160]).first()
+        previous = (
+            db.query(Communication)
+            .filter_by(profile_id=profile.id, external_thread_id=external_thread_id[:160])
+            .first()
+        )
         if previous:
-            matched_app_id=previous.application_id
+            matched_app_id = previous.application_id
     for app in apps:
         job = db.get(JobCanonical, app.job_canonical_id)
         if job and job.employer_name.lower() in haystack:
             matches.append(app.id)
-    if len(matches)==1 and not matched_app_id:
-        matched_app_id=matches[0]
+    if len(matches) == 1 and not matched_app_id:
+        matched_app_id = matches[0]
 
     comm = Communication(
         profile_id=profile.id,
         application_id=matched_app_id,
         channel="email",
         direction="inbound",
-        subject=sanitize_untrusted_text(subject,max_chars=300).clean_text,
-        counterparty=sanitize_untrusted_text(counterparty,max_chars=240).clean_text,
+        subject=sanitize_untrusted_text(subject, max_chars=300).clean_text,
+        counterparty=sanitize_untrusted_text(counterparty, max_chars=240).clean_text,
         body_sanitized=sanitized.clean_text,
         external_thread_id=external_thread_id[:160],
         requires_approval=False,
@@ -94,26 +98,30 @@ def request_outreach_approval(
         artifact_hashes={"subject_and_body": str(len(subject) + len(body))},
         screening_answers={"subject": subject, "body": body},
         dry_run=True,
-        extra={"communication":comm.id,"app":app.id},
+        extra={"communication": comm.id, "app": app.id},
     )
     comm.approval_id = approval.id
     db.commit()
     return {"communication_id": comm.id, "approval_id": approval.id, "status": "pending_approval"}
 
 
-def execute_approved_outreach(db: Session, *, comm_id: int, approval_id: int, dry_run: bool = True) -> dict[str, Any]:
+def execute_approved_outreach(
+    db: Session, *, comm_id: int, approval_id: int, dry_run: bool = True
+) -> dict[str, Any]:
     comm = db.get(Communication, comm_id)
     if comm is None:
         raise ValueError("Communication draft not found")
-    if not dry_run or comm.approval_id!=approval_id or comm.status!="draft":
+    if not dry_run or comm.approval_id != approval_id or comm.status != "draft":
         raise ApprovalError("Only a matching outreach dry run is supported")
     verify_and_consume_approval(
         db,
-        extra={"communication":comm.id,"app":comm.application_id},
+        extra={"communication": comm.id, "app": comm.application_id},
         approval_id=approval_id,
         expected_action_type="send_outreach",
         expected_destination=comm.counterparty,
-        expected_artifact_hashes={"subject_and_body": str(len(comm.subject) + len(comm.body_sanitized))},
+        expected_artifact_hashes={
+            "subject_and_body": str(len(comm.subject) + len(comm.body_sanitized))
+        },
         expected_screening_answers={"subject": comm.subject, "body": comm.body_sanitized},
         expected_dry_run=dry_run,
     )
@@ -147,7 +155,10 @@ def schedule_interview_with_prep(
     job = db.get(JobCanonical, app.job_canonical_id)
     match = (
         db.query(MatchAssessment)
-        .filter(MatchAssessment.profile_id == app.profile_id, MatchAssessment.job_canonical_id == app.job_canonical_id)
+        .filter(
+            MatchAssessment.profile_id == app.profile_id,
+            MatchAssessment.job_canonical_id == app.job_canonical_id,
+        )
         .first()
     )
 
@@ -166,8 +177,14 @@ def schedule_interview_with_prep(
         ],
     }
     mock_qs = [
-        {"question": f"Walk through a real project involving {topics[0]}.", "focus": "Verified portfolio depth"},
-        {"question": "How do you validate ML/RAG pipelines before shipping to production?", "focus": "Evaluation & reliability"},
+        {
+            "question": f"Walk through a real project involving {topics[0]}.",
+            "focus": "Verified portfolio depth",
+        },
+        {
+            "question": "How do you validate ML/RAG pipelines before shipping to production?",
+            "focus": "Evaluation & reliability",
+        },
     ]
 
     iv = Interview(

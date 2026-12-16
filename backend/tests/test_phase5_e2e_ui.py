@@ -73,12 +73,17 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
 
         SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
         with sync_playwright() as p:
-            browser = p.chromium.launch(channel=os.getenv("CAREEROS_BROWSER", "chrome"), headless=True)
+            browser = p.chromium.launch(
+                channel=os.getenv("CAREEROS_BROWSER", "chrome"), headless=True
+            )
             context = browser.new_context(viewport={"width": 1440, "height": 900})
             page = context.new_page()
 
             console_errors: list[str] = []
-            page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
+            page.on(
+                "console",
+                lambda msg: console_errors.append(msg.text) if msg.type == "error" else None,
+            )
 
             page.goto(base_url, wait_until="networkidle")
             page.get_by_role("heading", name="Daily Briefing").wait_for()
@@ -91,6 +96,9 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
             # Open Opportunity Feed, verify filters & open Evidence Inspector
             page.get_by_role("button", name=re.compile("Opportunity Feed", re.I)).click()
             page.get_by_text("Junior Generative AI & RAG Engineer").wait_for()
+            page.get_by_label("Search Role / Employer / City").fill("no such vacancy")
+            page.get_by_text("Opportunity Feed (0 results)").wait_for()
+            page.get_by_label("Search Role / Employer / City").clear()
             page.get_by_text("Junior Generative AI & RAG Engineer").click()
             page.get_by_label("Selected job evidence panel").wait_for()
             page.screenshot(path=str(SCREENSHOT_DIR / "ui_desktop_feed.png"), full_page=True)
@@ -107,7 +115,9 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
             page.get_by_text("Saved verified screening answers").wait_for()
             page.get_by_role("button", name="Request Dry-Run Approval").click()
             try:
-                page.get_by_text("Created SHA-256 bound Dry-Run approval request").wait_for(timeout=8000)
+                page.get_by_text("Created SHA-256 bound Dry-Run approval request").wait_for(
+                    timeout=8000
+                )
             except Exception:
                 page.screenshot(path=str(SCREENSHOT_DIR / "ui_debug_fail.png"), full_page=True)
                 print("DEBUG BANNERS:", page.locator(".banner").all_inner_texts())
@@ -116,20 +126,22 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
             page.get_by_role("button", name="Execute Dry-Run").wait_for()
             page.get_by_role("button", name="Execute Dry-Run").click()
             page.get_by_text('"external_side_effects": false').wait_for()
-            page.screenshot(path=str(SCREENSHOT_DIR / "ui_desktop_applications.png"), full_page=True)
+            page.screenshot(
+                path=str(SCREENSHOT_DIR / "ui_desktop_applications.png"), full_page=True
+            )
 
             with page.expect_download() as download:
-                page.get_by_role("button",name="Download",exact=True).first.click()
-            assert download.value.path().stat().st_size>500
+                page.get_by_role("button", name="Download", exact=True).first.click()
+            assert download.value.path().stat().st_size > 500
             page.locator(".nav-btn").nth(3).click()
             page.get_by_text("Generate Interview Brief").click()
             page.get_by_text("Practice only").wait_for()
             page.locator("#out-to").fill("review@example.invalid")
             page.locator("#out-subj").fill("Role questions")
             page.locator("#out-body").fill("What would the first project involve?")
-            page.get_by_role("button",name="Queue for Approval").click()
-            page.get_by_role("button",name="Approve dry run").click()
-            page.get_by_role("button",name="Rehearse outreach").click()
+            page.get_by_role("button", name="Queue for Approval").click()
+            page.get_by_role("button", name="Approve dry run").click()
+            page.get_by_role("button", name="Rehearse outreach").click()
             page.get_by_text("Rehearsal complete. Nothing sent.").wait_for()
 
             # Sources & Discovery tab check
@@ -145,37 +157,61 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
             page.get_by_role("button", name="Close navigation").wait_for()
             page.screenshot(path=str(SCREENSHOT_DIR / "ui_mobile_drawer.png"))
 
-            page.get_by_role("button",name="Close navigation").click()
+            page.get_by_role("button", name="Close navigation").click()
             axe = ROOT_DIR / "frontend/node_modules/axe-core/axe.min.js"
-            page.evaluate(axe.read_text(encoding="utf8")+"\nvoid 0")
-            violations={}
-            for width,height,mode in [(1440,900,"desktop"),(390,844,"mobile")]:
-                page.set_viewport_size({"width":width,"height":height})
-                for i,key in enumerate(("briefing","feed","applications","comms","discovery","profile","settings")):
-                    if mode=="mobile":
+            page.evaluate(axe.read_text(encoding="utf8") + "\nvoid 0")
+            violations = {}
+            for width, height, mode in [(1440, 900, "desktop"), (390, 844, "mobile")]:
+                page.set_viewport_size({"width": width, "height": height})
+                for i, key in enumerate(
+                    (
+                        "briefing",
+                        "feed",
+                        "applications",
+                        "comms",
+                        "discovery",
+                        "profile",
+                        "settings",
+                    )
+                ):
+                    if mode == "mobile":
                         menu_btn.click()
                     page.locator(".nav-btn").nth(i).click()
                     page.locator("main .card").first.wait_for()
                     page.evaluate("window.scrollTo(0,0)")
                     page.wait_for_timeout(320)
-                    page.screenshot(path=str(SCREENSHOT_DIR/f"{mode}_{key}.png"),full_page=True)
-                    errors=page.evaluate("""async () => {
+                    page.screenshot(path=str(SCREENSHOT_DIR / f"{mode}_{key}.png"), full_page=True)
+                    errors = page.evaluate("""async () => {
                        const report = await axe.run(document,{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}});
                        return report.violations.map(v=>[v.id,v.nodes.map(n=>n.target).slice(0,4)])
                     }""")
-                    overflow=page.evaluate("document.documentElement.scrollWidth-window.innerWidth")
-                    if overflow>1:
-                        errors.append(["overflow",overflow])
+                    overflow = page.evaluate(
+                        "document.documentElement.scrollWidth-window.innerWidth"
+                    )
+                    if overflow > 1:
+                        errors.append(["overflow", overflow])
                     if errors:
-                        violations[mode+"_"+key]=errors
-            (SCREENSHOT_DIR/"accessibility.json").write_text(json.dumps(violations,indent=2),encoding="utf8")
-            if os.getenv("CAREEROS_LIGHTHOUSE")=="1":
-                node_file=ROOT_DIR/"frontend/node_modules/lighthouse/cli/index.js"
-                subprocess.run(["node",str(node_file),base_url,"--quiet","--output=json",
-                    "--output-path="+str(SCREENSHOT_DIR/"lighthouse.json"),
-                    "--only-categories=accessibility,performance,best-practices","--chrome-flags=--headless --disable-extensions"],
-                    check=True,timeout=120)
-            assert violations=={},violations
+                        violations[mode + "_" + key] = errors
+            (SCREENSHOT_DIR / "accessibility.json").write_text(
+                json.dumps(violations, indent=2), encoding="utf8"
+            )
+            if os.getenv("CAREEROS_LIGHTHOUSE") == "1":
+                node_file = ROOT_DIR / "frontend/node_modules/lighthouse/cli/index.js"
+                subprocess.run(
+                    [
+                        "node",
+                        str(node_file),
+                        base_url,
+                        "--quiet",
+                        "--output=json",
+                        "--output-path=" + str(SCREENSHOT_DIR / "lighthouse.json"),
+                        "--only-categories=accessibility,performance,best-practices",
+                        "--chrome-flags=--headless --disable-extensions",
+                    ],
+                    check=True,
+                    timeout=120,
+                )
+            assert violations == {}, violations
             assert console_errors == [], f"Unexpected browser console errors: {console_errors}"
             browser.close()
     finally:

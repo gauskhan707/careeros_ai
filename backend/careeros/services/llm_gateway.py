@@ -36,5 +36,9 @@ class LLMGateway:
         max_tokens: int = 500,
     ) -> LLMResponse:
         """Invoke configured LLM provider if active & permitted; otherwise return deterministic fallback."""
-        return LLMResponse(provider="deterministic-local",model="rule-template-v2",
-                           text=deterministic_fallback,used_external_api=False)
+        return LLMResponse(
+            provider="deterministic-local",
+            model="rule-template-v2",
+            text=deterministic_fallback,
+            used_external_api=False,
+        )

@@ -27,7 +27,7 @@ def build_tailored_resume_markdown(
     match: MatchAssessment | None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Generate tailored Markdown resume using ONLY confirmed profile facts & verified SkillEvidence."""
-    evidences=[ev for ev in evidences if ev.verified_by_user]
+    evidences = [ev for ev in evidences if ev.verified_by_user]
     source_facts: list[dict[str, Any]] = []
     req_skills_low = {s.lower() for s in (job.required_skills_json or [])}
 
@@ -51,7 +51,9 @@ def build_tailored_resume_markdown(
         lines.append(profile.summary)
     else:
         lines.append(profile.headline or f"Interested in the {job.canonical_title} position.")
-    source_facts.append({"section": "summary", "source": f"Profile v{profile.version} ({profile.source_mode})"})
+    source_facts.append(
+        {"section": "summary", "source": f"Profile v{profile.version} ({profile.source_mode})"}
+    )
 
     # Skills ordered with job-matched skills first (zero invented skills!)
     verified_skills: list[str] = []
@@ -64,12 +66,20 @@ def build_tailored_resume_markdown(
     verified_skills.sort(key=lambda s: (0 if s.lower() in req_skills_low else 1, s.lower()))
     if verified_skills:
         lines.extend(["", "## Verified Technical Skills", ", ".join(verified_skills)])
-        source_facts.append({"section": "skills", "count": len(verified_skills), "source": "Confirmed SkillEvidence"})
+        source_facts.append(
+            {
+                "section": "skills",
+                "count": len(verified_skills),
+                "source": "Confirmed SkillEvidence",
+            }
+        )
 
     def _append_category(heading: str, cat: str) -> None:
         items = [e for e in evidences if e.category == cat]
-        if cat=="project":
-            items.sort(key=lambda e:-len(req_skills_low.intersection(k.lower() for k in e.skills_json)))
+        if cat == "project":
+            items.sort(
+                key=lambda e: -len(req_skills_low.intersection(k.lower() for k in e.skills_json))
+            )
         if not items:
             return
         lines.extend(["", f"## {heading}"])
@@ -111,29 +121,52 @@ def build_cover_letter_markdown(
     """Draft truthful cover letter citing only verified employment/internship/project facts."""
     verified = [e for e in evidences if e.verified_by_user]
     wanted = {s.lower() for s in job.required_skills_json}
-    ranked = sorted(verified,key=lambda e:-len(wanted.intersection(s.lower() for s in e.skills_json)))
+    ranked = sorted(
+        verified, key=lambda e: -len(wanted.intersection(s.lower() for s in e.skills_json))
+    )
     matched = list(dict.fromkeys(s for e in ranked for s in e.skills_json if s.lower() in wanted))
-    body=[f"Dear {job.employer_name} hiring team,", "",
-          f"I am applying for the {job.canonical_title} position."]
+    body = [
+        f"Dear {job.employer_name} hiring team,",
+        "",
+        f"I am applying for the {job.canonical_title} position.",
+    ]
     if matched:
         body.append(f"My skills include {', '.join(matched[:5])}.")
-    for category in ("employment","internship","project"):
-        ev = next((e for e in ranked if e.category==category),None)
+    for category in ("employment", "internship", "project"):
+        ev = next((e for e in ranked if e.category == category), None)
         if ev:
-            label={"employment":"In my role","internship":"During my internship","project":"In my project"}[category]
+            label = {
+                "employment": "In my role",
+                "internship": "During my internship",
+                "project": "In my project",
+            }[category]
             where = f" at {ev.organization}" if ev.organization else ""
-            body.extend(["",f"{label} {ev.title}{where}, I used {', '.join(ev.skills_json[:4])}."
-                if ev.skills_json else f"{ev.title}{where} ({category})"])
+            body.extend(
+                [
+                    "",
+                    f"{label} {ev.title}{where}, I used {', '.join(ev.skills_json[:4])}."
+                    if ev.skills_json
+                    else f"{ev.title}{where} ({category})",
+                ]
+            )
             if ev.description:
                 body.append(ev.description)
             if ev.evidence_url:
                 body.append(ev.evidence_url)
-    body.extend(["","I would welcome a conversation about the team's priorities and how I could contribute.",
-                 "",f"Sincerely,\n{profile.full_name}"])
+    body.extend(
+        [
+            "",
+            "I would welcome a conversation about the team's priorities and how I could contribute.",
+            "",
+            f"Sincerely,\n{profile.full_name}",
+        ]
+    )
     return "\n".join(body).strip() + "\n"
 
 
-def compute_diff_from_master(master_resume: ResumeVersion | None, tailored_text: str) -> list[dict[str, Any]]:
+def compute_diff_from_master(
+    master_resume: ResumeVersion | None, tailored_text: str
+) -> list[dict[str, Any]]:
     master_text = master_resume.raw_text if master_resume and master_resume.raw_text else ""
     diff_lines = list(
         difflib.unified_diff(
@@ -219,7 +252,9 @@ def export_ats_pdf(markdown_text: str, out_path: Path) -> dict[str, Any]:
             story.append(Paragraph(escaped, styles["Normal"]))
         story.append(Spacer(1, 3))
 
-    pdf_doc = SimpleDocTemplate(str(out_path), pagesize=LETTER, leftMargin=48, rightMargin=48, topMargin=42, bottomMargin=42)
+    pdf_doc = SimpleDocTemplate(
+        str(out_path), pagesize=LETTER, leftMargin=48, rightMargin=48, topMargin=42, bottomMargin=42
+    )
     pdf_doc.build(story)
 
     data = out_path.read_bytes()

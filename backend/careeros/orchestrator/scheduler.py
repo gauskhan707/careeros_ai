@@ -83,15 +83,22 @@ async def generate_daily_briefing(
 
     fresh_job_ids: list[int] = []
     top_highlights: list[dict[str, Any]] = []
-    jobs={j.id:j for j in db.query(JobCanonical).filter(JobCanonical.id.in_(elig_map.keys()))}
+    jobs = {j.id: j for j in db.query(JobCanonical).filter(JobCanonical.id.in_(elig_map.keys()))}
     for jid, elig in elig_map.items():
         if jid in already_notified:
             continue
         job = jobs.get(jid)
-        if job is None or job.is_demo or job.verification_status in {"expired", "withdrawn","unknown"}:
+        if (
+            job is None
+            or job.is_demo
+            or job.verification_status in {"expired", "withdrawn", "unknown"}
+        ):
             continue
         from careeros.agents.discovery.normalizer import is_target_role
-        if not job.is_demo and not is_target_role(job.canonical_title,job.normalized_role_family,profile.preferences.target_roles_json):
+
+        if not job.is_demo and not is_target_role(
+            job.canonical_title, job.normalized_role_family, profile.preferences.target_roles_json
+        ):
             continue
         m = matches.get(jid)
         fresh_job_ids.append(jid)
@@ -107,7 +114,9 @@ async def generate_daily_briefing(
             }
         )
 
-    top_highlights.sort(key=lambda h: (h["geo_tier"],h["eligibility"]!="eligible", -float(h["score"])))
+    top_highlights.sort(
+        key=lambda h: (h["geo_tier"], h["eligibility"] != "eligible", -float(h["score"]))
+    )
 
     # Surface partial failures from latest discovery TaskRun if not explicitly passed
     warnings_list = list(partial_warnings or [])
@@ -164,8 +173,14 @@ async def run_scheduled_window(
         window_key=disc_window,
         adapters_override=adapters_override,
     )
-    if disc_res["status"] in {"busy","cancelled"}:
-        return {"date":date_str,"discovery":disc_res,"briefing_id":None,"briefing_status":disc_res["status"],"notified_count":0}
+    if disc_res["status"] in {"busy", "cancelled"}:
+        return {
+            "date": date_str,
+            "discovery": disc_res,
+            "briefing_id": None,
+            "briefing_status": disc_res["status"],
+            "notified_count": 0,
+        }
     match_res = run_matching_for_active_profile(db)
     warnings = [
         f"{pf.get('source')}: {pf.get('reason')}"
@@ -202,15 +217,24 @@ async def evaluate_missed_runs_on_startup(
     window_key = f"{date_str}:daily_discovery"
 
     existing = db.query(TaskRun).filter(TaskRun.window_key == window_key).first()
-    if existing is not None and existing.status not in {"running","queued"}:
-        if existing.status!="cancelled" and not db.query(DailyBriefing).filter_by(profile_id=profile.id,briefing_date=date_str).first():
+    if existing is not None and existing.status not in {"running", "queued"}:
+        if (
+            existing.status != "cancelled"
+            and not db.query(DailyBriefing)
+            .filter_by(profile_id=profile.id, briefing_date=date_str)
+            .first()
+        ):
             run_matching_for_active_profile(db)
-            await generate_daily_briefing(db,now_ist=ref,task_run_id=existing.id)
-        return {"action": "already_ran_for_window", "window_key": window_key, "task_run_id": existing.id}
+            await generate_daily_briefing(db, now_ist=ref, task_run_id=existing.id)
+        return {
+            "action": "already_ran_for_window",
+            "window_key": window_key,
+            "task_run_id": existing.id,
+        }
 
     # Check if we are past the 06:00 IST scheduled discovery time
-    minute,hour,*_ = (pref.cron_discovery if pref else "0 6 * * *").split()
-    if (ref.hour,ref.minute) < (int(hour),int(minute)):
+    minute, hour, *_ = (pref.cron_discovery if pref else "0 6 * * *").split()
+    if (ref.hour, ref.minute) < (int(hour), int(minute)):
         return {"action": "before_scheduled_window", "window_key": window_key}
 
     if policy == "skip_until_next_window":
@@ -233,16 +257,25 @@ async def evaluate_missed_runs_on_startup(
 def weekly_source_insights(db: Session) -> dict[str, Any]:
     """Generate weekly source performance and career pipeline insights without fake metrics."""
     sources = db.query(Source).all()
-    active = [s for s in sources if s.status=="active" and s.access_method in {"rss","public_api"}]
+    active = [
+        s for s in sources if s.status == "active" and s.access_method in {"rss", "public_api"}
+    ]
     low_health = [
         {"adapter_key": s.adapter_key, "health_score": s.health_score, "last_error": s.last_error}
         for s in active
         if s.health_score < 0.5
     ]
-    totals=dict(db.query(ProviderRun.source_id,func.sum(ProviderRun.items_new)).filter(
-        ProviderRun.started_at>=utcnow()-timedelta(days=7)).group_by(ProviderRun.source_id).all())
+    totals = dict(
+        db.query(ProviderRun.source_id, func.sum(ProviderRun.items_new))
+        .filter(ProviderRun.started_at >= utcnow() - timedelta(days=7))
+        .group_by(ProviderRun.source_id)
+        .all()
+    )
     top_yield = sorted(
-        [{"adapter_key": s.adapter_key, "name": s.name, "yield_count": totals.get(s.id,0)} for s in active],
+        [
+            {"adapter_key": s.adapter_key, "name": s.name, "yield_count": totals.get(s.id, 0)}
+            for s in active
+        ],
         key=lambda x: -x["yield_count"],
     )[:5]
     return {
@@ -266,11 +299,15 @@ async def _recover():
 
 async def _refresh():
     with get_session_factory()() as db:
-        ref=datetime.now(IST)
-        result=await run_discovery_orchestration(db,trigger="incremental",
-            source_keys=["freehire","himalayas","jobsforce_india"],max_per_source=10,
-            window_key=ref.strftime("%Y-%m-%d:%H:incremental"))
-        if result["status"] in {"completed","partial"}:
+        ref = datetime.now(IST)
+        result = await run_discovery_orchestration(
+            db,
+            trigger="incremental",
+            source_keys=["freehire", "himalayas", "jobsforce_india"],
+            max_per_source=10,
+            window_key=ref.strftime("%Y-%m-%d:%H:incremental"),
+        )
+        if result["status"] in {"completed", "partial"}:
             run_matching_for_active_profile(db)
 
 
@@ -283,7 +320,9 @@ def start_scheduler_if_enabled() -> bool:
         prof = get_or_create_active_profile(db)
         pref = prof.preferences
         enabled = (pref.scheduler_enabled if pref else False) or settings.careeros_scheduler_enabled
-        cron_expr = (pref.cron_discovery if pref else settings.careeros_discovery_cron) or "0 6 * * *"
+        cron_expr = (
+            pref.cron_discovery if pref else settings.careeros_discovery_cron
+        ) or "0 6 * * *"
         briefing_expr = pref.cron_briefing if pref else settings.careeros_briefing_cron
         tz_name = "Asia/Kolkata"
 
@@ -304,12 +343,21 @@ def start_scheduler_if_enabled() -> bool:
             misfire_grace_time=7200,
             coalesce=True,
         )
-        _scheduler.add_job(_recover,"date",id="startup_recovery",misfire_grace_time=3600)
-        _scheduler.add_job(_recover,CronTrigger.from_crontab(briefing_expr,timezone=IST),
-                           id="briefing_check",misfire_grace_time=3600)
+        _scheduler.add_job(_recover, "date", id="startup_recovery", misfire_grace_time=3600)
+        _scheduler.add_job(
+            _recover,
+            CronTrigger.from_crontab(briefing_expr, timezone=IST),
+            id="briefing_check",
+            misfire_grace_time=3600,
+        )
         if settings.careeros_incremental_enabled:
-            _scheduler.add_job(_refresh,CronTrigger(hour="12,18",minute=0,timezone=IST),
-                               id="incremental",coalesce=True,misfire_grace_time=3600)
+            _scheduler.add_job(
+                _refresh,
+                CronTrigger(hour="12,18", minute=0, timezone=IST),
+                id="incremental",
+                coalesce=True,
+                misfire_grace_time=3600,
+            )
         _scheduler.start()
     return True
 
@@ -330,7 +378,7 @@ def scheduler_runtime_status() -> dict[str, Any]:
             next_run = job.next_run_time.isoformat()
     return {
         "scheduler_running": running,
-        "jobs":[job.id for job in _scheduler.get_jobs()] if running else [],
+        "jobs": [job.id for job in _scheduler.get_jobs()] if running else [],
         "next_run_time": next_run,
         "local_runtime_notice": "Local scheduling runs only while this computer is awake and the CareerOS server is running.",
     }

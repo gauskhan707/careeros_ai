@@ -1,126 +1,96 @@
-# CareerOS AI — Provider, Repository & API Audit
+# Provider decisions and live measurement
 
-> **Audit Date:** 2026-12-15 (Phase 0 Baseline; updated with Phase 7 benchmark metrics later)
-> **Methodology:** Every repository, public API, and ATS board below was independently verified via GitHub REST metadata, documentation review, and live HTTP requests without paid API keys or anti-bot evasion. Claims from marketing pages or older references were not assumed true unless verified.
+Measured on 15 December 2026, IST. Use [the acceptance ledger](ACCEPTANCE.md) for the distinction between live data and test fixtures. The application does not need a Codex account.
 
----
+## Results at a glance
 
-## 1. Environment & Credential Inventory (Phase 0)
+| Run | Canonical / evidence | Verified / probable / unknown open | Eligible / stretch / unknown / ineligible | Screened |
+| --- | --- | --- | --- | --- |
+| Antigravity e5ecab0, repeated independently | 152 / 160 | 53 / 99 / 0 | 27 / 4 / 14 / 107 | no comparable definition |
+| Exploratory, 15 feeds at 15:16:35 UTC | 228 / 228 | 80 / 140 / 8 | 36 / 18 / 35 / 139 | 41 |
+| Final defaults, 11 feeds at 15:23:26 UTC | 213 / 213 | 86 / 118 / 9 | 34 / 18 / 44 / 117 | 43 |
 
-| Item | Observed Status | Decision |
-|---|---|---|
-| OS / Shell | Windows 11 (Build 26100), PowerShell 5.1 | Provide Windows-native PowerShell commands alongside POSIX/Docker commands |
-| Python | 3.12 (`C:\Users\shahn\AppData\Local\Python\pythoncore-3.12-64\python.exe`) and 3.14.6 | Pin `.venv` to Python 3.12 for maximum wheel stability |
-| Node.js / npm | Node `v24.21.0`, npm `11.19.0` | React 19 + TypeScript + Vite frontend |
-| PostgreSQL | Local `postgresql-x64-18` service running; `psql 18.4` | Default zero-setup SQLite (`./data/careeros.db`) with full SQLAlchemy/Alembic compatibility for PostgreSQL via `CAREEROS_DATABASE_URL` |
-| Docker | Not installed in CLI | Include `Dockerfile` + `docker-compose.yml` for optional hosted/container deployment |
-| Paid Job / LLM API Keys | None configured (`OPENAI_API_KEY`, `GEMINI_API_KEY`, `EXA_API_KEY`, `BRAVE_API_KEY`, `THEIRSTACK_API_KEY`, `JSEARCH_API_KEY`, `ADZUNA_*` all unset) | Run zero-cost live public APIs + deterministic local matching/drafting by default; keep keyed adapters cleanly isolated and disabled unless keys are provided |
+The independent repeat reproduced the reported baseline counts. Default discovery returned 61 more canonical rows (+40.1%), 33 more direct-feed confirmations and 21 more eligible or stretch assessments. These differences include feed changes, different ranking and deduplication rules, and changing inventory. They are not a controlled estimate of additional hires or unique employers. The final unknown eligibility share was 44/213 (20.7%), up from 14/152 (9.2%). Missing details and unresolved country, timezone and sponsorship questions stay visible. The original 18/20 relevance claim lacks individual labels.
 
----
+### Protocol
 
-## 2. Candidate Open-Source Repositories Audit
+From the project root, with the project environment installed, run `.\.venv\Scripts\python.exe scripts/run_provider_benchmark.py --active-only`. Without that option the benchmark explicitly includes the four optional free feeds. Each invocation starts an empty temporary SQLite database, seeds a synthetic profile, removes its sample vacancies and runs discovery and matching. Keep raw output in private storage. It contains untrusted excerpts and source URLs. Avoid repeated broad runs within provider cooldowns. Limits are scoped to that isolated database.
 
-| Candidate Repo | Stars / Last Push (Observed) | License | Primary Language | Audit Findings & Reuse Decision |
-|---|---|---|---|---|
-| `ever-co/jobs` (`ever-co/ever-jobs`) | 144 / `2026-12-14` | MIT | TypeScript (NestJS) | **Architecture reference only.** Inspection of `/packages` via GitHub Contents API showed 5 top-level packages rather than 160 ready-to-import Python connectors; TypeScript/NestJS stack does not fit a single Python monolith without adding Node backend runtime overhead. Adopt its modular `source-*` adapter boundary pattern in Python. |
-| `strelov1/freehire` (`freehire.me`) | 4,015 / `2026-12-15` | MIT | Go | **LIVE API INTEGRATED (Primary India + Global Aggregator).** Exposes free unauthenticated JSON API `https://freehire.me/api/v1/jobs/search` (`10.36M+` indexed direct career/ATS postings; `123,789` India "Data Scientist" results, `86,093` India "AI Engineer" results observed live). Note: `/api/v1/jobs` ignores query filters (`ignored_params`), whereas `/api/v1/jobs/search?q=...&countries=in` actively filters! Store `url` and `apply_url` safely, and check redirects rather than assuming direct employer link. |
-| `Himalayas-App/remote-jobs-api` | 3 / `2026-12-11` | `NOASSERTION` (public JSON API) | TypeScript | **LIVE API INTEGRATED (Remote & Eligibility-Rich).** HTTP 200 live (`124,879` total jobs). Both `/jobs/api` and `/jobs/api/search?q=...` work without keys. Provides explicit `locationRestrictions` and `timezoneRestrictions`, ideal for distinguishing India-eligible remote vs restricted remote. |
-| `zzn199216/worldrole-mcp` | 13 / `2026-10-30` | MIT | Python | **Pattern reference (MCP & visa-sponsorship tagging).** Useful design for categorizing visa/relocation vs remote eligibility; CareerOS implements native Tier-9 relocation tagging and MCP/HTTP tool endpoints directly. |
-| `speedyapply/JobSpy` | 5,055 / `2026-11-20` | MIT | Python | **REJECTED FOR AUTOMATIC DEFAULT USE (Compliance & Anti-Bot Risk).** Scrapes LinkedIn, Indeed, Glassdoor, ZipRecruiter, Naukri via reverse-engineered endpoints that trigger HTTP 429/Cloudflare blocks and violate platform Terms of Service. Excluded to obey the "no unsupported scraping / no anti-bot evasion" requirement. |
-| `exa-labs/exa-mcp-server` | 5,335 / `2026-12-13` | MIT | TypeScript | **OPTIONAL KEYED ADAPTER (Disabled by default).** Exa offers `$10`/mo starter free credits without a credit card (~2,500 lite searches/mo), but requires an API key (`EXA_API_KEY`). Adapter stubbed behind explicit key + budget gate. |
-| `assafelovic/gpt-researcher` | 31,184 / `2026-11-28` | Apache-2.0 | Python | **Pattern reference only.** Heavy multi-LLM autonomous research pipeline; redundant if run as a separate orchestrator. Borrow structured source-evidence tracking pattern for Worker 6 (deep research). |
-| `bytedance/deer-flow` | 86,486 / `2026-12-15` | MIT | Python | **Pattern reference only.** General SuperAgent harness; would introduce redundant orchestration complexity. |
-| `career-ops-hq/career-ops` | 88,672 / `2026-12-15` | MIT | JavaScript | **Pattern reference.** Scoring rubrics and ATS CV/cover-letter generation patterns. |
-| `agentfirsthq/jobsearchos` | 4 / `2026-12-09` | MIT | Python | **Pattern reference.** Hard-filter before rubric scoring, local SQLite CRM pipeline, and MCP-parity endpoints. |
-| `applypack/applypack` | 40 / `2026-12-14` | MIT | TypeScript | **Pattern reference.** Truthful resume keyword gap inspection & no-fabrication cover letter guardrails. |
-| `DaKheera47/job-ops` | 4,306 / `2026-12-02` | `NOASSERTION` | TypeScript | **Pattern reference.** Pipeline state tracking. |
-| `nturl/openapply` | 10 / `2026-12-14` | MIT | TypeScript | **Pattern reference.** Truth-guard warnings and visible human-approved browser pre-fill design. |
-| `Orbitumaiopensource/Orbitapply` | 1 / `2026-07-14` | `NOASSERTION` | JavaScript | **Skipped.** Stale/low-adoption relative to OpenApply/Relay. |
-| `getyak/apply-agent` (Relay) | 2 / `2026-12-14` | MIT | TypeScript | **Pattern reference.** Evidence-backed job search and human control over facts. |
-| `ravinpandey/jobpilot-agent` | 0 / `2026-06-17` | MIT | Python | **Pattern reference.** FastAPI + SQLAlchemy profile feedback loop. |
-| `Vectormike/findmeajob` | 3 / `2026-11-11` | MIT | Python | **Pattern reference.** End-to-end case tracking. |
-| `Ayege/job-hunt-agents` | 5 / `2026-12-10` | Apache-2.0 | Python | **Security reference.** OWASP LLM/Agentic Top 10 threat mapping, URL verification before scoring, visa/relocation filtering. |
+- Five target roles were Data Scientist, Data Analyst, ML Engineer, AI Engineer and Generative AI / LLM / RAG Engineer. The final term is simplified for search. The same synthetic candidate has six confirmed employment months, India authorization and a separate project and internship.
+- Search all nine tiers. India and worldwide Freehire use geographic facets. JobsForce uses a recency window. Himalayas uses the India filter. Employer boards, public feeds and hiring threads have different server-side filters and pagination. Apply the common local ranking and cap at 25 records and 10 outbound requests per adapter. Defaults for an interactive dashboard run use a smaller page budget. Requests include details, redirects and retries. No authenticated queries, pay-per-use actions or résumé uploads to providers.
+- A screened row is eligible or potentially eligible, in a recognized title family, probable or verified open and posted within 0–30 days or undated. This proxy includes stretch matches. A remote signal counts only India or explicit international availability including India. Geographic coverage ignores other eligibility checks. Junior counts a known minimum of at most two years, including explicit internship/fresher signals. The original measure counted missing experience. Direct verification means observed in a current employer job-board response. A future closing date, aggregate, URL or HTTP status alone cannot verify a role.
+- The final run ended at 15:24:07 UTC, elapsed 41.27 seconds. All 11 adapters succeeded, 52 requests, zero reported rate-limit or adapter failures, USD 0 provider fees. The broader run saw 14 successes and one partial Ashby timeout. Single runs cannot establish an uptime percentage. Missing salary affected 174/213 (81.7%). All rows had provider dates. 111 were 0–7 days old and 51 were 8–30 days old. A new feed observation may represent a repost.
+- Apparent duplicate rate was 5% at baseline and 0% on the final sample. The latter means no merges among the selected rows. It cannot exclude syndication, anonymous employer duplicates or multiple location variants. Exact shared requisition, URL, conflicting locations and repeat shortlists are covered separately in tests.
+- Local API cost per screened row was USD 0 for every nonzero yield. It is undefined for zero-yield feeds. Compute, connectivity and time reviewing applications are excluded. No conversion estimate is available.
 
----
+### Final provider measurements
 
-## 3. Live Discovery Sources & ATS Feeds Audit
+Each field is a count except time in milliseconds and tier breakdown. India excludes international remote. Remote includes both India and explicitly eligible international remote. Exclusive counts screened jobs with a single observed provider. Tier cells show tier number × screened rows.
 
-### A. Active Free / Permitted Live Sources (Zero Cost, No Keys Required)
+| Adapter | Calls | Unique | Screened | Exclusive | India | Remote | Junior | Verified | 0–7d | 8–30d | No pay | ms | Tiers |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| freehire | 5 | 25 | 13 | 13 | 25 | 1 | 6 | 0 | 25 | 0 | 25 | 37015 | 1×1, 3×2, 4×4, 6×3, 7×1, 8×2 |
+| himalayas | 5 | 25 | 1 | 1 | 10 | 12 | 4 | 0 | 9 | 16 | 11 | 3544 | 1×1 |
+| weworkremotely | 1 | 2 | 0 | 0 | 0 | 2 | 0 | 0 | 1 | 0 | 2 | 958 | — |
+| arbeitnow | 1 | 16 | 1 | 1 | 0 | 0 | 1 | 0 | 16 | 0 | 16 | 2203 | 9×1 |
+| greenhouse_direct | 10 | 25 | 2 | 2 | 6 | 0 | 0 | 25 | 8 | 9 | 25 | 22098 | 3×1, 6×1 |
+| lever_direct | 4 | 25 | 2 | 2 | 15 | 0 | 6 | 25 | 3 | 2 | 25 | 23130 | 6×2 |
+| ashby_direct | 4 | 25 | 0 | 0 | 8 | 0 | 6 | 25 | 4 | 3 | 25 | 3795 | — |
+| smartrecruiters_direct | 10 | 11 | 1 | 1 | 11 | 0 | 1 | 11 | 5 | 2 | 11 | 3721 | 8×1 |
+| hn_hiring | 2 | 9 | 0 | 0 | 0 | 2 | 1 | 0 | 4 | 5 | 9 | 3060 | — |
+| freehire_remote | 5 | 25 | 1 | 1 | 0 | 14 | 1 | 0 | 23 | 2 | 25 | 24493 | 2×1 |
+| jobsforce_india | 5 | 25 | 22 | 22 | 25 | 11 | 17 | 0 | 13 | 12 | 0 | 2819 | 1×9, 3×1, 5×1, 8×11 |
 
-| Source Key | Endpoint Verified Live | HTTP / Latency Observed | India & AI/DS Coverage | Terms & Guardrails |
-|---|---|---|---|---|
-| `freehire` | `https://freehire.me/api/v1/jobs/search` | HTTP 200 | **High** (`123k+` India Data Scientist, `86k+` India AI Engineer across `hirist`, `jibe`, direct career pages) | Public REST API (`strelov1/freehire`). Respect rate limits; preserve original source attribution and inspect redirect URLs safely. |
-| `himalayas` | `https://himalayas.app/jobs/api/search` & `/jobs/api` | HTTP 200 (322ms) | **High for Remote** (`124,879` total; explicit `locationRestrictions` & `timezoneRestrictions`) | Public JSON API. Filter/classify `locationRestrictions` explicitly so country-restricted roles are never mislabeled India-eligible. |
-| `remotive` | `https://remotive.com/api/remote-jobs` | HTTP 200 (274ms) | **Medium** (Remote tech/data roles; `candidate_required_location`) | **Strict Terms:** Must link back to Remotive URL, cite Remotive as source, do NOT republish to third-party boards, limit polling (`<= 4x/day`, never `> 2 req/min`). Enforced via adapter rate/cache policy. |
-| `jobicy` | `https://jobicy.com/api/v2/remote-jobs` | HTTP 200 (1416ms) | **Medium** (Remote; note `geo=india` returns broader APAC/Europe items — verify `jobGeo` explicitly!) | Must credit Jobicy and link redirect to original URL. |
-| `remoteok` | `https://remoteok.com/api` | HTTP 200 (4353ms) | **Medium** (Global remote tech/AI; `location` field) | Must link back with follow & credit Remote OK; do NOT use Remote OK logo. |
-| `workingnomads` | `https://www.workingnomads.com/api/exposed_jobs/` | HTTP 200 (2098ms) | **Low-Medium** (Remote curated tech/data) | Cache responses; keep attribution link. |
-| `arbeitnow` | `https://www.arbeitnow.com/api/job-board-api` | HTTP 200 (717ms) | **Low for India; Good for Tier 9 EU Relocation/Visa** (`visa_sponsorship` & remote fields) | Public JSON feed; tag Tier 9 unless India-remote confirmed. |
-| `weworkremotely` | `https://weworkremotely.com/remote-jobs.rss` | HTTP 200 (671ms) | **Medium** (Remote programming/data RSS) | Parse safely with `defusedxml` (XXE protection). |
-| `hn_hiring` | `https://hn.algolia.com/api/v1/search_by_date` | HTTP 200 (708ms) | **Medium** (Startup/AI/LLM engineering threads) | Public Algolia HN API; parse thread comments into structured candidates with `unknown` eligibility unless explicitly stated. |
-| `greenhouse_direct` | `https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true` | HTTP 200 (701ms) | **High** — verified live: `groww` (9 India), `databricks` (791 / 118 India+Remote), `stripe` (736 / 165 India+Remote), `anthropic` (718 / 70 India+Remote), `coinbase` (229), `cloudflare` (556), `mongodb` (447), `gitlab` (232), `scaleai` (165), `airtable` (11). (Note `razorpay`, `postman`, `phonepe`, `swiggy`, `zepto` returned 404 on Greenhouse). | Official public Job Board JSON API; **listing access does NOT grant automated submission permission**. |
-| `lever_direct` | `https://api.lever.co/v0/postings/{slug}?mode=json` | HTTP 200 | **High** — verified live: `meesho` (63 / 62 India), `cred` (8 / 7 India), `paytm` (191 India), `palantir` (310). | Official public Postings JSON API. |
-| `ashby_direct` | `https://api.ashbyhq.com/posting-api/job-board/{slug}` | HTTP 200 | **High for AI startups** — verified live: `sarvam` (45 India AI!), `elevenlabs` (90 / 21 India+Remote), `perplexity` (147), `openai` (907), `cohere` (117), `linear` (31). | Official public Ashby posting JSON API. |
-| `smartrecruiters_direct` | `https://api.smartrecruiters.com/v1/companies/{slug}/postings?country=in` | HTTP 200 (430ms) | **High enterprise India** — verified live: `BoschGroup` (`690` India postings), `NielsenIQ` (live India postings). | Official public Posting API with native `country=in` query filter! |
+Screened totals by priority were 11 remote India, 1 international remote, 4 Mumbai metro, 4 Pune, 1 Hyderabad, 6 Bangalore, 1 Delhi NCR, 14 elsewhere in India and 1 relocation. International and Delhi NCR results remain thin. JobsForce produced 22 of the 43. Many are anonymous recruiting clients with similar city-specific internship summaries. Verify each employer and avoid fees. An agency row does not establish a unique named vacancy.
 
-### B. Optional Keyed / Paid Providers (Implemented as Gated Adapters, Disabled Without Keys)
+### Provider selection
 
-| Source Key | Status | Pricing / Free Tier Notes | Blocker / Requirement |
-|---|---|---|---|
-| `adzuna` | Disabled until keyed | Free personal/eval `ADZUNA_APP_ID` + `ADZUNA_APP_KEY`, supports `country=in` | User must register free Adzuna developer key (no card required) |
-| `exa` | Disabled until keyed | Starter: `$10`/mo free credits (no card required); ~$4/1k lite searches | User must add `EXA_API_KEY` |
-| `brave_search` | Disabled until keyed | `$5`/mo promotional credits, **requires credit card at sign-up** | User must supply `BRAVE_SEARCH_API_KEY` |
-| `jsearch` | Disabled until keyed | RapidAPI free trial ~200 req/mo; paid plans above | User must supply `JSEARCH_API_KEY` |
-| `theirstack` | Disabled until keyed | Paid credit model (`$19`/mo for 1,500 credits+) | User must supply `THEIRSTACK_API_KEY` |
-| `hirebase` | Disabled until keyed | Enterprise/Apify API agreement | Deferred unless user provides key |
+| Evidence and authorized interface | Decision |
+| --- | --- |
+| [Freehire API](https://freehire.me/docs/api) and [repository](https://github.com/strelov1/freehire) | Keep separate India and remote/global queries under a common rate ledger. A generic remote search screened zero on the broad run. The global facet improved specificity. No verified basis for treating 486 advertised upstream sources as independent accessible feeds. |
+| [JobsForce India](https://jobsforceindia.com/developers) | Added public regional, fresher and internship API. Preserve agency attribution, per-month pay units and posting links. Show confidential clients as such. |
+| [Himalayas](https://himalayas.app/docs/remote-jobs-api) | Keep for country and timezone evidence. Queries can return roles with no explicit country evidence. |
+| [Greenhouse](https://docs.greenhouse.io/job-board.html), [Lever](https://github.com/lever/postings-api), [Ashby](https://developers.ashbyhq.com/docs/public-job-posting-api), [SmartRecruiters](https://developers.smartrecruiters.com/docs/posting-api) | Keep public GET-only boards. Resolve up to eight SmartRecruiters details per pass. No internal postings, ATS write, employer credentials or form automation. Ashby adds startup visibility and current verification, even though it contributed zero screened matches in this sample. |
+| [HN Algolia](https://hn.algolia.com/api), [Arbeitnow](https://www.arbeitnow.com/blog/job-board-api), [We Work Remotely RSS](https://weworkremotely.com/remote-job-rss-feed) | Keep hiring signals, European relocation leads and limited complementary RSS coverage. HN comments stay unknown. WWR returned two rows with zero screened in each final comparison. Reassess after a week. |
+| [Remotive](https://github.com/remotive-com/remote-jobs-api), [Jobicy](https://jobicy.com/jobs-rss-feed), [Remote OK](https://remoteok.com/api), [Working Nomads](https://www.workingnomads.com/api/exposed_jobs/) | Default off on new registries. Broad comparison returned respectively 0, 15, 0 and 7 canonical rows, zero screened for all four. Existing choices persist. Preserve attribution, check terms before enabling or republishing, observe cooldowns. |
+| [Ever Jobs](https://github.com/ever-co/jobs) and [JobSpy](https://github.com/speedyapply/JobSpy) | Reference implementations only. Ever's 160+ claim mixes implementations and access requirements. JobSpy includes scraping of restricted boards. No blanket authorization or defensible incremental India count. No clone, runtime service or live benchmark. |
+| [Exa](https://exa.ai/pricing), [Brave Search](https://brave.com/search/api/), [TheirStack](https://theirstack.com/en/pricing), [JSearch](https://www.openwebninja.com/api/jsearch), [Adzuna](https://developer.adzuna.com/overview), [Hirebase](https://www.hirebase.org/) | Potential deep-web, employer and international coverage. API key or account required. Exa advertises search from USD 4 per 1,000 requests. Brave uses credits. TheirStack charges by credits and returned data. Plan limits and resale terms require account-specific review. No paid tests, no comparative yield assigned. Runtime keyed entries remain disabled even with keys. |
+| [WorldRole](https://github.com/zzn199216/worldrole-mcp), [Google](https://developers.google.com/custom-search/v1/overview), [Workable](https://workable.readme.io/reference/jobs), Workday | No extra tool server or account. Google Custom Search is closed to new customers. Workable's account API requires scope. No tenant-specific Workday permission verified. Use authorized links and pasted text. |
+| Naukri, LinkedIn, Indeed, Foundit, Instahyre, Cutshort, Hirist, Internshala, Unstop, Shine, Wellfound, regional and campus portals | Manual watch list. Imported postings carry user evidence only. No assumption of direct access from a third-party index. |
 
-### C. Restricted Indian Portals (Disabled / Attribution-Aware)
+### Manual validation
 
-| Portal | Status | Reason |
-|---|---|---|
-| Naukri, LinkedIn, Indeed, Foundit, Instahyre, Cutshort, Internshala, Unstop, Shine | **Direct scraping disabled by policy** | No free open official search API; active anti-bot protections (Cloudflare/Akamai/login walls) and ToS restrictions against automated scraping. **Workaround:** `freehire` already surfaces legitimate aggregated listings from boards like `hirist` and company ATS career sites, plus users can manually paste a job URL/JD into CareerOS AI to evaluate, tailor materials, and track applications! |
+The reviewer used role, summary, source, place, stated minimum and dates in the final saved sample. This is an engineering triage exercise with one reviewer. It does not verify private employer requirements. The new default Target roles filter was replayed on the same 213 records using `is_target_role` and the recorded titles. 175 remained, including 28 eligible and 18 stretch rows. The API filter was exercised separately against seeded DB records. The broad result had an unrelated creative survey and firmware training in its first 20. Those no longer appear in the focused list.
 
----
+A positive junior label requires a relevant role, India-compatible signal and explicit junior, intern, graduate or fresher evidence consistent with six months. A gap indicates a higher minimum or a clearly advanced task. Unclear means the excerpt does not resolve seniority. Scores did not decide the labels.
 
-## 4. Python Dependency & License Audit
+| Rank | Location / role | System | Junior label and basis |
+| ---: | --- | --- | --- |
+| 1 | Agra / Data Analyst Intern | eligible | Yes · internship, 0–1 year |
+| 2 | Guwahati / Junior Data Scientist | eligible | Yes · junior internship, up to two years |
+| 3 | Bhubaneswar / Junior Data Analyst | eligible | Yes · junior, up to two years |
+| 4 | Ajmer / Junior Data Analyst | eligible | Yes · remote intern, freshers |
+| 5 | Moradabad / Data Analyst Intern | eligible | Yes · internship, 0–1 year |
+| 6 | Pune / Data Analyst Intern | eligible | Yes · internship, recent graduates |
+| 7 | Delhi / NCR / Business Analyst- Intern | eligible | Yes · fresher MIS and variance analysis |
+| 8 | Kalyan-Dombivli / Data Analyst Intern | eligible | Yes · students or recent graduates |
+| 9 | Mangaluru / Data Scientist | stretch | Gap · 2–4 years |
+| 10 | Bhopal / Healthcare Data Analyst | stretch | Gap · 2–5 years, Bhopal remote |
+| 11 | Remote (India) / Blockchain Reference Data Analyst | stretch | Gap · two-year minimum |
+| 12 | Worldwide / Data Analyst – Offsite Search Optimization | eligible | Unclear · SEO analytics, no junior evidence |
+| 13 | Remote / AI Trainer (ML Engineering) | eligible | Gap · prior ML training or model evaluation expected |
+| 14 | Mumbai / Evergreen - AI Engineer, AI FDE | eligible | Unclear · evergreen customer-facing engineering, check level |
+| 15 | Mumbai / Data Analyst Intern | eligible | Yes · internship, 0–1 year |
+| 16 | Mumbai / Data Analyst | stretch | Gap · typically 2–5 years |
+| 17 | Mumbai / Business Analyst | stretch | Gap · 2–3 years |
+| 18 | Indore; Hyderabad; Pune; MP / AI/ML Engineer - Generative AI | eligible | Unclear · Azure engineering and deployments |
+| 19 | Noida; Pune; Bengaluru / Data Scientist | eligible | Unclear · mentorship mentioned, check seniority |
+| 20 | Hyderabad; Pune; Bengaluru / Hiring MLOps Engineer | eligible | Unclear · serverless and CI/CD experience |
 
-All core dependencies selected for `.venv` use permissive open-source licenses (`MIT`, `BSD`, `BSD-3-Clause`, `Apache-2.0`, `PSF`):
-- Web/API: `fastapi` (MIT), `uvicorn` (BSD-3-Clause), `pydantic` (MIT), `httpx` (BSD-3-Clause)
-- Database & Migrations: `sqlalchemy` (MIT), `alembic` (MIT)
-- Document Parsing & ATS Export: `pypdf` (BSD-3-Clause), `pdfplumber` (MIT), `python-docx` (MIT), `reportlab` (BSD) — *intentionally avoided PyMuPDF (`fitz`) due to AGPL licensing*
-- Security & Safe Parsing: `cryptography` (Apache-2.0/BSD), `defusedxml` (PSF), `beautifulsoup4` (MIT)
-- Scheduling & Numeric Vector Matching: `apscheduler` (MIT), `numpy` (BSD-3-Clause)
-- Vulnerability Check (`pip-audit`): Upgraded `fastapi==0.168.1`, `cryptography==51.0.1`, `pypdf==7.4.0`, `pdfplumber==0.11.11`, `python-multipart==0.0.34`, `python-dotenv==1.2.4`, `pytest==9.2.0` -> **`No known vulnerabilities found`**.
+Explicit junior relevance was **8/10 and 9/20**. Five further roles require seniority verification and six have a gap. All five numeric two-year gaps were labeled stretch. Among the 15 predicted eligible rows, nine have direct junior support, one appears overlevel and five are unresolved. Conditional precision on the ten adjudicable eligible rows is 9/10. Counting all unresolved rows as unsupported gives 9/15. Employer-confirmed eligibility precision is unavailable. The older 18/20 used an unspecified, broader definition.
 
----
+Additional tier checks found a Hyderabad junior listing with an upper bound, a Bangalore AI consulting role with the same requisition text as a Mumbai posting, a Gurugram 0–1 year on-site AI job, a Ranchi internship and a Paris AI scientist vacancy. The Paris role requires independent visa and seniority checks. Multiple location variants can survive deduplication even when they share a hiring process. Confirm the original employer link before recording any submission.
 
-## 5. Phase 7 Empirical Live Provider Benchmark (`2026-12-15`)
+### Maintaining the registry
 
-Executed `scripts/run_provider_benchmark.py` with identical target roles (`Data Scientist`, `Data Analyst`, `ML Engineer`, `AI Engineer`, `Generative AI`), synthetic 6-month India profile fixture, `max_per_source=25`, and `$0.00` spend cap:
-
-| Source Key | Status | Fetched | Unique New | Dupes | India / Eligible Geo | Junior-Friendly (<=2y or Unspec.) | Missing Salary | Missing Date | Latency (ms) | Cost (USD) |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `freehire` | `success` | 25 | 24 | 1 | 25 | 21 | 25 | 0 | 1,353 | $0.00 |
-| `himalayas` | `success` | 25 | 25 | 0 | 1 | 15 | 18 | 0 | 215 | $0.00 |
-| `remotive` | `success` | 1 | 1 | 0 | 1 | 0 | 1 | 0 | 307 | $0.00 |
-| `jobicy` | `success` | 25 | 25 | 0 | 1 | 6 | 25 | 0 | 1,979 | $0.00 |
-| `remoteok` | `success` | 2 | 2 | 0 | 0 | 1 | 2 | 0 | 6,823 | $0.00 |
-| `workingnomads` | `success` | 6 | 6 | 0 | 0 | 3 | 6 | 0 | 2,357 | $0.00 |
-| `weworkremotely` | `success` | 2 | 2 | 0 | 2 | 0 | 2 | 2 | 368 | $0.00 |
-| `arbeitnow` | `success` | 14 | 14 | 0 | 0 | 6 | 14 | 0 | 533 | $0.00 |
-| `greenhouse_direct` | `success` | 25 | 18 | 7 | 4 | 7 | 25 | 0 | 8,233 | $0.00 |
-| `lever_direct` | `success` | 14 | 14 | 0 | 12 | 7 | 14 | 0 | 4,849 | $0.00 |
-| `ashby_direct` | `success` | 16 | 16 | 0 | 3 | 4 | 16 | 0 | 696 | $0.00 |
-| `smartrecruiters_direct` | `success` | 5 | 5 | 0 | 5 | 2 | 5 | 0 | 1,156 | $0.00 |
-| `hn_hiring` | `success` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 978 | $0.00 |
-| `adzuna`, `exa`, `brave_search`, `jsearch`, `theirstack` | `blocked_no_credentials` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | $0.00 |
-
-### Aggregate Benchmark Metrics (Observed)
-- **Canonical Vacancies Created:** `152` from `160` source evidence records (`5.0%` deduplication overlap across `freehire` + `greenhouse_direct`)
-- **Verification Split:** `53` `verified_open` (direct ATS feeds) · `99` `probably_open` (public aggregator boards)
-- **Eligibility Breakdown (vs 6-month India profile):** `27` `eligible` · `4` `potentially_eligible` · `14` `unknown` · `107` `ineligible`
-- **Top-20 Recommended Spot-Check (Calibrated Run):**
-  - Exact Tier progression observed: Tier 2 Worldwide Remote (`Supabase` FinOps Data Engineer) -> Tier 3 Mumbai (`Protiviti`, `Pharmanovia`, `TruNativ`) -> Tier 4 Pune (`Flexi Careers`, `NielsenIQ`) -> Tier 5 Hyderabad (`DAZN`, `Bell Techlogix`) -> Tier 6 Bengaluru (`Databricks` AI Engineer, `Shuru`, `potpie ai`, `Zorba`, `Meesho`, `CRED`, `Snabbit`).
-  - Spot-check precision: `18 / 20` (`90%`) genuinely appropriate early/mid Data/AI/ML roles; `2 / 20` (`Data Scientist III` and `AM/M - Risk Analytics` at Meesho) surfaced because level-suffix Roman numerals (`III`) and shorthand (`AM/M`) were not yet mapped to senior level floors — documented as a clear next calibration improvement.
-- **Total Run Cost:** **$0.00** (all 13 free sources operational; paid/keyed providers visibly marked `blocked_no_credentials`).
-
+Use Sources & Discovery to add a public tenant URL or review an automatically proposed board. Only the four supported host families can produce an executable watch. Board approval is bound to the source and canonical tenant URL. Requests go to the platform's fixed public API, with the parent adapter's health and rate limits. Disabling that adapter pauses its watches. Other discovered career domains remain registry records even after review. Adding an entirely new provider requires checking terms, access, retention and cost, implementing the adapter protocol and bounded fetch, registering its metadata and key, testing invalid and partial payloads and comparing incremental yield. Repeat the benchmark periodically with the same fixture and budgets. A zero-yield day alone cannot establish permanent redundancy.

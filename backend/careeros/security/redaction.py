@@ -80,7 +80,9 @@ class SecretRedactingFilter(logging.Filter):
             record.msg = redact_text(record.msg)
         if record.args:
             if isinstance(record.args, tuple):
-                record.args = tuple(redact_text(a) if isinstance(a, str) else a for a in record.args)
+                record.args = tuple(
+                    redact_text(a) if isinstance(a, str) else a for a in record.args
+                )
             elif isinstance(record.args, dict):
                 record.args = redact_structure(record.args)
         return True

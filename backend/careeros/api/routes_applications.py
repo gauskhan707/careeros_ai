@@ -39,7 +39,9 @@ from careeros.db.models import (
 from careeros.security.approval_gate import ApprovalError, decide_approval
 from careeros.services.profile_service import get_or_create_active_profile
 
-router = APIRouter(prefix="/api/applications", tags=["applications"], dependencies=[Depends(verify_api_access)])
+router = APIRouter(
+    prefix="/api/applications", tags=["applications"], dependencies=[Depends(verify_api_access)]
+)
 
 
 class ShortlistIn(BaseModel):
@@ -105,8 +107,18 @@ def list_applications(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for app in apps:
         job = db.get(JobCanonical, app.job_canonical_id)
-        arts = db.query(Artifact).filter(Artifact.application_id == app.id).order_by(Artifact.id.desc()).all()
-        approvals = db.query(Approval).filter(Approval.application_id == app.id).order_by(Approval.id.desc()).all()
+        arts = (
+            db.query(Artifact)
+            .filter(Artifact.application_id == app.id)
+            .order_by(Artifact.id.desc())
+            .all()
+        )
+        approvals = (
+            db.query(Approval)
+            .filter(Approval.application_id == app.id)
+            .order_by(Approval.id.desc())
+            .all()
+        )
         interviews = db.query(Interview).filter(Interview.application_id == app.id).all()
         out.append(
             {
@@ -173,7 +185,9 @@ def shortlist(payload: ShortlistIn, db: Session = Depends(get_db)) -> dict[str, 
         app = shortlist_job(db, payload.job_canonical_id, payload.notes)
         return {"id": app.id, "status": app.status, "job_canonical_id": app.job_canonical_id}
     except ValueError as exc:
-        raise HTTPException(status_code=409 if "tracking" in str(exc) else 404, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=409 if "tracking" in str(exc) else 404, detail=str(exc)
+        ) from exc
 
 
 @router.post("/{app_id}/prepare")
@@ -185,9 +199,13 @@ def prepare(app_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/{app_id}/answers")
-def save_answers(app_id: int, payload: AnswersUpdateIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+def save_answers(
+    app_id: int, payload: AnswersUpdateIn, db: Session = Depends(get_db)
+) -> dict[str, Any]:
     try:
-        app = update_screening_answers(db, app_id, payload.answers, save_to_profile=payload.save_to_profile)
+        app = update_screening_answers(
+            db, app_id, payload.answers, save_to_profile=payload.save_to_profile
+        )
         return {
             "id": app.id,
             "status": app.status,
@@ -205,18 +223,29 @@ def download_artifact(app_id: int, artifact_id: int, db: Session = Depends(get_d
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact not found")
     from careeros.config import get_settings
     import hashlib
+
     path = Path(art.file_path).resolve()
-    if not path.is_relative_to(get_settings().exports_dir.resolve()) or not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest()!=art.sha256:
-        raise HTTPException(409,"Artifact missing or changed")
+    if (
+        not path.is_relative_to(get_settings().exports_dir.resolve())
+        or not path.is_file()
+        or hashlib.sha256(path.read_bytes()).hexdigest() != art.sha256
+    ):
+        raise HTTPException(409, "Artifact missing or changed")
     if not path.exists():
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact file missing on disk")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Artifact file missing on disk"
+        )
     return FileResponse(path=str(path), filename=path.name)
 
 
 @router.post("/{app_id}/approval-request")
-def create_approval(app_id: int, payload: ApprovalRequestIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_approval(
+    app_id: int, payload: ApprovalRequestIn, db: Session = Depends(get_db)
+) -> dict[str, Any]:
     try:
-        ap = request_application_approval(db, app_id=app_id, dry_run=payload.dry_run, ttl_hours=payload.ttl_hours)
+        ap = request_application_approval(
+            db, app_id=app_id, dry_run=payload.dry_run, ttl_hours=payload.ttl_hours
+        )
         return {
             "approval_id": ap.id,
             "status": ap.status,
@@ -230,13 +259,20 @@ def create_approval(app_id: int, payload: ApprovalRequestIn, db: Session = Depen
 
 
 @router.post("/approvals/{approval_id}/decide")
-def decide_app_approval(approval_id: int, payload: ApprovalDecideIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+def decide_app_approval(
+    approval_id: int, payload: ApprovalDecideIn, db: Session = Depends(get_db)
+) -> dict[str, Any]:
     try:
-        record=db.get(Approval,approval_id)
-        if not record or record.action_type not in {"submit_application","send_outreach"}:
+        record = db.get(Approval, approval_id)
+        if not record or record.action_type not in {"submit_application", "send_outreach"}:
             raise ApprovalError("Expected application approval")
-        ap = decide_approval(db, approval_id=approval_id, approve=payload.approve, decision_note=payload.decision_note)
-        if ap.application_id and ap.status == "approved" and ap.action_type=="submit_application":
+        ap = decide_approval(
+            db,
+            approval_id=approval_id,
+            approve=payload.approve,
+            decision_note=payload.decision_note,
+        )
+        if ap.application_id and ap.status == "approved" and ap.action_type == "submit_application":
             app = db.get(Application, ap.application_id)
             if app and app.status == "prepared":
                 app.status = "approved"
@@ -263,9 +299,13 @@ def submit(app_id: int, payload: SubmitIn, db: Session = Depends(get_db)) -> dic
 
 
 @router.patch("/{app_id}/status")
-def change_status(app_id: int, payload: StatusUpdateIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+def change_status(
+    app_id: int, payload: StatusUpdateIn, db: Session = Depends(get_db)
+) -> dict[str, Any]:
     try:
-        app = update_application_status(db, app_id=app_id, new_status=payload.status, note=payload.note)
+        app = update_application_status(
+            db, app_id=app_id, new_status=payload.status, note=payload.note
+        )
         return {"id": app.id, "status": app.status}
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -291,7 +331,12 @@ def list_saved_answers(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
 @router.get("/communications")
 def list_communications(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     profile = get_or_create_active_profile(db)
-    rows = db.query(Communication).filter(Communication.profile_id == profile.id).order_by(Communication.id.desc()).all()
+    rows = (
+        db.query(Communication)
+        .filter(Communication.profile_id == profile.id)
+        .order_by(Communication.id.desc())
+        .all()
+    )
     return [
         {
             "id": c.id,
@@ -322,7 +367,9 @@ def ingest_inbound(payload: InboundCommIn, db: Session = Depends(get_db)) -> dic
 
 
 @router.post("/{app_id}/outreach/approval")
-def outreach_approval(app_id: int, payload: OutreachDraftIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+def outreach_approval(
+    app_id: int, payload: OutreachDraftIn, db: Session = Depends(get_db)
+) -> dict[str, Any]:
     try:
         return request_outreach_approval(
             db,
@@ -336,15 +383,21 @@ def outreach_approval(app_id: int, payload: OutreachDraftIn, db: Session = Depen
 
 
 @router.post("/communications/{comm_id}/send")
-def send_outreach(comm_id: int, approval_id: int, dry_run: bool = True, db: Session = Depends(get_db)) -> dict[str, Any]:
+def send_outreach(
+    comm_id: int, approval_id: int, dry_run: bool = True, db: Session = Depends(get_db)
+) -> dict[str, Any]:
     try:
-        return execute_approved_outreach(db, comm_id=comm_id, approval_id=approval_id, dry_run=dry_run)
+        return execute_approved_outreach(
+            db, comm_id=comm_id, approval_id=approval_id, dry_run=dry_run
+        )
     except ApprovalError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
 
 
 @router.post("/{app_id}/interviews")
-def create_interview(app_id: int, payload: InterviewCreateIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_interview(
+    app_id: int, payload: InterviewCreateIn, db: Session = Depends(get_db)
+) -> dict[str, Any]:
     try:
         iv = schedule_interview_with_prep(
             db,

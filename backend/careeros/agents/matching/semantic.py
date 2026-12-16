@@ -7,12 +7,19 @@ import re
 from collections import Counter
 
 
-
 # Curated role & skill synonym expansion for early-career Data/AI/ML/RAG matching
 _ONTOLOGY_EXPANSIONS: dict[str, tuple[str, ...]] = {
     "genai": ("generative ai", "llm", "rag", "langchain", "langgraph", "prompt", "agentic"),
     "generative": ("genai", "llm", "rag", "transformers"),
-    "llm": ("large language model", "genai", "rag", "openai", "anthropic", "huggingface", "finetuning"),
+    "llm": (
+        "large language model",
+        "genai",
+        "rag",
+        "openai",
+        "anthropic",
+        "huggingface",
+        "finetuning",
+    ),
     "rag": ("retrieval", "vector", "faiss", "pgvector", "qdrant", "chromadb", "embeddings", "llm"),
     "ml": ("machine learning", "scikit-learn", "pytorch", "tensorflow", "xgboost", "modeling"),
     "machine": ("ml", "scikit-learn", "deep learning"),
@@ -51,12 +58,15 @@ def compute_corpus_semantic_scores(profile_text: str, job_texts: list[str]) -> l
         df.update(set(toks))
 
     # Work only on nonzero terms. Dense per-job vocab vectors scale poorly as the feed grows.
-    idf = {term: math.log((1+n_docs)/(1+freq))+1 for term,freq in df.items()}
+    idf = {term: math.log((1 + n_docs) / (1 + freq)) + 1 for term, freq in df.items()}
 
     def normalized(tokens):
-        weights = {t: n*idf[t] for t,n in Counter(tokens).items()}
-        norm = math.sqrt(sum(w*w for w in weights.values())) or 1
-        return {key:value/norm for key,value in weights.items()}
+        weights = {t: n * idf[t] for t, n in Counter(tokens).items()}
+        norm = math.sqrt(sum(w * w for w in weights.values())) or 1
+        return {key: value / norm for key, value in weights.items()}
 
     profile = normalized(docs_tokens[0])
-    return [min(1.0,sum(profile.get(t,0)*w for t,w in normalized(tokens).items())) for tokens in docs_tokens[1:]]
+    return [
+        min(1.0, sum(profile.get(t, 0) * w for t, w in normalized(tokens).items()))
+        for tokens in docs_tokens[1:]
+    ]

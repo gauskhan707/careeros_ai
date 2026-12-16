@@ -4,26 +4,53 @@ import { api } from '../api';
 import type { SystemStatus } from '../types';
 
 interface Props {
-  profile:import("../types").ProfileData|null; onRefresh:()=>Promise<void>;
+  profile: import('../types').ProfileData | null;
+  onRefresh: () => Promise<void>;
   status: SystemStatus | null;
   auditEvents: Array<Record<string, unknown>>;
 }
 
-export const SystemSettings: React.FC<Props> = ({ status, auditEvents,profile,onRefresh }) => {
+export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, onRefresh }) => {
   const [opsMsg, setOpsMsg] = useState('');
   const [opsErr, setOpsErr] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const [scheduler,setScheduler]=useState<Record<string,unknown>>({})
-  React.useEffect(()=>{api.getSchedulerStatus().then(setScheduler).catch(e=>setOpsErr(String(e)))},[profile])
-  const [insights,setInsights]=useState<Record<string,unknown>>({})
-  React.useEffect(()=>{api.getWeeklyInsights().then(setInsights).catch(e=>setOpsErr(String(e)))},[profile])
-  const clockTime=(cron:string|undefined)=>{const parts=(cron||'0 6').split(' ');return parts[1].padStart(2,'0')+':'+parts[0].padStart(2,'0')}
-  const toggle=async(enabled:boolean,notifications:boolean,schedule:Record<string,string>={})=>{
-    setBusy(true)
-    setOpsErr('');setOpsMsg('')
-    try{await api.configureScheduler(enabled,notifications,schedule);await onRefresh();setOpsMsg('Automation settings saved.')}catch(e){setOpsErr(String(e))}finally{setBusy(false)}
-  }
+  const [scheduler, setScheduler] = useState<Record<string, unknown>>({});
+  React.useEffect(() => {
+    api
+      .getSchedulerStatus()
+      .then(setScheduler)
+      .catch((e) => setOpsErr(String(e)));
+  }, [profile]);
+  const [insights, setInsights] = useState<Record<string, unknown>>({});
+  React.useEffect(() => {
+    api
+      .getWeeklyInsights()
+      .then(setInsights)
+      .catch((e) => setOpsErr(String(e)));
+  }, [profile]);
+  const clockTime = (cron: string | undefined) => {
+    const parts = (cron || '0 6').split(' ');
+    return parts[1].padStart(2, '0') + ':' + parts[0].padStart(2, '0');
+  };
+  const toggle = async (
+    enabled: boolean,
+    notifications: boolean,
+    schedule: Record<string, string> = {},
+  ) => {
+    setBusy(true);
+    setOpsErr('');
+    setOpsMsg('');
+    try {
+      await api.configureScheduler(enabled, notifications, schedule);
+      await onRefresh();
+      setOpsMsg('Automation settings saved.');
+    } catch (e) {
+      setOpsErr(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   if (!status) {
     return <div className="card">Loading system settings...</div>;
   }
@@ -50,13 +77,23 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents,profile,on
 
   const handleRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !window.confirm('Replace profile facts and answers with this snapshot? You will need to confirm the restored facts.')) return;
+    if (
+      !file ||
+      !window.confirm(
+        'Replace profile facts and answers with this snapshot? You will need to confirm the restored facts.',
+      )
+    )
+      return;
     setBusy(true);
     setOpsErr('');
     try {
-      const res = file.name.toLowerCase().endsWith('.zip') ? await api.restoreEncrypted(file) : await api.restoreBackup(JSON.parse(await file.text()))
-      await onRefresh()
-      setOpsMsg(`Restored profile #${String(res.profile_id)} (${String(res.evidence_count)} evidence entries).`);
+      const res = file.name.toLowerCase().endsWith('.zip')
+        ? await api.restoreEncrypted(file)
+        : await api.restoreBackup(JSON.parse(await file.text()));
+      await onRefresh();
+      setOpsMsg(
+        `Restored profile #${String(res.profile_id)} (${String(res.evidence_count)} evidence entries).`,
+      );
     } catch (err) {
       setOpsErr(err instanceof Error ? err.message : 'Invalid backup JSON file');
     } finally {
@@ -68,8 +105,13 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents,profile,on
     setBusy(true);
     setOpsErr('');
     try {
-      const res = await api.runDailyWindow(); await onRefresh();
-      setOpsMsg(res.briefing_id?'Daily briefing #'+String(res.briefing_id)+' · '+String(res.briefing_status):'Daily run · '+String(res.briefing_status));
+      const res = await api.runDailyWindow();
+      await onRefresh();
+      setOpsMsg(
+        res.briefing_id
+          ? 'Daily briefing #' + String(res.briefing_id) + ' · ' + String(res.briefing_status)
+          : 'Daily run · ' + String(res.briefing_status),
+      );
     } catch (err) {
       setOpsErr(err instanceof Error ? err.message : 'Daily window trigger failed');
     } finally {
@@ -79,8 +121,16 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents,profile,on
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      {opsErr && <div className="banner banner-error" role="alert">{opsErr}</div>}
-      {opsMsg && <div className="banner banner-info" role="status">{opsMsg}</div>}
+      {opsErr && (
+        <div className="banner banner-error" role="alert">
+          {opsErr}
+        </div>
+      )}
+      {opsMsg && (
+        <div className="banner banner-info" role="status">
+          {opsMsg}
+        </div>
+      )}
 
       <section className="card">
         <div className="card-header">
@@ -109,45 +159,138 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents,profile,on
         <div className="card-header">
           <div>
             <h3 className="card-title">
-              <CalendarClock size={16} style={{ verticalAlign: 'middle' }} /> Daily IST Automation & Backup / Restore
+              <CalendarClock size={16} style={{ verticalAlign: 'middle' }} /> Daily IST Automation &
+              Backup / Restore
             </h3>
             <p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-              Briefings are prepared on completion and checked at the selected time. Local automation runs only while your PC is awake and CareerOS is running.
+              Briefings are prepared on completion and checked at the selected time. Local automation
+              runs only while your PC is awake and CareerOS is running.
             </p>
           </div>
         </div>
         <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-          <form className="actions" style={{width:'100%'}} onSubmit={e=>{e.preventDefault();void toggle(Boolean(scheduler.scheduler_running),!!profile?.preferences.notifications_enabled,Object.fromEntries(new FormData(e.currentTarget)) as Record<string,string>)}}>
-            <label className="field">Discovery (IST)<input name="discovery" type="time" required defaultValue={clockTime(profile?.preferences.cron_discovery)}/></label>
-            <label className="field">Briefing check (IST)<input name="briefing" type="time" required defaultValue={clockTime(profile?.preferences.cron_briefing)}/></label>
-            <label className="field">Missed search<select name="missed" defaultValue={profile?.preferences.missed_run_policy}><option value="run_once_on_startup">Catch up once on startup</option><option value="skip_until_next_window">Wait until the next day</option></select></label>
-            <button className="btn" disabled={busy}>Save schedule</button>
+          <form
+            className="actions"
+            style={{ width: '100%' }}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void toggle(
+                Boolean(scheduler.scheduler_running),
+                !!profile?.preferences.notifications_enabled,
+                Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>,
+              );
+            }}
+          >
+            <label className="field">
+              Discovery (IST)
+              <input
+                name="discovery"
+                type="time"
+                required
+                defaultValue={clockTime(profile?.preferences.cron_discovery)}
+              />
+            </label>
+            <label className="field">
+              Briefing check (IST)
+              <input
+                name="briefing"
+                type="time"
+                required
+                defaultValue={clockTime(profile?.preferences.cron_briefing)}
+              />
+            </label>
+            <label className="field">
+              Missed search
+              <select name="missed" defaultValue={profile?.preferences.missed_run_policy}>
+                <option value="run_once_on_startup">Catch up once on startup</option>
+                <option value="skip_until_next_window">Wait until the next day</option>
+              </select>
+            </label>
+            <button className="btn" disabled={busy}>
+              Save schedule
+            </button>
           </form>
-          <label className="check"><input type="checkbox" checked={Boolean(scheduler.scheduler_running)} disabled={busy} onChange={e=>void toggle(e.target.checked,!!profile?.preferences.notifications_enabled)}/>Daily schedule</label>
-          <label className="check"><input type="checkbox" checked={!!profile?.preferences.notifications_enabled} disabled={busy} onChange={e=>void toggle(Boolean(scheduler.scheduler_running),e.target.checked)}/>In-app alerts</label>
-          <small>{scheduler.next_run_time?'Next discovery · '+String(scheduler.next_run_time):'Schedule stopped'}</small>
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void handleRunDailyWindow()}>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={Boolean(scheduler.scheduler_running)}
+              disabled={busy}
+              onChange={(e) =>
+                void toggle(e.target.checked, !!profile?.preferences.notifications_enabled)
+              }
+            />
+            Daily schedule
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={!!profile?.preferences.notifications_enabled}
+              disabled={busy}
+              onChange={(e) => void toggle(Boolean(scheduler.scheduler_running), e.target.checked)}
+            />
+            In-app alerts
+          </label>
+          <small>
+            {scheduler.next_run_time
+              ? 'Next discovery · ' + String(scheduler.next_run_time)
+              : 'Schedule stopped'}
+          </small>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy}
+            onClick={() => void handleRunDailyWindow()}
+          >
             <Play size={14} /> Run Today's Window Now
           </button>
-          <button type="button" className="btn" disabled={busy} onClick={() => void handleBackupDownload()}>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() => void handleBackupDownload()}
+          >
             <Download size={14} /> Export profile backup
           </button>
           <label className="btn" style={{ cursor: 'pointer' }}>
             <Upload size={14} /> Restore JSON or encrypted ZIP
-            <input type="file" accept=".json,.zip" onChange={handleRestoreFile} className="file-input" disabled={busy} />
+            <input
+              type="file"
+              accept=".json,.zip"
+              onChange={handleRestoreFile}
+              className="file-input"
+              disabled={busy}
+            />
           </label>
         </div>
-        <small>Profile backups include personal details and answers. The downloaded JSON is unencrypted. Store it privately.</small>
+        <small>
+          Profile backups include personal details and answers. The downloaded JSON is unencrypted. Store
+          it privately.
+        </small>
       </section>
 
       <section className="card">
         <h3 className="card-title">Usage & coverage</h3>
-        <p>{String(scheduler.requests_today??'…')} / {String(scheduler.request_cap??'…')} discovery requests today · USD {String(scheduler.monthly_spend??'…')} spent this month</p>
-        <details><summary>New listings by source · last 7 days</summary>
-          <ol>{((insights.top_yield_sources as {name:string,yield_count:number}[])||[]).map(s=><li key={s.name}>{s.name} · {s.yield_count}</li>)}</ol>
+        <p>
+          {String(scheduler.requests_today ?? '…')} / {String(scheduler.request_cap ?? '…')} discovery
+          requests today · USD {String(scheduler.monthly_spend ?? '…')} spent this month
+        </p>
+        <details>
+          <summary>New listings by source · last 7 days</summary>
+          <ol>
+            {((insights.top_yield_sources as { name: string; yield_count: number }[]) || []).map((s) => (
+              <li key={s.name}>
+                {s.name} · {s.yield_count}
+              </li>
+            ))}
+          </ol>
         </details>
-        <h3 className="card-title" style={{marginTop:16}}>Credential availability</h3>
-        <p>Only read-only previews can use tokens here. Metered search, hosted AI and OAuth sign-in are disabled.</p>
+        <h3 className="card-title" style={{ marginTop: 16 }}>
+          Credential availability
+        </h3>
+        <p>
+          Only read-only previews can use tokens here. Metered search, hosted AI and OAuth sign-in are
+          disabled.
+        </p>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
           {Object.entries(status.capabilities).map(([k, enabled]) => (
             <span key={k} className={`badge ${enabled ? 'badge-live' : 'badge-neutral'}`}>
@@ -158,12 +301,21 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents,profile,on
       </section>
 
       <section className="card">
-        <h3 className="card-title" style={{ marginBottom: '10px' }}>Recent Redacted Audit Events</h3>
+        <h3 className="card-title" style={{ marginBottom: '10px' }}>
+          Recent Redacted Audit Events
+        </h3>
         {auditEvents.length === 0 ? (
           <p style={{ color: 'var(--text-muted)', margin: 0 }}>No audit events recorded yet.</p>
         ) : (
           <div tabIndex={0} aria-label="Audit events" role="region" style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', minWidth: '520px', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+            <table
+              style={{
+                width: '100%',
+                minWidth: '520px',
+                borderCollapse: 'collapse',
+                fontSize: '0.85rem',
+              }}
+            >
               <thead>
                 <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border)' }}>
                   <th style={{ padding: '6px' }}>Event</th>

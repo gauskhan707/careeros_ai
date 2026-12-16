@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy.orm import Session,selectinload
+from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import case
 from datetime import timedelta
 from careeros.db.models import utcnow
@@ -32,8 +32,8 @@ def list_jobs(
     eligibility: str | None = Query(default=None),
     q: str | None = Query(default=None),
     employment_type: str | None = None,
-    freshness_days: int | None = Query(default=None,ge=1,le=365),
-    max_years: float | None = Query(default=None,ge=0,le=50),
+    freshness_days: int | None = Query(default=None, ge=1, le=365),
+    max_years: float | None = Query(default=None, ge=0, le=50),
     salary_known: bool = False,
     verified_only: bool = False,
     target_only: bool = False,
@@ -45,32 +45,45 @@ def list_jobs(
 ) -> dict[str, Any]:
     profile = get_or_create_active_profile(db)
     refresh_expiry(db)
-    query = db.query(JobCanonical,EligibilityAssessment,MatchAssessment).outerjoin(
-        EligibilityAssessment,(EligibilityAssessment.job_canonical_id==JobCanonical.id)&
-        (EligibilityAssessment.profile_id==profile.id)&(EligibilityAssessment.profile_version==profile.version)
-    ).outerjoin(MatchAssessment,MatchAssessment.eligibility_id==EligibilityAssessment.id)
+    query = (
+        db.query(JobCanonical, EligibilityAssessment, MatchAssessment)
+        .outerjoin(
+            EligibilityAssessment,
+            (EligibilityAssessment.job_canonical_id == JobCanonical.id)
+            & (EligibilityAssessment.profile_id == profile.id)
+            & (EligibilityAssessment.profile_version == profile.version),
+        )
+        .outerjoin(MatchAssessment, MatchAssessment.eligibility_id == EligibilityAssessment.id)
+    )
     if not include_closed:
-        query = query.filter(JobCanonical.verification_status.notin_(["expired","withdrawn"]))
+        query = query.filter(JobCanonical.verification_status.notin_(["expired", "withdrawn"]))
     if target_only and profile.preferences.target_roles_json:
         from sqlalchemy import or_
         from careeros.agents.discovery.normalizer import target_families
-        roles=profile.preferences.target_roles_json
-        query=query.filter(or_(
-            JobCanonical.normalized_role_family.in_(target_families(roles)),
-            *(JobCanonical.canonical_title.icontains(role.strip(),autoescape=True) for role in roles if role.strip())
-        ))
+
+        roles = profile.preferences.target_roles_json
+        query = query.filter(
+            or_(
+                JobCanonical.normalized_role_family.in_(target_families(roles)),
+                *(
+                    JobCanonical.canonical_title.icontains(role.strip(), autoescape=True)
+                    for role in roles
+                    if role.strip()
+                ),
+            )
+        )
     if eligibility:
-        query=query.filter(EligibilityAssessment.status==eligibility)
+        query = query.filter(EligibilityAssessment.status == eligibility)
     if employment_type:
-        query=query.filter(JobCanonical.employment_type==employment_type)
+        query = query.filter(JobCanonical.employment_type == employment_type)
     if freshness_days:
-        query=query.filter(JobCanonical.posted_at>=utcnow()-timedelta(days=freshness_days))
+        query = query.filter(JobCanonical.posted_at >= utcnow() - timedelta(days=freshness_days))
     if max_years is not None:
-        query=query.filter(JobCanonical.experience_min_years <= max_years)
+        query = query.filter(JobCanonical.experience_min_years <= max_years)
     if salary_known:
-        query=query.filter(JobCanonical.salary_known.is_(True))
+        query = query.filter(JobCanonical.salary_known.is_(True))
     if verified_only:
-        query=query.filter(JobCanonical.verification_status=="verified_open")
+        query = query.filter(JobCanonical.verification_status == "verified_open")
 
     if not include_demo:
         query = query.filter(JobCanonical.is_demo.is_(False))
@@ -86,18 +99,29 @@ def list_jobs(
             | JobCanonical.location_raw.ilike(like)
         )
 
-    rank=case({"eligible":0,"potentially_eligible":1,"unknown":2,"ineligible":3},
-              value=EligibilityAssessment.status,else_=2)
-    fit=MatchAssessment.overall_score.desc().nulls_last()
-    recency=JobCanonical.posted_at.desc().nulls_last()
-    order=[rank,fit,recency,JobCanonical.geo_tier] if sort_by=="relevance" else [
-        case((rank<=1,0),else_=rank),JobCanonical.geo_tier,rank,fit,recency]
-    total=query.count()
-    rows=query.options(selectinload(JobCanonical.source_evidences)).order_by(*order,JobCanonical.id).offset(offset).limit(limit)
+    rank = case(
+        {"eligible": 0, "potentially_eligible": 1, "unknown": 2, "ineligible": 3},
+        value=EligibilityAssessment.status,
+        else_=2,
+    )
+    fit = MatchAssessment.overall_score.desc().nulls_last()
+    recency = JobCanonical.posted_at.desc().nulls_last()
+    order = (
+        [rank, fit, recency, JobCanonical.geo_tier]
+        if sort_by == "relevance"
+        else [case((rank <= 1, 0), else_=rank), JobCanonical.geo_tier, rank, fit, recency]
+    )
+    total = query.count()
+    rows = (
+        query.options(selectinload(JobCanonical.source_evidences))
+        .order_by(*order, JobCanonical.id)
+        .offset(offset)
+        .limit(limit)
+    )
     source_names = {s.id: s.name for s in db.query(Source).all()}
     items: list[dict[str, Any]] = []
-    for job,elig,match in rows:
-        evidences=job.source_evidences
+    for job, elig, match in rows:
+        evidences = job.source_evidences
         items.append(
             {
                 "id": job.id,
@@ -179,4 +203,4 @@ def list_jobs(
             }
         )
 
-    return {"total":total,"limit":limit,"offset":offset,"items":items}
+    return {"total": total, "limit": limit, "offset": offset, "items": items}

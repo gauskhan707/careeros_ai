@@ -71,20 +71,29 @@ def shortlist_job(db: Session, job_id: int, notes: str = "") -> Application:
         return existing
 
     from careeros.agents.discovery.normalizer import normalize_employer_slug
-    requisition=(job.requisition_id or "").strip().casefold()
-    employer=normalize_employer_slug(job.employer_name)
-    identity=f"job:{job.id}"
-    if requisition and employer!="unknown-employer":
+
+    requisition = (job.requisition_id or "").strip().casefold()
+    employer = normalize_employer_slug(job.employer_name)
+    identity = f"job:{job.id}"
+    if requisition and employer != "unknown-employer":
         # Locations may remain distinct in search while sharing a requisition.
-        identity=f"req:{employer}:{requisition}"
-        previous=db.query(Application,JobCanonical).join(JobCanonical,
-            JobCanonical.id==Application.job_canonical_id).filter(
-            Application.profile_id==profile.id,JobCanonical.is_demo==job.is_demo,
-            JobCanonical.requisition_id!="")
-        if any((j.requisition_id or "").strip().casefold()==requisition and
-               normalize_employer_slug(j.employer_name)==employer for _,j in previous):
+        identity = f"req:{employer}:{requisition}"
+        previous = (
+            db.query(Application, JobCanonical)
+            .join(JobCanonical, JobCanonical.id == Application.job_canonical_id)
+            .filter(
+                Application.profile_id == profile.id,
+                JobCanonical.is_demo == job.is_demo,
+                JobCanonical.requisition_id != "",
+            )
+        )
+        if any(
+            (j.requisition_id or "").strip().casefold() == requisition
+            and normalize_employer_slug(j.employer_name) == employer
+            for _, j in previous
+        ):
             raise ValueError("Already tracking this employer requisition at another location")
-    idem=hashlib.sha256(f"{profile.id}:{job.is_demo}:{identity}".encode()).hexdigest()
+    idem = hashlib.sha256(f"{profile.id}:{job.is_demo}:{identity}".encode()).hexdigest()
     app = Application(
         profile_id=profile.id,
         job_canonical_id=job.id,
@@ -98,7 +107,9 @@ def shortlist_job(db: Session, job_id: int, notes: str = "") -> Application:
         db.commit()
     except IntegrityError:
         db.rollback()
-        stored=db.query(Application).filter_by(profile_id=profile.id,job_canonical_id=job.id).first()
+        stored = (
+            db.query(Application).filter_by(profile_id=profile.id, job_canonical_id=job.id).first()
+        )
         if stored:
             return stored
         raise ValueError("Already tracking a conflicting application") from None
@@ -116,10 +127,14 @@ def shortlist_job(db: Session, job_id: int, notes: str = "") -> Application:
     return app
 
 
-def _build_screening_qa(db: Session, profile_id: int, job: JobCanonical) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _build_screening_qa(
+    db: Session, profile_id: int, job: JobCanonical
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     saved = {
         sa.question_key: sa
-        for sa in db.query(SavedAnswer).filter(SavedAnswer.profile_id == profile_id,SavedAnswer.verified_by_user.is_(True)).all()
+        for sa in db.query(SavedAnswer)
+        .filter(SavedAnswer.profile_id == profile_id, SavedAnswer.verified_by_user.is_(True))
+        .all()
     }
     answers: dict[str, Any] = {}
     unknowns: list[dict[str, Any]] = []
@@ -128,20 +143,24 @@ def _build_screening_qa(db: Session, profile_id: int, job: JobCanonical) -> tupl
     if "work_auth_india" in saved and not saved["work_auth_india"].is_unknown:
         answers["work_auth_india"] = saved["work_auth_india"].answer_text
     else:
-        unknowns.append({
-            "question_key": "work_auth_india",
-            "prompt": "Are you legally authorized to work in India?",
-            "sensitivity": "sensitive",
-        })
+        unknowns.append(
+            {
+                "question_key": "work_auth_india",
+                "prompt": "Are you legally authorized to work in India?",
+                "sensitivity": "sensitive",
+            }
+        )
 
     if "notice_period" in saved and not saved["notice_period"].is_unknown:
         answers["notice_period"] = saved["notice_period"].answer_text
     else:
-        unknowns.append({
-            "question_key": "notice_period",
-            "prompt": "What is your notice period?",
-            "sensitivity": "normal",
-        })
+        unknowns.append(
+            {
+                "question_key": "notice_period",
+                "prompt": "What is your notice period?",
+                "sensitivity": "normal",
+            }
+        )
 
     # Sensitive fields: NEVER silently guess sponsorship or salary!
     if job.geo_tier == 9 or "sponsor" in job.description_sanitized.lower():
@@ -149,21 +168,25 @@ def _build_screening_qa(db: Session, profile_id: int, job: JobCanonical) -> tupl
         if sa_spons and not sa_spons.is_unknown and sa_spons.verified_by_user:
             answers["us_sponsorship"] = sa_spons.answer_text
         else:
-            unknowns.append({
-                "question_key": "us_sponsorship",
-                "prompt": "Will you require visa sponsorship for this role?",
-                "sensitivity": "sensitive",
-            })
+            unknowns.append(
+                {
+                    "question_key": "us_sponsorship",
+                    "prompt": "Will you require visa sponsorship for this role?",
+                    "sensitivity": "sensitive",
+                }
+            )
 
     sa_ctc = saved.get("current_ctc")
     if sa_ctc and not sa_ctc.is_unknown and sa_ctc.verified_by_user:
         answers["current_ctc"] = sa_ctc.answer_text
     else:
-        unknowns.append({
-            "question_key": "current_ctc",
-            "prompt": "What is your expected compensation (never auto-guessed)?",
-            "sensitivity": "sensitive",
-        })
+        unknowns.append(
+            {
+                "question_key": "current_ctc",
+                "prompt": "What is your expected compensation (never auto-guessed)?",
+                "sensitivity": "sensitive",
+            }
+        )
 
     return answers, unknowns
 
@@ -174,7 +197,9 @@ def prepare_application_package(db: Session, app_id: int) -> dict[str, Any]:
     if app is None:
         raise ValueError("Application not found")
     if app.status == "failed_uncertain":
-        raise ValueError("Application is in failed_uncertain state; inspect receipt before resetting")
+        raise ValueError(
+            "Application is in failed_uncertain state; inspect receipt before resetting"
+        )
 
     profile = get_or_create_active_profile(db)
     job = db.get(JobCanonical, app.job_canonical_id)
@@ -182,22 +207,34 @@ def prepare_application_package(db: Session, app_id: int) -> dict[str, Any]:
         raise ValueError("Target job not found")
 
     refresh_expiry(db)
-    if job.verification_status in {"withdrawn","expired"} or app.status not in {"shortlisted","prepared","approved"}:
+    if job.verification_status in {"withdrawn", "expired"} or app.status not in {
+        "shortlisted",
+        "prepared",
+        "approved",
+    }:
         raise ValueError("Closed listing or application cannot be prepared")
-    if profile.id!=app.profile_id or not profile.confirmed_by_user_at:
+    if profile.id != app.profile_id or not profile.confirmed_by_user_at:
         raise ValueError("Confirm the career profile before preparing materials")
-    if (profile.source_mode=="sample_fixture") != job.is_demo:
-        raise ValueError("Use your confirmed live profile for live jobs and the sample only for demo jobs")
-    evidences = db.query(SkillEvidence).filter_by(profile_id=profile.id,verified_by_user=True).all()
+    if (profile.source_mode == "sample_fixture") != job.is_demo:
+        raise ValueError(
+            "Use your confirmed live profile for live jobs and the sample only for demo jobs"
+        )
+    evidences = (
+        db.query(SkillEvidence).filter_by(profile_id=profile.id, verified_by_user=True).all()
+    )
     master_resume = (
         db.query(ResumeVersion)
-        .filter(ResumeVersion.profile_id == profile.id,ResumeVersion.status=="confirmed")
+        .filter(ResumeVersion.profile_id == profile.id, ResumeVersion.status == "confirmed")
         .order_by(ResumeVersion.is_master.desc(), ResumeVersion.id.desc())
         .first()
     )
     match = (
         db.query(MatchAssessment)
-        .filter(MatchAssessment.profile_id == profile.id, MatchAssessment.job_canonical_id == job.id,MatchAssessment.profile_version==profile.version)
+        .filter(
+            MatchAssessment.profile_id == profile.id,
+            MatchAssessment.job_canonical_id == job.id,
+            MatchAssessment.profile_version == profile.version,
+        )
         .first()
     )
 
@@ -212,8 +249,14 @@ def prepare_application_package(db: Session, app_id: int) -> dict[str, Any]:
     )
     diff_report = compute_diff_from_master(master_resume, tailored_md)
 
-    revision=secrets.token_hex(8)
-    source_facts.append({"profile_version":profile.version,"job_version":job.content_version,"revision":revision})
+    revision = secrets.token_hex(8)
+    source_facts.append(
+        {
+            "profile_version": profile.version,
+            "job_version": job.content_version,
+            "revision": revision,
+        }
+    )
     export_dir = get_export_dir()
     docx_path = export_dir / f"app_{app.id}_{revision}_resume.docx"
     pdf_path = export_dir / f"app_{app.id}_{revision}_resume.pdf"
@@ -265,9 +308,9 @@ def prepare_application_package(db: Session, app_id: int) -> dict[str, Any]:
     answers, unknowns = _build_screening_qa(db, profile.id, job)
     # Keep local edits when regenerating the package for this same application.
     if app.screening_answers_json:
-        allowed=set(answers)|{q["question_key"] for q in unknowns}
-        answers.update({k:v for k,v in app.screening_answers_json.items() if k in allowed and v})
-        unknowns=[q for q in unknowns if q["question_key"] not in answers]
+        allowed = set(answers) | {q["question_key"] for q in unknowns}
+        answers.update({k: v for k, v in app.screening_answers_json.items() if k in allowed and v})
+        unknowns = [q for q in unknowns if q["question_key"] not in answers]
     outreach_draft = (
         f"Hi {job.employer_name} Recruiting Team,\n\n"
         f"I recently reviewed your {job.canonical_title} opening ({job.official_apply_url}). "
@@ -322,13 +365,22 @@ def update_screening_answers(
     if app is None:
         raise ValueError("Application not found")
 
-    if app.status not in {"prepared","approved"} or not answers_update or any(not k.strip() or len(k)>120 or not v.strip() or len(v)>4000 for k,v in answers_update.items()):
+    if (
+        app.status not in {"prepared", "approved"}
+        or not answers_update
+        or any(
+            not k.strip() or len(k) > 120 or not v.strip() or len(v) > 4000
+            for k, v in answers_update.items()
+        )
+    ):
         raise ValueError("Provide nonempty answers on a prepared application")
     merged = dict(app.screening_answers_json or {})
     merged.update({k: v for k, v in answers_update.items() if k})
     app.screening_answers_json = merged
     app.unknown_questions_json = [
-        uq for uq in (app.unknown_questions_json or []) if uq.get("question_key") not in answers_update
+        uq
+        for uq in (app.unknown_questions_json or [])
+        if uq.get("question_key") not in answers_update
     ]
 
     if save_to_profile:
@@ -359,28 +411,47 @@ def update_screening_answers(
 
 
 def _artifact_hashes_for_app(db: Session, app: Application) -> dict[str, str]:
-    arts = db.query(Artifact).filter_by(application_id=app.id).order_by(Artifact.id.desc()).limit(3).all()
+    arts = (
+        db.query(Artifact)
+        .filter_by(application_id=app.id)
+        .order_by(Artifact.id.desc())
+        .limit(3)
+        .all()
+    )
     profile = get_or_create_active_profile(db)
-    job = db.get(JobCanonical,app.job_canonical_id)
-    if (len({a.artifact_type for a in arts}) != 3 or app.profile_id!=profile.id
-            or not profile.confirmed_by_user_at or app.status not in {"prepared","approved"}):
+    job = db.get(JobCanonical, app.job_canonical_id)
+    if (
+        len({a.artifact_type for a in arts}) != 3
+        or app.profile_id != profile.id
+        or not profile.confirmed_by_user_at
+        or app.status not in {"prepared", "approved"}
+    ):
         raise ApprovalError("Prepare a complete package with a confirmed profile first")
-    hashes={}
+    hashes = {}
     for a in arts:
         meta = a.source_facts_json[-1] if a.source_facts_json else {}
-        path=Path(a.file_path).resolve()
-        if (not path.is_relative_to(get_export_dir().resolve()) or not path.is_file()
-                or hashlib.sha256(path.read_bytes()).hexdigest()!=a.sha256
-                or meta.get("profile_version")!=profile.version or meta.get("job_version")!=job.content_version
-                or not a.ats_readability_report_json.get("ats_readable")):
+        path = Path(a.file_path).resolve()
+        if (
+            not path.is_relative_to(get_export_dir().resolve())
+            or not path.is_file()
+            or hashlib.sha256(path.read_bytes()).hexdigest() != a.sha256
+            or meta.get("profile_version") != profile.version
+            or meta.get("job_version") != job.content_version
+            or not a.ats_readability_report_json.get("ats_readable")
+        ):
             raise ApprovalError("Package missing, stale, changed or unreadable. Prepare again.")
-        hashes[f"{a.artifact_type}:{a.id}"]=a.sha256
+        hashes[f"{a.artifact_type}:{a.id}"] = a.sha256
     return hashes
 
 
 def _binding(app: Application, job: JobCanonical) -> dict:
-    return {"application_id":app.id,"profile_id":app.profile_id,"job_id":job.id,
-            "job_version":job.content_version,"requisition":job.requisition_id}
+    return {
+        "application_id": app.id,
+        "profile_id": app.profile_id,
+        "job_id": job.id,
+        "job_version": job.content_version,
+        "requisition": job.requisition_id,
+    }
 
 
 def request_application_approval(
@@ -405,10 +476,10 @@ def request_application_approval(
     dest = job.official_apply_url or job.canonical_url
     refresh_expiry(db)
     validate_link(dest)
-    if job.verification_status in {"unknown","expired","withdrawn"} or dry_run is False:
+    if job.verification_status in {"unknown", "expired", "withdrawn"} or dry_run is False:
         raise ApprovalError("Only dry runs for active listings are supported")
     use_dry_run = True
-    invalidate_application_approvals(db,application_id=app.id,reason="new_review")
+    invalidate_application_approvals(db, application_id=app.id, reason="new_review")
     hashes = _artifact_hashes_for_app(db, app)
     return create_approval_request(
         db,
@@ -420,7 +491,7 @@ def request_application_approval(
         screening_answers=app.screening_answers_json,
         dry_run=use_dry_run,
         ttl_hours=ttl_hours,
-        extra=_binding(app,job),
+        extra=_binding(app, job),
     )
 
 
@@ -441,7 +512,7 @@ def execute_submission(
         raise ApprovalError(
             "Submission blocked: previous attempt ended in failed_uncertain. Inspect receipt and reset manually before retrying."
         )
-    if app.submitted_at or app.status not in {"prepared","approved"}:
+    if app.submitted_at or app.status not in {"prepared", "approved"}:
         raise ApprovalError("Duplicate submission prevented: application is already submitted.")
 
     job = db.get(JobCanonical, app.job_canonical_id)
@@ -454,12 +525,13 @@ def execute_submission(
     if mode == "manual_package":
         if not manual_confirmation_note.strip():
             raise ApprovalError("Confirm the external submission with a receipt note")
-        invalidate_application_approvals(db,application_id=app.id,reason="manual_confirmation")
+        invalidate_application_approvals(db, application_id=app.id, reason="manual_confirmation")
         receipt = {
             "mode": "manual_package",
             "apply_url": job.official_apply_url,
             "confirmed_at": utcnow().isoformat(),
-            "note": manual_confirmation_note or "User marked submitted manually after downloading package.",
+            "note": manual_confirmation_note
+            or "User marked submitted manually after downloading package.",
         }
         app.status = "submitted"
         app.submission_mode = "manual_package"
@@ -472,9 +544,9 @@ def execute_submission(
     if approval_id is None:
         raise ApprovalError("Explicit approval_id is required for automated/dry-run submission")
 
-    if job.verification_status in {"unknown","expired","withdrawn"} or mode!="dry_run":
+    if job.verification_status in {"unknown", "expired", "withdrawn"} or mode != "dry_run":
         raise ApprovalError("Unavailable listing or unsupported submission mode")
-    dry_run_flag=True
+    dry_run_flag = True
     dest = job.official_apply_url or job.canonical_url
     hashes = _artifact_hashes_for_app(db, app)
 
@@ -487,7 +559,7 @@ def execute_submission(
         expected_artifact_hashes=hashes,
         expected_screening_answers=app.screening_answers_json,
         expected_dry_run=dry_run_flag,
-        extra=_binding(app,job),
+        extra=_binding(app, job),
     )
 
     if dry_run_flag:
@@ -529,12 +601,14 @@ def update_application_status(
     app = db.get(Application, app_id)
     if app is None:
         raise ValueError("Application not found")
-    if new_status in {"approved","submitted"} or (app.status=="failed_uncertain" and not note.strip()):
+    if new_status in {"approved", "submitted"} or (
+        app.status == "failed_uncertain" and not note.strip()
+    ):
         raise ValueError("Use approval or receipt workflow. Reconciliation requires a note.")
     allowed = VALID_TRANSITIONS.get(app.status, set())
     if new_status != app.status and new_status not in allowed:
         raise ValueError(f"Invalid application transition from {app.status} to {new_status}")
-    invalidate_application_approvals(db,application_id=app.id,reason="status_change")
+    invalidate_application_approvals(db, application_id=app.id, reason="status_change")
     app.status = new_status
     app.last_status_change_at = utcnow()
     if note:

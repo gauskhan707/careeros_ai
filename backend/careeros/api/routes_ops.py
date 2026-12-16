@@ -5,8 +5,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException,UploadFile
-from pydantic import BaseModel,Field
+from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from pydantic import BaseModel, Field
 from typing import Literal
 from sqlalchemy.orm import Session
 
@@ -60,22 +60,39 @@ def list_briefings(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
 
 
 @router.get("/scheduler")
-def get_scheduler_status(db: Session=Depends(get_db)) -> dict[str, Any]:
+def get_scheduler_status(db: Session = Depends(get_db)) -> dict[str, Any]:
     from careeros.orchestrator.engine import get_or_create_budgets
-    monthly,daily=get_or_create_budgets(db)
-    return {**scheduler_runtime_status(),"requests_today":daily.used_calls,"request_cap":daily.limit_calls,
-            "monthly_spend":monthly.spent_usd}
+
+    monthly, daily = get_or_create_budgets(db)
+    return {
+        **scheduler_runtime_status(),
+        "requests_today": daily.used_calls,
+        "request_cap": daily.limit_calls,
+        "monthly_spend": monthly.spent_usd,
+    }
 
 
 @router.post("/scheduler/run-window")
-async def trigger_scheduled_window(payload: ScheduleTriggerIn, db: Session = Depends(get_db)) -> dict[str, Any]:
-    ref = datetime.fromisoformat(payload.simulated_now_ist_iso) if payload.simulated_now_ist_iso else None
+async def trigger_scheduled_window(
+    payload: ScheduleTriggerIn, db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    ref = (
+        datetime.fromisoformat(payload.simulated_now_ist_iso)
+        if payload.simulated_now_ist_iso
+        else None
+    )
     return await run_scheduled_window(db, now_ist=ref, trigger=payload.trigger)
 
 
 @router.post("/scheduler/recover-missed")
-async def recover_missed_runs(payload: ScheduleTriggerIn, db: Session = Depends(get_db)) -> dict[str, Any]:
-    ref = datetime.fromisoformat(payload.simulated_now_ist_iso) if payload.simulated_now_ist_iso else None
+async def recover_missed_runs(
+    payload: ScheduleTriggerIn, db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    ref = (
+        datetime.fromisoformat(payload.simulated_now_ist_iso)
+        if payload.simulated_now_ist_iso
+        else None
+    )
     return await evaluate_missed_runs_on_startup(db, now_ist=ref)
 
 
@@ -90,51 +107,61 @@ def create_backup(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/restore-archive")
-async def restore_encrypted(file: UploadFile,db: Session=Depends(get_db)):
+async def restore_encrypted(file: UploadFile, db: Session = Depends(get_db)):
     from careeros.services.backup_service import read_archive
     from zipfile import BadZipFile
     from zlib import error
+
     try:
-        raw=await file.read(10*1024**2+1)
-        if len(raw)>10*1024**2:
+        raw = await file.read(10 * 1024**2 + 1)
+        if len(raw) > 10 * 1024**2:
             raise ValueError("Archive too large")
-        snapshot=read_archive(raw)
-        return restore_from_snapshot(db,snapshot)
-    except (BadZipFile,ValueError,TypeError,KeyError,RuntimeError,error) as exc:
-        raise HTTPException(400,"Invalid archive, incompatible profile or wrong local encryption key") from exc
+        snapshot = read_archive(raw)
+        return restore_from_snapshot(db, snapshot)
+    except (BadZipFile, ValueError, TypeError, KeyError, RuntimeError, error) as exc:
+        raise HTTPException(
+            400, "Invalid archive, incompatible profile or wrong local encryption key"
+        ) from exc
 
 
 @router.post("/restore")
 def restore_backup(payload: RestoreIn, db: Session = Depends(get_db)) -> dict[str, Any]:
     try:
         return restore_from_snapshot(db, payload.snapshot)
-    except (ValueError,KeyError,TypeError) as exc:
-        raise HTTPException(400,"Invalid or incomplete profile snapshot") from exc
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(400, "Invalid or incomplete profile snapshot") from exc
 
 
 class AutomationSettings(BaseModel):
     enabled: bool
     notifications: bool = True
-    discovery: str | None = Field(None,pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
-    briefing: str | None = Field(None,pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
-    missed: Literal["run_once_on_startup","skip_until_next_window"] | None=None
+    discovery: str | None = Field(None, pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    briefing: str | None = Field(None, pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    missed: Literal["run_once_on_startup", "skip_until_next_window"] | None = None
 
 
 @router.put("/scheduler")
-async def configure_scheduler(payload: AutomationSettings,db: Session=Depends(get_db)):
+async def configure_scheduler(payload: AutomationSettings, db: Session = Depends(get_db)):
     from careeros.config import get_settings
-    from careeros.orchestrator.scheduler import stop_scheduler,start_scheduler_if_enabled
+    from careeros.orchestrator.scheduler import stop_scheduler, start_scheduler_if_enabled
+
     if get_settings().careeros_scheduler_enabled and not payload.enabled:
-        raise HTTPException(409,"Scheduling is forced by the server launch flag. Restart without that flag to disable it.")
-    pref=get_or_create_active_profile(db).preferences
-    pref.scheduler_enabled=payload.enabled
-    pref.notifications_enabled=payload.notifications
+        raise HTTPException(
+            409,
+            "Scheduling is forced by the server launch flag. Restart without that flag to disable it.",
+        )
+    pref = get_or_create_active_profile(db).preferences
+    pref.scheduler_enabled = payload.enabled
+    pref.notifications_enabled = payload.notifications
     if payload.missed:
-        pref.missed_run_policy=payload.missed
-    for field,value in (("cron_discovery",payload.discovery),("cron_briefing",payload.briefing)):
+        pref.missed_run_policy = payload.missed
+    for field, value in (
+        ("cron_discovery", payload.discovery),
+        ("cron_briefing", payload.briefing),
+    ):
         if value:
-            hour,minute=map(int,value.split(":"))
-            setattr(pref,field,f"{minute} {hour} * * *")
+            hour, minute = map(int, value.split(":"))
+            setattr(pref, field, f"{minute} {hour} * * *")
     db.commit()
     stop_scheduler()
     if payload.enabled:

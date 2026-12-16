@@ -19,3 +19,5 @@ Reviewed 15 December 2026. All testing uses isolated synthetic records. No conne
 Python 3.12, FastAPI, SQLAlchemy, APScheduler and a built React client. Discovery performs bounded HTTP reads. Matching uses local sparse TF-IDF and explicit eligibility rules. Application preparation uses verified facts, python-docx, ReportLab and pypdf. No runtime MCP client, Codex process, browser debugging session, GitHub login or cloud model required.
 
 [Structured outputs](https://developers.openai.com/api/docs/guides/structured-outputs) help constrain model output shape but cannot verify truth. An [Ollama schema](https://docs.ollama.com/capabilities/structured-outputs) could support a local review assistant after model and hardware evaluation. No installation, spending or private prompts required for the current workflow.
+
+[Prettier](https://prettier.io/docs/install) 3.10.3 (MIT) is pinned for dashboard formatting. npm lifecycle scripts are disabled during setup. Use the local executable. Ruff handles Python formatting and linting.

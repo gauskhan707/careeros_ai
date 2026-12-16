@@ -27,15 +27,30 @@ def utcnow() -> datetime:
 
 
 DEFAULT_GEO_PRIORITY_TIERS = [
-    {"tier": 1, "key": "remote_india", "label": "Remote India (work remotely from India)", "enabled": True},
-    {"tier": 2, "key": "international_remote_india_eligible", "label": "International Remote (explicitly India-eligible)", "enabled": True},
+    {
+        "tier": 1,
+        "key": "remote_india",
+        "label": "Remote India (work remotely from India)",
+        "enabled": True,
+    },
+    {
+        "tier": 2,
+        "key": "international_remote_india_eligible",
+        "label": "International Remote (explicitly India-eligible)",
+        "enabled": True,
+    },
     {"tier": 3, "key": "mumbai", "label": "Mumbai (incl. Navi Mumbai & Thane)", "enabled": True},
     {"tier": 4, "key": "pune", "label": "Pune", "enabled": True},
     {"tier": 5, "key": "hyderabad", "label": "Hyderabad", "enabled": True},
     {"tier": 6, "key": "bangalore", "label": "Bangalore / Bengaluru", "enabled": True},
     {"tier": 7, "key": "delhi_ncr", "label": "Delhi NCR (Delhi, Gurugram, Noida)", "enabled": True},
     {"tier": 8, "key": "other_india", "label": "Other Indian Cities", "enabled": True},
-    {"tier": 9, "key": "international_relocation", "label": "International Relocation & Visa-Sponsored", "enabled": True},
+    {
+        "tier": 9,
+        "key": "international_relocation",
+        "label": "International Relocation & Visa-Sponsored",
+        "enabled": True,
+    },
 ]
 
 DEFAULT_MATCH_WEIGHTS = {
@@ -61,30 +76,52 @@ class Profile(Base):
     city: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     state: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     country: Mapped[str] = mapped_column(String(120), default="India", nullable=False)
-    authorized_countries_json: Mapped[list[str]] = mapped_column(JSON, default=lambda: ["India"], nullable=False)
+    authorized_countries_json: Mapped[list[str]] = mapped_column(
+        JSON, default=lambda: ["India"], nullable=False
+    )
     needs_sponsorship: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     visa_notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
     notice_period_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     available_from: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     links_json: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
     experience_months_verified: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    source_mode: Mapped[str] = mapped_column(String(32), default="live", nullable=False)  # live | sample_fixture
-    confirmed_by_user_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    source_mode: Mapped[str] = mapped_column(
+        String(32), default="live", nullable=False
+    )  # live | sample_fixture
+    confirmed_by_user_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
 
-    preferences: Mapped[Preference | None] = relationship(back_populates="profile", cascade="all, delete-orphan", uselist=False)
-    resume_versions: Mapped[list[ResumeVersion]] = relationship(back_populates="profile", cascade="all, delete-orphan")
-    skill_evidence: Mapped[list[SkillEvidence]] = relationship(back_populates="profile", cascade="all, delete-orphan")
-    applications: Mapped[list[Application]] = relationship(back_populates="profile", cascade="all, delete-orphan")
-    saved_answers: Mapped[list[SavedAnswer]] = relationship(back_populates="profile", cascade="all, delete-orphan")
+    preferences: Mapped[Preference | None] = relationship(
+        back_populates="profile", cascade="all, delete-orphan", uselist=False
+    )
+    resume_versions: Mapped[list[ResumeVersion]] = relationship(
+        back_populates="profile", cascade="all, delete-orphan"
+    )
+    skill_evidence: Mapped[list[SkillEvidence]] = relationship(
+        back_populates="profile", cascade="all, delete-orphan"
+    )
+    applications: Mapped[list[Application]] = relationship(
+        back_populates="profile", cascade="all, delete-orphan"
+    )
+    saved_answers: Mapped[list[SavedAnswer]] = relationship(
+        back_populates="profile", cascade="all, delete-orphan"
+    )
 
 
 class Preference(Base):
     __tablename__ = "preferences"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    profile_id: Mapped[int] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"), unique=True, nullable=False)
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), unique=True, nullable=False
+    )
     target_roles_json: Mapped[list[str]] = mapped_column(
         JSON,
         default=lambda: [
@@ -138,10 +175,16 @@ class Preference(Base):
     timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kolkata", nullable=False)
     scheduler_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     notifications_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    missed_run_policy: Mapped[str] = mapped_column(String(32), default="run_once_on_startup", nullable=False)
+    missed_run_policy: Mapped[str] = mapped_column(
+        String(32), default="run_once_on_startup", nullable=False
+    )
     dry_run_default: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
 
     profile: Mapped[Profile] = relationship(back_populates="preferences")
 
@@ -150,19 +193,27 @@ class ResumeVersion(Base):
     __tablename__ = "resume_versions"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    profile_id: Mapped[int] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True)
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     version_number: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     label: Mapped[str] = mapped_column(String(160), default="Master Resume", nullable=False)
     is_master: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
     file_hash_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
-    mime_type: Mapped[str] = mapped_column(String(120), default="application/octet-stream", nullable=False)
+    mime_type: Mapped[str] = mapped_column(
+        String(120), default="application/octet-stream", nullable=False
+    )
     stored_path: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     raw_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
     parsed_facts_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     confirmed_facts_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
-    status: Mapped[str] = mapped_column(String(32), default="parsed", nullable=False)  # uploaded | parsed | confirmed
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32), default="parsed", nullable=False
+    )  # uploaded | parsed | confirmed
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
 
     profile: Mapped[Profile] = relationship(back_populates="resume_versions")
 
@@ -171,8 +222,12 @@ class SkillEvidence(Base):
     __tablename__ = "skill_evidence"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    profile_id: Mapped[int] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True)
-    resume_version_id: Mapped[int | None] = mapped_column(ForeignKey("resume_versions.id", ondelete="SET NULL"), nullable=True)
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    resume_version_id: Mapped[int | None] = mapped_column(
+        ForeignKey("resume_versions.id", ondelete="SET NULL"), nullable=True
+    )
     # Strictly separated categories: employment | internship | project | education | certification | skill
     category: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(240), nullable=False)
@@ -186,7 +241,9 @@ class SkillEvidence(Base):
     skills_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     evidence_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     verified_by_user: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
 
     profile: Mapped[Profile] = relationship(back_populates="skill_evidence")
 
@@ -196,7 +253,9 @@ class Employer(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     canonical_name: Mapped[str] = mapped_column(String(240), nullable=False)
-    normalized_slug: Mapped[str] = mapped_column(String(240), unique=True, nullable=False, index=True)
+    normalized_slug: Mapped[str] = mapped_column(
+        String(240), unique=True, nullable=False, index=True
+    )
     website_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     careers_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     ats_platform: Mapped[str] = mapped_column(String(64), default="", nullable=False)
@@ -206,8 +265,12 @@ class Employer(Base):
     headquarters: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     india_presence: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     intel_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
 
 
 class Source(Base):
@@ -221,7 +284,9 @@ class Source(Base):
     regions_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     capabilities_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     access_method: Mapped[str] = mapped_column(String(64), nullable=False)
-    status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)  # active | disabled | quarantined | error
+    status: Mapped[str] = mapped_column(
+        String(32), default="active", nullable=False
+    )  # active | disabled | quarantined | error
     requires_credentials: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     credentials_configured: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     cost_per_call_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
@@ -229,14 +294,20 @@ class Source(Base):
     attribution_required: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     terms_notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
     retention_allowed: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    last_successful_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_successful_run_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     last_error: Mapped[str] = mapped_column(Text, default="", nullable=False)
     health_score: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
     avg_latency_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     yield_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     approved_by_user: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
 
 
 class TaskRun(Base):
@@ -244,14 +315,20 @@ class TaskRun(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     task_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    trigger: Mapped[str] = mapped_column(String(32), default="manual", nullable=False)  # manual | scheduled | recovery
+    trigger: Mapped[str] = mapped_column(
+        String(32), default="manual", nullable=False
+    )  # manual | scheduled | recovery
     window_key: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
     status: Mapped[str] = mapped_column(String(32), default="queued", nullable=False, index=True)
     lease_owner: Mapped[str] = mapped_column(String(120), default="", nullable=False)
-    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     checkpoint_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     summary_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     error_message: Mapped[str] = mapped_column(Text, default="", nullable=False)
@@ -261,11 +338,17 @@ class ProviderRun(Base):
     __tablename__ = "provider_runs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    task_run_id: Mapped[int | None] = mapped_column(ForeignKey("task_runs.id", ondelete="SET NULL"), nullable=True, index=True)
-    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), nullable=False, index=True)
+    task_run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("task_runs.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    source_id: Mapped[int] = mapped_column(
+        ForeignKey("sources.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     query_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="running", nullable=False)
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     duration_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     items_fetched: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -280,27 +363,35 @@ class JobRaw(Base):
     __tablename__ = "jobs_raw"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    provider_run_id: Mapped[int | None] = mapped_column(ForeignKey("provider_runs.id", ondelete="SET NULL"), nullable=True)
-    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider_run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("provider_runs.id", ondelete="SET NULL"), nullable=True
+    )
+    source_id: Mapped[int] = mapped_column(
+        ForeignKey("sources.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     external_id: Mapped[str] = mapped_column(String(240), nullable=False, index=True)
     source_url: Mapped[str] = mapped_column(String(1000), nullable=False)
     payload_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     retention_allowed: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    fetched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
 
 
 class JobCanonical(Base):
     __tablename__ = "jobs_canonical"
-    __table_args__ = (
-        Index("ix_jobs_canonical_geo_status", "geo_tier", "verification_status"),
-    )
+    __table_args__ = (Index("ix_jobs_canonical_geo_status", "geo_tier", "verification_status"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    employer_id: Mapped[int | None] = mapped_column(ForeignKey("employers.id", ondelete="SET NULL"), nullable=True, index=True)
+    employer_id: Mapped[int | None] = mapped_column(
+        ForeignKey("employers.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     employer_name: Mapped[str] = mapped_column(String(240), nullable=False)
     canonical_title: Mapped[str] = mapped_column(String(300), nullable=False, index=True)
-    normalized_role_family: Mapped[str] = mapped_column(String(120), default="other", nullable=False)
+    normalized_role_family: Mapped[str] = mapped_column(
+        String(120), default="other", nullable=False
+    )
     requisition_id: Mapped[str] = mapped_column(String(160), default="", nullable=False, index=True)
     canonical_url: Mapped[str] = mapped_column(String(1000), nullable=False)
     official_apply_url: Mapped[str] = mapped_column(String(1000), nullable=False)
@@ -309,7 +400,9 @@ class JobCanonical(Base):
     state: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     country: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     geo_tier: Mapped[int] = mapped_column(Integer, default=8, nullable=False, index=True)
-    work_mode: Mapped[str] = mapped_column(String(32), default="unknown", nullable=False)  # remote|hybrid|onsite|unknown
+    work_mode: Mapped[str] = mapped_column(
+        String(32), default="unknown", nullable=False
+    )  # remote|hybrid|onsite|unknown
     remote_scope: Mapped[str] = mapped_column(String(64), default="unknown", nullable=False)
     remote_restrictions_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
     employment_type: Mapped[str] = mapped_column(String(32), default="unknown", nullable=False)
@@ -330,36 +423,60 @@ class JobCanonical(Base):
     injection_flags_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     verification_status: Mapped[str] = mapped_column(String(32), default="unknown", nullable=False)
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     content_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
-    dedup_fingerprint: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    dedup_fingerprint: Mapped[str] = mapped_column(
+        String(64), unique=True, nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
 
-    source_evidences: Mapped[list[JobSourceEvidence]] = relationship(back_populates="job_canonical", cascade="all, delete-orphan")
+    source_evidences: Mapped[list[JobSourceEvidence]] = relationship(
+        back_populates="job_canonical", cascade="all, delete-orphan"
+    )
 
 
 class JobSourceEvidence(Base):
     __tablename__ = "job_source_evidence"
     __table_args__ = (
-        UniqueConstraint("job_canonical_id", "source_id", "external_id", name="uq_job_source_external"),
+        UniqueConstraint(
+            "job_canonical_id", "source_id", "external_id", name="uq_job_source_external"
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    job_canonical_id: Mapped[int] = mapped_column(ForeignKey("jobs_canonical.id", ondelete="CASCADE"), nullable=False, index=True)
-    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), nullable=False, index=True)
-    job_raw_id: Mapped[int | None] = mapped_column(ForeignKey("jobs_raw.id", ondelete="SET NULL"), nullable=True)
+    job_canonical_id: Mapped[int] = mapped_column(
+        ForeignKey("jobs_canonical.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    source_id: Mapped[int] = mapped_column(
+        ForeignKey("sources.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    job_raw_id: Mapped[int | None] = mapped_column(
+        ForeignKey("jobs_raw.id", ondelete="SET NULL"), nullable=True
+    )
     external_id: Mapped[str] = mapped_column(String(240), nullable=False)
     source_url: Mapped[str] = mapped_column(String(1000), nullable=False)
     apply_url: Mapped[str] = mapped_column(String(1000), nullable=False)
     attribution_text: Mapped[str] = mapped_column(String(240), default="", nullable=False)
     raw_snippet: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     job_canonical: Mapped[JobCanonical] = relationship(back_populates="source_evidences")
@@ -372,15 +489,25 @@ class EligibilityAssessment(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    job_canonical_id: Mapped[int] = mapped_column(ForeignKey("jobs_canonical.id", ondelete="CASCADE"), nullable=False, index=True)
-    profile_id: Mapped[int] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True)
+    job_canonical_id: Mapped[int] = mapped_column(
+        ForeignKey("jobs_canonical.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     profile_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
-    status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)  # eligible|potentially_eligible|unknown|ineligible
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, index=True
+    )  # eligible|potentially_eligible|unknown|ineligible
     is_stretch_role: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    mandatory_checks_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    mandatory_checks_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON, default=list, nullable=False
+    )
     missing_requirements_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     uncertain_fields_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
-    assessed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    assessed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
 
 
 class MatchAssessment(Base):
@@ -390,10 +517,16 @@ class MatchAssessment(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    job_canonical_id: Mapped[int] = mapped_column(ForeignKey("jobs_canonical.id", ondelete="CASCADE"), nullable=False, index=True)
-    profile_id: Mapped[int] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True)
+    job_canonical_id: Mapped[int] = mapped_column(
+        ForeignKey("jobs_canonical.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     profile_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
-    eligibility_id: Mapped[int] = mapped_column(ForeignKey("eligibility_assessments.id", ondelete="CASCADE"), nullable=False)
+    eligibility_id: Mapped[int] = mapped_column(
+        ForeignKey("eligibility_assessments.id", ondelete="CASCADE"), nullable=False
+    )
     score_version: Mapped[str] = mapped_column(String(32), default="heuristic-v1", nullable=False)
     overall_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False, index=True)
     skills_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
@@ -404,13 +537,19 @@ class MatchAssessment(Base):
     weights_json: Mapped[dict[str, float]] = mapped_column(JSON, default=dict, nullable=False)
     matched_skills_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     skill_gaps_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
-    evidence_citations_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    evidence_citations_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON, default=list, nullable=False
+    )
     salary_uncertainty_note: Mapped[str] = mapped_column(String(300), default="", nullable=False)
     employer_summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    learning_recommendations_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    learning_recommendations_json: Mapped[list[str]] = mapped_column(
+        JSON, default=list, nullable=False
+    )
     interview_topics_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     next_action: Mapped[str] = mapped_column(String(240), default="", nullable=False)
-    assessed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    assessed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
 
 
 class Application(Base):
@@ -420,21 +559,37 @@ class Application(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    profile_id: Mapped[int] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True)
-    job_canonical_id: Mapped[int] = mapped_column(ForeignKey("jobs_canonical.id", ondelete="CASCADE"), nullable=False, index=True)
-    status: Mapped[str] = mapped_column(String(32), default="discovered", nullable=False, index=True)
-    submission_mode: Mapped[str] = mapped_column(String(32), default="manual_package", nullable=False)
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    job_canonical_id: Mapped[int] = mapped_column(
+        ForeignKey("jobs_canonical.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    status: Mapped[str] = mapped_column(
+        String(32), default="discovered", nullable=False, index=True
+    )
+    submission_mode: Mapped[str] = mapped_column(
+        String(32), default="manual_package", nullable=False
+    )
     tailored_resume_artifact_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cover_letter_artifact_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    screening_answers_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    screening_answers_json: Mapped[dict[str, Any]] = mapped_column(
+        JSON, default=dict, nullable=False
+    )
     outreach_draft: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    unknown_questions_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    unknown_questions_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON, default=list, nullable=False
+    )
     receipt_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    last_status_change_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    last_status_change_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
     notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
 
     profile: Mapped[Profile] = relationship(back_populates="applications")
 
@@ -443,25 +598,43 @@ class Artifact(Base):
     __tablename__ = "artifacts"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    profile_id: Mapped[int] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True)
-    application_id: Mapped[int | None] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), nullable=True, index=True)
-    job_canonical_id: Mapped[int | None] = mapped_column(ForeignKey("jobs_canonical.id", ondelete="SET NULL"), nullable=True)
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    application_id: Mapped[int | None] = mapped_column(
+        ForeignKey("applications.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    job_canonical_id: Mapped[int | None] = mapped_column(
+        ForeignKey("jobs_canonical.id", ondelete="SET NULL"), nullable=True
+    )
     artifact_type: Mapped[str] = mapped_column(String(64), nullable=False)
     file_path: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     content_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    source_facts_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
-    diff_from_master_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
-    ats_readability_report_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    source_facts_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON, default=list, nullable=False
+    )
+    diff_from_master_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON, default=list, nullable=False
+    )
+    ats_readability_report_json: Mapped[dict[str, Any]] = mapped_column(
+        JSON, default=dict, nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
 
 
 class Approval(Base):
     __tablename__ = "approvals"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    profile_id: Mapped[int] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True)
-    application_id: Mapped[int | None] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), nullable=True, index=True)
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    application_id: Mapped[int | None] = mapped_column(
+        ForeignKey("applications.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     action_type: Mapped[str] = mapped_column(String(64), nullable=False)
     target_destination: Mapped[str] = mapped_column(String(1000), nullable=False)
     payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -469,7 +642,9 @@ class Approval(Base):
     status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False, index=True)
     dry_run: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     nonce: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -480,8 +655,12 @@ class Communication(Base):
     __tablename__ = "communications"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    profile_id: Mapped[int] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True)
-    application_id: Mapped[int | None] = mapped_column(ForeignKey("applications.id", ondelete="SET NULL"), nullable=True, index=True)
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    application_id: Mapped[int | None] = mapped_column(
+        ForeignKey("applications.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     channel: Mapped[str] = mapped_column(String(32), nullable=False)
     direction: Mapped[str] = mapped_column(String(32), nullable=False)
     subject: Mapped[str] = mapped_column(String(300), default="", nullable=False)
@@ -489,27 +668,37 @@ class Communication(Base):
     body_sanitized: Mapped[str] = mapped_column(Text, default="", nullable=False)
     external_thread_id: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     requires_approval: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    approval_id: Mapped[int | None] = mapped_column(ForeignKey("approvals.id", ondelete="SET NULL"), nullable=True)
+    approval_id: Mapped[int | None] = mapped_column(
+        ForeignKey("approvals.id", ondelete="SET NULL"), nullable=True
+    )
     status: Mapped[str] = mapped_column(String(32), default="draft", nullable=False)
-    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
 
 
 class Interview(Base):
     __tablename__ = "interviews"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), nullable=False, index=True)
+    application_id: Mapped[int] = mapped_column(
+        ForeignKey("applications.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     round_name: Mapped[str] = mapped_column(String(160), nullable=False)
     scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     duration_minutes: Mapped[int] = mapped_column(Integer, default=45, nullable=False)
     mode: Mapped[str] = mapped_column(String(64), default="video", nullable=False)
     meeting_link: Mapped[str] = mapped_column(String(500), default="", nullable=False)
     prep_brief_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
-    mock_questions_json: Mapped[list[dict[str, str]]] = mapped_column(JSON, default=list, nullable=False)
+    mock_questions_json: Mapped[list[dict[str, str]]] = mapped_column(
+        JSON, default=list, nullable=False
+    )
     reminder_sent: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     outcome_notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="scheduled", nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
 
 
 class AuditEvent(Base):
@@ -523,28 +712,36 @@ class AuditEvent(Base):
     action: Mapped[str] = mapped_column(String(120), nullable=False)
     outcome: Mapped[str] = mapped_column(String(32), default="info", nullable=False)
     details_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False, index=True
+    )
 
 
 class Feedback(Base):
     __tablename__ = "feedback"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    profile_id: Mapped[int] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True)
-    job_canonical_id: Mapped[int] = mapped_column(ForeignKey("jobs_canonical.id", ondelete="CASCADE"), nullable=False, index=True)
-    match_assessment_id: Mapped[int | None] = mapped_column(ForeignKey("match_assessments.id", ondelete="SET NULL"), nullable=True)
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    job_canonical_id: Mapped[int] = mapped_column(
+        ForeignKey("jobs_canonical.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    match_assessment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("match_assessments.id", ondelete="SET NULL"), nullable=True
+    )
     signal: Mapped[str] = mapped_column(String(64), nullable=False)
     reason: Mapped[str] = mapped_column(String(300), default="", nullable=False)
     expected_eligibility: Mapped[str] = mapped_column(String(32), default="", nullable=False)
     notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
 
 
 class Budget(Base):
     __tablename__ = "budgets"
-    __table_args__ = (
-        UniqueConstraint("period_key", "scope", name="uq_budget_period_scope"),
-    )
+    __table_args__ = (UniqueConstraint("period_key", "scope", name="uq_budget_period_scope"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     period_key: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -553,24 +750,30 @@ class Budget(Base):
     spent_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     limit_calls: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
     used_calls: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
 
 
 class SavedAnswer(Base):
     __tablename__ = "saved_answers"
-    __table_args__ = (
-        UniqueConstraint("profile_id", "question_key", name="uq_saved_answer_key"),
-    )
+    __table_args__ = (UniqueConstraint("profile_id", "question_key", name="uq_saved_answer_key"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    profile_id: Mapped[int] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True)
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     question_key: Mapped[str] = mapped_column(String(120), nullable=False)
     question_prompt: Mapped[str] = mapped_column(String(300), nullable=False)
     answer_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
     is_unknown: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    sensitivity: Mapped[str] = mapped_column(String(32), default="normal", nullable=False)  # normal | sensitive
+    sensitivity: Mapped[str] = mapped_column(
+        String(32), default="normal", nullable=False
+    )  # normal | sensitive
     verified_by_user: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
 
     profile: Mapped[Profile] = relationship(back_populates="saved_answers")
 
@@ -582,15 +785,21 @@ class DailyBriefing(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    profile_id: Mapped[int] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True)
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     briefing_date: Mapped[str] = mapped_column(String(16), nullable=False)  # YYYY-MM-DD in IST
-    task_run_id: Mapped[int | None] = mapped_column(ForeignKey("task_runs.id", ondelete="SET NULL"), nullable=True)
+    task_run_id: Mapped[int | None] = mapped_column(
+        ForeignKey("task_runs.id", ondelete="SET NULL"), nullable=True
+    )
     status: Mapped[str] = mapped_column(String(32), default="ready", nullable=False)
     summary_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
     highlights_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     partial_warnings_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     notified_job_ids_json: Mapped[list[int]] = mapped_column(JSON, default=list, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
 
 
 class RunLease(Base):

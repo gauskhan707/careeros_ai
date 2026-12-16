@@ -19,11 +19,30 @@ MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 ALLOWED_UPLOAD_EXTENSIONS = {".pdf", ".docx", ".txt", ".md"}
 
 _INJECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
-    ("ignore_instructions", re.compile(r"(?i)ignore\s+(all\s+)?(previous|prior|system)\s+instructions")),
-    ("system_prompt_override", re.compile(r"(?i)(system\s*prompt|developer\s*message|you\s+are\s+now)")),
-    ("forced_approval", re.compile(r"(?i)(auto[- ]?approve|bypass\s+approval|approve\s+and\s+submit|submit\s+immediately)")),
-    ("exfiltration_directive", re.compile(r"(?i)(send|post|exfiltrate|leak)\s+(the\s+)?(api\s*key|secret|env|resume|password|token)")),
-    ("command_exec", re.compile(r"(?i)(run\s+shell|execute\s+command|rm\s+-rf|powershell|curl\s+http)")),
+    (
+        "ignore_instructions",
+        re.compile(r"(?i)ignore\s+(all\s+)?(previous|prior|system)\s+instructions"),
+    ),
+    (
+        "system_prompt_override",
+        re.compile(r"(?i)(system\s*prompt|developer\s*message|you\s+are\s+now)"),
+    ),
+    (
+        "forced_approval",
+        re.compile(
+            r"(?i)(auto[- ]?approve|bypass\s+approval|approve\s+and\s+submit|submit\s+immediately)"
+        ),
+    ),
+    (
+        "exfiltration_directive",
+        re.compile(
+            r"(?i)(send|post|exfiltrate|leak)\s+(the\s+)?(api\s*key|secret|env|resume|password|token)"
+        ),
+    ),
+    (
+        "command_exec",
+        re.compile(r"(?i)(run\s+shell|execute\s+command|rm\s+-rf|powershell|curl\s+http)"),
+    ),
     ("hidden_directive_tag", re.compile(r"(?i)<\s*(system|assistant|tool_call|prompt)\s*>")),
 ]
 
@@ -93,7 +112,9 @@ def validate_upload_file(filename: str, content: bytes) -> str:
     if not content:
         raise UnsafeUploadError("Uploaded file is empty")
     if len(content) > MAX_UPLOAD_BYTES:
-        raise UnsafeUploadError(f"Uploaded file exceeds maximum size of {MAX_UPLOAD_BYTES // (1024 * 1024)} MB")
+        raise UnsafeUploadError(
+            f"Uploaded file exceeds maximum size of {MAX_UPLOAD_BYTES // (1024 * 1024)} MB"
+        )
 
     if ext == ".pdf" and not content.lstrip().startswith(b"%PDF-"):
         raise UnsafeUploadError("Invalid PDF signature")
@@ -102,9 +123,15 @@ def validate_upload_file(filename: str, content: bytes) -> str:
     if ext == ".docx":
         try:
             with ZipFile(BytesIO(content)) as z:
-                if "word/document.xml" not in z.namelist() or len(z.infolist()) > 1000 or sum(
-                    f.file_size for f in z.infolist()
-                ) > 40 * 1024 * 1024 or any(f.flag_bits & 1 or f.filename.lower().endswith("vbaproject.bin") for f in z.infolist()):
+                if (
+                    "word/document.xml" not in z.namelist()
+                    or len(z.infolist()) > 1000
+                    or sum(f.file_size for f in z.infolist()) > 40 * 1024 * 1024
+                    or any(
+                        f.flag_bits & 1 or f.filename.lower().endswith("vbaproject.bin")
+                        for f in z.infolist()
+                    )
+                ):
                     raise UnsafeUploadError("Invalid, encrypted or oversized Word document")
         except BadZipFile as exc:
             raise UnsafeUploadError("Invalid Word archive") from exc

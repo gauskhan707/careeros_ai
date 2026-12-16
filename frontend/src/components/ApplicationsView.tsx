@@ -1,13 +1,5 @@
 import React, { useState } from 'react';
-import {
-  CheckCircle2,
-  Download,
-  ExternalLink,
-  FileText,
-  Lock,
-  PlayCircle,
-  XCircle,
-} from 'lucide-react';
+import { CheckCircle2, Download, ExternalLink, FileText, Lock, PlayCircle, XCircle } from 'lucide-react';
 import { api } from '../api';
 import type { ApplicationData } from '../types';
 
@@ -25,13 +17,24 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
 
   const selected = applications.find((a) => a.id === selectedId) || applications[0] || null;
 
-  const [reuse,setReuse]=useState(false)
-  const show = (id:number) => {
-    if(id!==selectedId) {setAnswerEdits({});setReuse(false);setSelectedId(id);setMsg('')}
-  }
-  const diff=selected?.artifacts.find(a=>a.artifact_type==='tailored_resume_docx')?.diff_from_master?.[0]?.unified_diff_preview
-  const approvals=selected?.approvals.filter(a=>a.action_type==='submit_application')??[]
-  const transitions:Record<string,string[]>={submitted:['awaiting','interview','offer','rejected','withdrawn'],awaiting:['interview','offer','rejected','withdrawn'],interview:['offer','rejected','withdrawn'],offer:['withdrawn']}
+  const [reuse, setReuse] = useState(false);
+  const show = (id: number) => {
+    if (id !== selectedId) {
+      setAnswerEdits({});
+      setReuse(false);
+      setSelectedId(id);
+      setMsg('');
+    }
+  };
+  const diff = selected?.artifacts.find((a) => a.artifact_type === 'tailored_resume_docx')
+    ?.diff_from_master?.[0]?.unified_diff_preview;
+  const approvals = selected?.approvals.filter((a) => a.action_type === 'submit_application') ?? [];
+  const transitions: Record<string, string[]> = {
+    submitted: ['awaiting', 'interview', 'offer', 'rejected', 'withdrawn'],
+    awaiting: ['interview', 'offer', 'rejected', 'withdrawn'],
+    interview: ['offer', 'rejected', 'withdrawn'],
+    offer: ['withdrawn'],
+  };
   const runAction = async (fn: () => Promise<void>, successText: string) => {
     setBusy(true);
     setError('');
@@ -65,7 +68,8 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
           <div>
             <h2 className="card-title">Applications & Approval Queue ({applications.length})</h2>
             <p style={{ margin: '3px 0 0', color: 'var(--text-muted)', fontSize: '0.86rem' }}>
-              Prepare truthful DOCX/PDF materials, inspect diffs, resolve sensitive unknowns, and enforce cryptographic approvals (Dry-Run default ON).
+              Prepare truthful DOCX/PDF materials, inspect diffs, resolve sensitive unknowns, and enforce
+              cryptographic approvals (Dry-Run default ON).
             </p>
           </div>
         </div>
@@ -90,7 +94,14 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                 }}
                 onClick={() => show(app.id)}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    gap: '10px',
+                    flexWrap: 'wrap',
+                  }}
+                >
                   <div>
                     <div style={{ display: 'flex', gap: '6px', marginBottom: '5px', flexWrap: 'wrap' }}>
                       <span className={`badge ${app.is_demo ? 'badge-demo' : 'badge-live'}`}>
@@ -101,16 +112,20 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                       </span>
                       <span className="badge badge-neutral">{app.submission_mode}</span>
                     </div>
-                    <button className="title-btn" onClick={()=>show(app.id)}>{app.job_title}</button> · {app.employer_name}
+                    <button className="title-btn" onClick={() => show(app.id)}>
+                      {app.job_title}
+                    </button>{' '}
+                    · {app.employer_name}
                   </div>
                   <button
                     type="button"
                     className="btn btn-primary"
-                    disabled={busy||!['shortlisted','prepared','approved'].includes(app.status)}
+                    disabled={busy || !['shortlisted', 'prepared', 'approved'].includes(app.status)}
                     onClick={(e) => {
                       e.stopPropagation();
                       void runAction(async () => {
-                        show(app.id);await api.prepareApplication(app.id);
+                        show(app.id);
+                        await api.prepareApplication(app.id);
                       }, `Prepared tailored DOCX/PDF package for ${app.job_title}.`);
                     }}
                   >
@@ -131,21 +146,72 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
               </div>
 
               {/* Unknown Sensitive Screening Questions */}
-              <p>{selected.employer_name} · {selected.status}</p>
-              <div className="actions">{(transitions[selected.status]??[]).map(status=><button className="btn" key={status} disabled={busy} onClick={()=>void runAction(async()=>{await api.updateApplicationStatus(selected.id,status)},'Updated tracking status')}>Mark {status}</button>)}</div>
-              {selected.status==='failed_uncertain'&&<button className="btn" onClick={()=>{const note=window.prompt('Confirm no submission was made and record the evidence');if(note?.trim())void runAction(async()=>{await api.updateApplicationStatus(selected.id,'prepared',note)},'Ready for review')}}>Resolve uncertain submission</button>}
-              {(selected.unknown_questions.length > 0 || Object.keys(selected.screening_answers).length>0) && (
-                <div style={{ padding: '12px', background: 'var(--warn-soft)', borderRadius: '10px', marginBottom: '12px' }}>
+              <p>
+                {selected.employer_name} · {selected.status}
+              </p>
+              <div className="actions">
+                {(transitions[selected.status] ?? []).map((status) => (
+                  <button
+                    className="btn"
+                    key={status}
+                    disabled={busy}
+                    onClick={() =>
+                      void runAction(async () => {
+                        await api.updateApplicationStatus(selected.id, status);
+                      }, 'Updated tracking status')
+                    }
+                  >
+                    Mark {status}
+                  </button>
+                ))}
+              </div>
+              {selected.status === 'failed_uncertain' && (
+                <button
+                  className="btn"
+                  onClick={() => {
+                    const note = window.prompt('Confirm no submission was made and record the evidence');
+                    if (note?.trim())
+                      void runAction(async () => {
+                        await api.updateApplicationStatus(selected.id, 'prepared', note);
+                      }, 'Ready for review');
+                  }}
+                >
+                  Resolve uncertain submission
+                </button>
+              )}
+              {(selected.unknown_questions.length > 0 ||
+                Object.keys(selected.screening_answers).length > 0) && (
+                <div
+                  style={{
+                    padding: '12px',
+                    background: 'var(--warn-soft)',
+                    borderRadius: '10px',
+                    marginBottom: '12px',
+                  }}
+                >
                   <strong style={{ fontSize: '0.88rem', color: 'var(--warn)' }}>
-                    {selected.unknown_questions.length ? 'Please confirm your answers' : 'Saved screening answers'}
+                    {selected.unknown_questions.length
+                      ? 'Please confirm your answers'
+                      : 'Saved screening answers'}
                   </strong>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '8px' }}>
-                    {[...selected.unknown_questions,...Object.keys(selected.screening_answers).filter(k=>!selected.unknown_questions.some(q=>q.question_key===k)).map(k=>({question_key:k,prompt:k.replaceAll('_',' ')}))].map((uq) => (
+                  <div
+                    style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '8px' }}
+                  >
+                    {[
+                      ...selected.unknown_questions,
+                      ...Object.keys(selected.screening_answers)
+                        .filter((k) => !selected.unknown_questions.some((q) => q.question_key === k))
+                        .map((k) => ({ question_key: k, prompt: k.replaceAll('_', ' ') })),
+                    ].map((uq) => (
                       <div key={uq.question_key} className="field">
                         <label htmlFor={`ans-${uq.question_key}`}>{uq.prompt}</label>
                         <input
                           id={`ans-${uq.question_key}`}
-                          value={answerEdits[uq.question_key] ?? selected.screening_answers[uq.question_key] ?? ''}
+                          value={
+                            answerEdits[uq.question_key] ??
+                            selected.screening_answers[uq.question_key] ??
+                            ''
+                          }
                           onChange={(e) =>
                             setAnswerEdits((prev) => ({ ...prev, [uq.question_key]: e.target.value }))
                           }
@@ -153,11 +219,22 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                         />
                       </div>
                     ))}
-                    <label className="check"><input type="checkbox" checked={reuse} onChange={e=>setReuse(e.target.checked)}/>Reuse these edits in future applications</label>
-                    <button className="btn btn-primary" disabled={busy || !Object.keys(answerEdits).length || !!selected.submitted_at}
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={reuse}
+                        onChange={(e) => setReuse(e.target.checked)}
+                      />
+                      Reuse these edits in future applications
+                    </label>
+                    <button
+                      className="btn btn-primary"
+                      disabled={busy || !Object.keys(answerEdits).length || !!selected.submitted_at}
                       onClick={() =>
                         void runAction(async () => {
-                          await api.saveAnswers(selected.id, answerEdits,reuse);setAnswerEdits({});setReuse(false);
+                          await api.saveAnswers(selected.id, answerEdits, reuse);
+                          setAnswerEdits({});
+                          setReuse(false);
                         }, 'Saved verified screening answers (any prior stale approvals invalidated).')
                       }
                     >
@@ -169,20 +246,25 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
 
               {/* Generated Artifacts + Diff + ATS Verification */}
               <div style={{ marginBottom: '14px' }}>
-                <strong style={{ fontSize: '0.88rem' }}>Prepared Artifacts & ATS Checks ({selected.artifacts.length}):</strong>
+                <strong style={{ fontSize: '0.88rem' }}>
+                  Prepared Artifacts & ATS Checks ({selected.artifacts.length}):
+                </strong>
                 {selected.artifacts.length === 0 ? (
                   <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
                     Prepare your package to review the documents and compare them with your résumé.
                   </p>
                 ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '6px' }}>
-                    {selected.artifacts.map((art) => (
+                  <div
+                    style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '6px' }}
+                  >
+                    {selected.artifacts.map((art, index) => (
                       <div
                         key={art.id}
                         style={{
                           border: '1px solid var(--border)',
                           borderRadius: '8px',
-                          padding: '8px 10px',flexWrap:'wrap',
+                          padding: '8px 10px',
+                          flexWrap: 'wrap',
                           display: 'flex',
                           justifyContent: 'space-between',
                           alignItems: 'center',
@@ -191,16 +273,38 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                       >
                         <div style={{ fontSize: '0.82rem' }}>
                           <strong>{art.artifact_type}</strong>
+                          <div>
+                            {index < 3 ? 'Current package' : 'Previous revision'} · #{art.id}
+                          </div>
                           <div style={{ color: 'var(--text-muted)' }}>
-                            ATS Readable: {art.ats_readability_report?.ats_readable ? 'Yes' : 'Check'} · Words:{' '}
-                            {String(art.ats_readability_report?.extracted_words ?? 0)}
+                            ATS Readable: {art.ats_readability_report?.ats_readable ? 'Yes' : 'Check'} ·
+                            Words: {String(art.ats_readability_report?.extracted_words ?? 0)}
                           </div>
                         </div>
-                        <button className="btn" onClick={()=>api.download(selected.id,art.id,art.artifact_type).catch(e=>setError(String(e)))}>
+                        <button
+                          className="btn"
+                          onClick={() =>
+                            api
+                              .download(selected.id, art.id, art.artifact_type)
+                              .catch((e) => setError(String(e)))
+                          }
+                        >
                           <Download size={14} /> Download
                         </button>
-                        <details style={{width:'100%'}}><summary>Review text & evidence</summary><pre tabIndex={0}>{art.content_text}</pre>
-                          <pre tabIndex={0}>{JSON.stringify(art.source_facts,null,2)}</pre><small>SHA-256 {art.sha256}</small>
+                        <details style={{ width: '100%' }}>
+                          <summary>Review text & evidence</summary>
+                          <pre tabIndex={0}>{art.content_text}</pre>
+                          <a
+                            className="btn"
+                            download={art.artifact_type + '.txt'}
+                            href={
+                              'data:text/plain;charset=utf-8,' + encodeURIComponent(art.content_text)
+                            }
+                          >
+                            Save text
+                          </a>
+                          <pre tabIndex={0}>{JSON.stringify(art.source_facts, null, 2)}</pre>
+                          <small>SHA-256 {art.sha256}</small>
                         </details>
                       </div>
                     ))}
@@ -209,7 +313,8 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                         <summary style={{ cursor: 'pointer', fontSize: '0.84rem', fontWeight: 600 }}>
                           Preview Unified Diff vs Master Résumé
                         </summary>
-                        <pre tabIndex={0}
+                        <pre
+                          tabIndex={0}
                           style={{
                             fontSize: '0.74rem',
                             background: 'var(--surface-muted)',
@@ -228,15 +333,36 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
               </div>
 
               {/* Cryptographic Approval Gate */}
-              <div style={{ padding: '12px', background: 'var(--surface-muted)', borderRadius: '10px', marginBottom: '12px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, fontSize: '0.9rem' }}>
+              <div
+                style={{
+                  padding: '12px',
+                  background: 'var(--surface-muted)',
+                  borderRadius: '10px',
+                  marginBottom: '12px',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    fontWeight: 700,
+                    fontSize: '0.9rem',
+                  }}
+                >
                   <Lock size={15} /> Cryptographic Approval & Submission Gate
                 </div>
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px' }}>
                   <button
                     type="button"
                     className="btn btn-primary"
-                    disabled={busy || selected.artifacts.length === 0 || !!selected.unknown_questions.length || !!selected.submitted_at || Object.keys(answerEdits).length>0}
+                    disabled={
+                      busy ||
+                      selected.artifacts.length === 0 ||
+                      !!selected.unknown_questions.length ||
+                      !!selected.submitted_at ||
+                      Object.keys(answerEdits).length > 0
+                    }
                     onClick={() =>
                       void runAction(async () => {
                         await api.requestApproval(selected.id, true);
@@ -248,12 +374,15 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                   <button
                     type="button"
                     className="btn"
-                    disabled={busy || !['prepared','approved'].includes(selected.status)}
+                    disabled={busy || !['prepared', 'approved'].includes(selected.status)}
                     onClick={() => {
-                      const note=window.prompt('Only record a submission you already made yourself. Enter a receipt or confirmation note.')
-                      if(note?.trim())void runAction(async () => {
-                        await api.submitApplication(selected.id, 'manual_package', undefined, note);
-                      }, 'Recorded manual package submission.')
+                      const note = window.prompt(
+                        'Only record a submission you already made yourself. Enter a receipt or confirmation note.',
+                      );
+                      if (note?.trim())
+                        void runAction(async () => {
+                          await api.submitApplication(selected.id, 'manual_package', undefined, note);
+                        }, 'Recorded manual package submission.');
                     }}
                   >
                     Mark Submitted Manually
@@ -261,7 +390,9 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                 </div>
 
                 {approvals.length > 0 && (
-                  <div style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <div
+                    style={{ marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '6px' }}
+                  >
                     {approvals.slice(0, 3).map((ap) => (
                       <div
                         key={ap.id}
@@ -273,9 +404,17 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                           fontSize: '0.8rem',
                         }}
                       >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: '6px',
+                          }}
+                        >
                           <span>
-                            <strong>Approval #{ap.id}</strong> ({ap.status}) · {ap.dry_run ? 'Dry-Run' : 'Live'}
+                            <strong>Approval #{ap.id}</strong> ({ap.status}) ·{' '}
+                            {ap.dry_run ? 'Dry-Run' : 'Live'}
                           </span>
                           {ap.status === 'pending' && (
                             <div style={{ display: 'flex', gap: '6px' }}>
@@ -317,8 +456,15 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                             </button>
                           )}
                         </div>
-                        <div style={{ color: 'var(--text-muted)', marginTop: '3px', wordBreak: 'break-all' }}>
-                          {ap.target_destination} · Expires {new Date(ap.expires_at).toLocaleString()} · SHA-256 {ap.payload_hash}
+                        <div
+                          style={{
+                            color: 'var(--text-muted)',
+                            marginTop: '3px',
+                            wordBreak: 'break-all',
+                          }}
+                        >
+                          {ap.target_destination} · Expires {new Date(ap.expires_at).toLocaleString()} ·
+                          SHA-256 {ap.payload_hash}
                         </div>
                       </div>
                     ))}
@@ -326,7 +472,8 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                 )}
 
                 {Object.keys(selected.receipt || {}).length > 0 && (
-                  <pre tabIndex={0}
+                  <pre
+                    tabIndex={0}
                     style={{
                       marginTop: '10px',
                       fontSize: '0.75rem',

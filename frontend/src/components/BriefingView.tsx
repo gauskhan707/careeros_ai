@@ -1,20 +1,35 @@
-import React, {useState} from 'react'
-import {ArrowUpRight, Radar, RefreshCw, Sparkles, BookmarkCheck, Layers3, Target, Briefcase, MapPin} from 'lucide-react'
-import type {ApplicationData,DailyBriefingData,JobItem,ProfileData,SystemStatus} from '../types'
+import React, { useState } from 'react';
+import {
+  ArrowUpRight,
+  Radar,
+  RefreshCw,
+  Sparkles,
+  BookmarkCheck,
+  Layers3,
+  Target,
+  Briefcase,
+  MapPin,
+} from 'lucide-react';
+import type { ApplicationData, DailyBriefingData, JobItem, ProfileData, SystemStatus } from '../types';
 interface Props {
-  metrics:Record<string,number>;
+  metrics: Record<string, number>;
   status: SystemStatus | null;
   profile: ProfileData | null;
   jobs: JobItem[];
   applications: ApplicationData[];
   briefings: DailyBriefingData[];
-  onNavigate: (tab: 'feed' | 'applications' | 'discovery' | 'profile',query?:string,eligibility?:string) => void;
+  onNavigate: (
+    tab: 'feed' | 'applications' | 'discovery' | 'profile',
+    query?: string,
+    eligibility?: string,
+  ) => void;
   onRunMatching: () => Promise<void>;
   onSeedDemo: () => Promise<void>;
 }
 
 export const BriefingView: React.FC<Props> = ({
-  status,metrics,
+  status,
+  metrics,
   profile,
   jobs,
   applications,
@@ -23,58 +38,179 @@ export const BriefingView: React.FC<Props> = ({
   onRunMatching,
   onSeedDemo,
 }) => {
-  const [busy,setBusy]=useState(false)
-  const [error,setError]=useState('')
-  const run = async (fn:()=>Promise<void>)=>{setBusy(true);setError('');try{await fn()}catch(e){setError(String(e))}finally{setBusy(false)}}
-  const pending=applications.filter(a=>a.approvals.some(p=>p.status==='pending')).length
-  const latest=briefings[0]
-  const alertKey='careeros.alert.'+latest?.created_at
-  const [dismissed,setDismissed]=useState(sessionStorage.getItem(alertKey)==='yes')
-  const highlights=(latest?.highlights?.top_matches??[]) as Array<{job_id:number,title:string,employer:string}>
-  const date=new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',timeZone:'Asia/Kolkata'})
-  const cards=[
-    {title:'Eligible Matches',value:metrics.eligible,icon:Target,tab:'feed'},
-    {title:'Stretch roles',value:metrics.stretch,icon:Layers3,tab:'feed'},
-    {title:'Applications',value:applications.length,icon:Briefcase,tab:'applications'},
-    {title:'Pending reviews',value:pending,icon:BookmarkCheck,tab:'applications'},
-  ] as const
-  return <>
-    <section className="welcome card">
-      <div className="eyebrow">{date}</div>
-      <h2>{profile?.confirmed_by_user_at?'Your search at a glance':'Start with your career profile'}</h2>
-      <p>{profile?.confirmed_by_user_at?
-        `${status?.counts.jobs_live ?? 0} live listings stored · ${status?.counts.jobs_demo ?? 0} sample listings · ${status?.scheduler_enabled?'Daily search enabled':'Daily search off'}`:
-        'Upload a résumé, check the extracted details and choose which roles to look for.'}</p>
-      <div className="actions">
-        <button className="btn btn-primary" onClick={()=>onNavigate(profile?.confirmed_by_user_at?'discovery':'profile')}><Radar size={16}/>{profile?.confirmed_by_user_at?'Find new roles':'Set up profile'}</button>
-        {profile?.confirmed_by_user_at && <button className="btn" disabled={busy} onClick={()=>void run(onRunMatching)}><RefreshCw size={15}/> Refresh matches</button>}
-        {!profile?.confirmed_by_user_at && profile?.version===1 && !profile.resumes.length && <button className="btn" disabled={busy} onClick={()=>void run(onSeedDemo)}><Sparkles size={15}/> Load 6M Sample Scenario</button>}
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError('');
+    try {
+      await fn();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const pending = applications.filter((a) => a.approvals.some((p) => p.status === 'pending')).length;
+  const latest = briefings[0];
+  const alertKey = 'careeros.alert.' + latest?.created_at;
+  const [dismissed, setDismissed] = useState('');
+  const highlights = (latest?.highlights?.top_matches ?? []) as Array<{
+    job_id: number;
+    title: string;
+    employer: string;
+  }>;
+  const date = new Date().toLocaleDateString('en-IN', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    timeZone: 'Asia/Kolkata',
+  });
+  const cards = [
+    { title: 'Eligible Matches', value: metrics.eligible, icon: Target, tab: 'feed' },
+    { title: 'Stretch roles', value: metrics.stretch, icon: Layers3, tab: 'feed' },
+    { title: 'Applications', value: applications.length, icon: Briefcase, tab: 'applications' },
+    { title: 'Pending reviews', value: pending, icon: BookmarkCheck, tab: 'applications' },
+  ] as const;
+  return (
+    <>
+      <section className="welcome card">
+        <div className="eyebrow">{date}</div>
+        <h2>
+          {profile?.confirmed_by_user_at ? 'Your search at a glance' : 'Start with your career profile'}
+        </h2>
+        <p>
+          {profile?.confirmed_by_user_at
+            ? `${status?.counts.jobs_live ?? 0} live listings stored · ${status?.counts.jobs_demo ?? 0} sample listings · ${status?.scheduler_enabled ? 'Daily search enabled' : 'Daily search off'}`
+            : 'Upload a résumé, check the extracted details and choose which roles to look for.'}
+        </p>
+        <div className="actions">
+          <button
+            className="btn btn-primary"
+            onClick={() => onNavigate(profile?.confirmed_by_user_at ? 'discovery' : 'profile')}
+          >
+            <Radar size={16} />
+            {profile?.confirmed_by_user_at ? 'Find new roles' : 'Set up profile'}
+          </button>
+          {profile?.confirmed_by_user_at && (
+            <button className="btn" disabled={busy} onClick={() => void run(onRunMatching)}>
+              <RefreshCw size={15} /> Refresh matches
+            </button>
+          )}
+          {!profile?.confirmed_by_user_at && profile?.version === 1 && !profile.resumes.length && (
+            <button className="btn" disabled={busy} onClick={() => void run(onSeedDemo)}>
+              <Sparkles size={15} /> Load 6M Sample Scenario
+            </button>
+          )}
+        </div>
+        <svg className="orbit" aria-hidden="true" viewBox="0 0 300 210">
+          <g stroke="currentColor" fill="none">
+            {[45, 70, 95, 120, 145].map((r) => (
+              <circle key={r} cx="155" cy="105" r={r} />
+            ))}
+            <path d="M0 168 Q65 15 162 117 T304 32" strokeDasharray="5 4" strokeWidth="2" />
+          </g>
+          <g transform="translate(155,105) rotate(32)">
+            <circle r="40" fill="#fff" />
+            <path d="M0 -35L-13 0 0 35 13 0Z" fill="#10796c" />
+            <path d="M0 35L-13 0H13Z" fill="#a2d6c8" />
+            <circle r="5" fill="#fff" />
+          </g>
+          <circle cx="62" cy="87" r="7" fill="#ec9d5b" />
+          <circle cx="245" cy="135" r="5" fill="#10796c" />
+        </svg>
+      </section>
+      {error && (
+        <div className="banner banner-error" role="alert">
+          {error}
+        </div>
+      )}
+      {latest && (
+        <div role="status" className="banner banner-info">
+          {latest.summary_text} {latest.partial_warnings.join(' · ')}
+        </div>
+      )}
+      {latest &&
+        profile?.preferences.notifications_enabled &&
+        latest.notified_job_ids.length > 0 &&
+        dismissed !== alertKey &&
+        localStorage.getItem(alertKey) !== 'yes' && (
+          <section className="card" role="status">
+            <div className="card-header">
+              <h2 className="card-title">
+                New since your previous briefing · {latest.notified_job_ids.length}
+              </h2>
+              <button
+                className="btn"
+                onClick={() => {
+                  localStorage.setItem(alertKey, 'yes');
+                  setDismissed(alertKey);
+                }}
+              >
+                Dismiss
+              </button>
+            </div>
+            {highlights.map((h) => (
+              <p key={h.job_id}>
+                {h.title} · {h.employer}
+              </p>
+            ))}
+          </section>
+        )}
+      <div className="kpi-grid">
+        {cards.map((c) => (
+          <button
+            key={c.title}
+            className="kpi-card"
+            onClick={() =>
+              onNavigate(
+                c.tab,
+                '',
+                c.title === 'Eligible Matches'
+                  ? 'eligible'
+                  : c.title === 'Stretch roles'
+                    ? 'potentially_eligible'
+                    : '',
+              )
+            }
+          >
+            <c.icon size={20} />
+            <span className="kpi-label">{c.title}</span>
+            <strong className="kpi-value">{c.value}</strong>
+          </button>
+        ))}
       </div>
-      <svg className="orbit" aria-hidden="true" viewBox="0 0 300 210">
-        <g stroke="currentColor" fill="none">{[45,70,95,120,145].map(r=><circle key={r} cx="155" cy="105" r={r}/>)}
-        <path d="M0 168 Q65 15 162 117 T304 32" strokeDasharray="5 4" strokeWidth="2"/></g>
-        <g transform="translate(155,105) rotate(32)"><circle r="40" fill="#fff"/><path d="M0 -35L-13 0 0 35 13 0Z" fill="#10796c"/><path d="M0 35L-13 0H13Z" fill="#a2d6c8"/><circle r="5" fill="#fff"/></g>
-        <circle cx="62" cy="87" r="7" fill="#ec9d5b"/><circle cx="245" cy="135" r="5" fill="#10796c"/>
-      </svg>
-    </section>
-    {error&&<div className="banner banner-error" role="alert">{error}</div>}
-    {latest&&<div role="status" className="banner banner-info">{latest.summary_text} {latest.partial_warnings.join(' · ')}</div>}
-    {latest && profile?.preferences.notifications_enabled && latest.notified_job_ids.length>0 && !dismissed &&
-      <section className="card" role="status"><div className="card-header"><h2 className="card-title">New since your previous briefing · {latest.notified_job_ids.length}</h2>
-        <button className="btn" onClick={()=>{sessionStorage.setItem(alertKey,'yes');setDismissed(true)}}>Dismiss</button></div>
-        {highlights.map(h=><p key={h.job_id}>{h.title} · {h.employer}</p>)}</section>}
-    <div className="kpi-grid">{cards.map(c=><button key={c.title} className="kpi-card" onClick={()=>onNavigate(c.tab,'',c.title==='Eligible Matches'?'eligible':c.title==='Stretch roles'?'potentially_eligible':'')}>
-      <c.icon size={20}/><span className="kpi-label">{c.title}</span><strong className="kpi-value">{c.value}</strong></button>)}</div>
-    <section className="card shortlist">
-      <div className="card-header"><div><h2 className="card-title">Priority matches</h2><small>Grouped by location preference · Fit scores are estimates</small></div>
-      <button className="btn" onClick={()=>onNavigate('feed')}>Open feed <ArrowUpRight size={16}/></button></div>
-      {!jobs.length && <p>No priority matches yet. Confirm your profile and run discovery to start reviewing roles.</p>}
-      {jobs.map(j=><button key={j.id} className="match-row" onClick={()=>onNavigate('feed',j.canonical_title)}>
-        <span className="monogram">{j.employer_name.slice(0,2).toUpperCase()}</span>
-        <span><strong>{j.canonical_title}</strong><small>{j.employer_name} · {j.is_demo?'Demo':j.verification_status.replaceAll('_',' ')}</small></span>
-        <span className="where"><MapPin size={14}/> {j.location_raw||'Location unknown'} · Tier {j.geo_tier}</span>
-        <span className="fit">{Math.round(j.match?.overall_score||0)}% fit</span>
-      </button>)}
-    </section>
-  </>
-}
+      <section className="card shortlist">
+        <div className="card-header">
+          <div>
+            <h2 className="card-title">Priority matches</h2>
+            <small>Grouped by location preference · Fit scores are estimates</small>
+          </div>
+          <button className="btn" onClick={() => onNavigate('feed')}>
+            Open feed <ArrowUpRight size={16} />
+          </button>
+        </div>
+        {!jobs.length && (
+          <p>
+            No priority matches yet. Confirm your profile and run discovery to start reviewing roles.
+          </p>
+        )}
+        {jobs.map((j) => (
+          <button key={j.id} className="match-row" onClick={() => onNavigate('feed', j.canonical_title)}>
+            <span className="monogram">{j.employer_name.slice(0, 2).toUpperCase()}</span>
+            <span>
+              <strong>{j.canonical_title}</strong>
+              <small>
+                {j.employer_name} · {j.is_demo ? 'Demo' : j.verification_status.replaceAll('_', ' ')}
+              </small>
+            </span>
+            <span className="where">
+              <MapPin size={14} /> {j.location_raw || 'Location unknown'} · Tier {j.geo_tier}
+            </span>
+            <span className="fit">{Math.round(j.match?.overall_score || 0)}% fit</span>
+          </button>
+        ))}
+      </section>
+    </>
+  );
+};

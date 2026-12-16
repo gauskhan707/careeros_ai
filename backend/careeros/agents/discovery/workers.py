@@ -312,14 +312,26 @@ DEFAULT_SOURCES_CATALOG: list[dict[str, Any]] = [
 ]
 
 
-DEFAULT_SOURCES_CATALOG.extend([
-    {**DEFAULT_SOURCES_CATALOG[0], "name":"Freehire · Worldwide remote",
-     "adapter_key":"freehire_remote", "category":"remote_board", "regions_json":["GLOBAL"]},
-    {**DEFAULT_SOURCES_CATALOG[0], "name":"JobsForce India · Regional and fresher roles",
-     "adapter_key":"jobsforce_india", "base_url":"https://jobsforceindia.com/api/public/v1/jobs",
-     "regions_json":["IN"], "terms_notes":"Public read-only search. Preserve JobsForce attribution, listing and apply URLs.",
-     "capabilities_json":["regional_jobs","monthly_pay","fresher"]}
-])
+DEFAULT_SOURCES_CATALOG.extend(
+    [
+        {
+            **DEFAULT_SOURCES_CATALOG[0],
+            "name": "Freehire · Worldwide remote",
+            "adapter_key": "freehire_remote",
+            "category": "remote_board",
+            "regions_json": ["GLOBAL"],
+        },
+        {
+            **DEFAULT_SOURCES_CATALOG[0],
+            "name": "JobsForce India · Regional and fresher roles",
+            "adapter_key": "jobsforce_india",
+            "base_url": "https://jobsforceindia.com/api/public/v1/jobs",
+            "regions_json": ["IN"],
+            "terms_notes": "Public read-only search. Preserve JobsForce attribution, listing and apply URLs.",
+            "capabilities_json": ["regional_jobs", "monthly_pay", "fresher"],
+        },
+    ]
+)
 
 
 def ensure_default_sources(db: Session) -> list[Source]:
@@ -328,10 +340,13 @@ def ensure_default_sources(db: Session) -> list[Source]:
     flags = settings.capability_flags()
     rows: list[Source] = []
     for entry in DEFAULT_SOURCES_CATALOG:
-        if entry["adapter_key"] in {"remoteok","workingnomads","remotive","jobicy"}:
-            entry = {**entry,"status":"disabled"}
+        if entry["adapter_key"] in {"remoteok", "workingnomads", "remotive", "jobicy"}:
+            entry = {**entry, "status": "disabled"}
         if entry["requires_credentials"]:
-            entry = {**entry,"terms_notes":"Keyed service. Automatic activation disabled. Verify terms and pricing before use."}
+            entry = {
+                **entry,
+                "terms_notes": "Keyed service. Automatic activation disabled. Verify terms and pricing before use.",
+            }
         key = entry["adapter_key"]
         existing = db.query(Source).filter(Source.adapter_key == key).first()
         creds_ok = True if not entry["requires_credentials"] else bool(flags.get(key, False))
@@ -358,8 +373,8 @@ def ensure_default_sources(db: Session) -> list[Source]:
         else:
             existing.credentials_configured = creds_ok
             if existing.requires_credentials:
-                existing.status="disabled"
-                existing.terms_notes=entry["terms_notes"]
+                existing.status = "disabled"
+                existing.terms_notes = entry["terms_notes"]
             rows.append(existing)
     db.commit()
     return db.query(Source).order_by(Source.id.asc()).all()
@@ -382,17 +397,31 @@ def enrich_employer_from_candidate(db: Session, cand: RawJobCandidate) -> Employ
     elif "smartrecruiters.com/" in url_low:
         ats_platform = "smartrecruiters"
 
-    india_present = (
-        "in" in [c.lower() for c in cand.countries]
-        or any(
-            k in cand.location_raw.lower()
-            for k in ("india", "mumbai", "pune", "hyderabad", "bangalore", "bengaluru", "delhi", "noida", "gurgaon", "gurugram")
+    india_present = "in" in [c.lower() for c in cand.countries] or any(
+        k in cand.location_raw.lower()
+        for k in (
+            "india",
+            "mumbai",
+            "pune",
+            "hyderabad",
+            "bangalore",
+            "bengaluru",
+            "delhi",
+            "noida",
+            "gurgaon",
+            "gurugram",
         )
     )
 
     parsed = urlparse(cand.source_url)
     parts = parsed.path.strip("/").split("/")
-    if parsed.hostname in {"jobs.lever.co","boards.greenhouse.io","job-boards.greenhouse.io","jobs.ashbyhq.com","jobs.smartrecruiters.com"} and re.fullmatch(r"[a-zA-Z0-9_-]{1,90}",parts[0]):
+    if parsed.hostname in {
+        "jobs.lever.co",
+        "boards.greenhouse.io",
+        "job-boards.greenhouse.io",
+        "jobs.ashbyhq.com",
+        "jobs.smartrecruiters.com",
+    } and re.fullmatch(r"[a-zA-Z0-9_-]{1,90}", parts[0]):
         ats_slug = parts[0]
     if emp is None:
         emp = Employer(
@@ -409,7 +438,7 @@ def enrich_employer_from_candidate(db: Session, cand: RawJobCandidate) -> Employ
         if ats_platform and not emp.ats_platform:
             emp.ats_platform = ats_platform
         if ats_slug:
-            emp.ats_slug=ats_slug
+            emp.ats_slug = ats_slug
         if india_present:
             emp.india_presence = True
         sources_seen = set((emp.intel_json or {}).get("observed_sources", []))
@@ -427,81 +456,132 @@ BOARD_HOSTS = {
 }
 
 
-def board_identity(url: str) -> tuple[str,str] | None:
+def board_identity(url: str) -> tuple[str, str] | None:
     """Only extract a tenant label. Requests always use the vetted adapter's API origin."""
     try:
-        parsed=urlparse(url)
+        parsed = urlparse(url)
     except ValueError:
         return None
-    platform=BOARD_HOSTS.get(parsed.netloc.lower())
-    slug=parsed.path.split("/")[1] if parsed.path.startswith("/") else ""
-    if (not platform or parsed.scheme != "https" or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,62}",slug)
-        or slug.lower() in {"embed","api","jobs","apply","search"}):
+    platform = BOARD_HOSTS.get(parsed.netloc.lower())
+    slug = parsed.path.split("/")[1] if parsed.path.startswith("/") else ""
+    if (
+        not platform
+        or parsed.scheme != "https"
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,62}", slug)
+        or slug.lower() in {"embed", "api", "jobs", "apply", "search"}
+    ):
         return None
-    return platform,slug
+    return platform, slug
 
 
-def propose_board(db: Session,url: str) -> Source | None:
+def propose_board(db: Session, url: str) -> Source | None:
     import hashlib
     from careeros.agents.discovery.adapters import DEFAULT_BOARDS
-    board=board_identity(url)
+
+    board = board_identity(url)
     if not board:
         return None
-    platform,slug=board
-    if any(key.casefold()==slug.casefold() for key,_ in DEFAULT_BOARDS[platform]):
+    platform, slug = board
+    if any(key.casefold() == slug.casefold() for key, _ in DEFAULT_BOARDS[platform]):
         return None
-    key="watch_"+platform+"_"+hashlib.sha256(slug.casefold().encode()).hexdigest()[:24]
+    key = "watch_" + platform + "_" + hashlib.sha256(slug.casefold().encode()).hexdigest()[:24]
     if db.query(Source).filter_by(adapter_key=key).first():
         return None
-    src=Source(name=f"{platform.title()} board · {slug}",adapter_key=key,category="watchlist",
-        base_url=f"https://{urlparse(url).netloc.lower()}/{slug}",regions_json=["UNKNOWN"],
-        capabilities_json=["public_job_board"],access_method="board",status="quarantined",
-        approved_by_user=False,requires_credentials=False,credentials_configured=False,
-        rate_limit_rpm=5,cost_per_call_usd=0,attribution_required=True,
-        terms_notes=f"Confirm the employer and access rights first. Search results, limits and health roll up to {platform} direct.")
+    src = Source(
+        name=f"{platform.title()} board · {slug}",
+        adapter_key=key,
+        category="watchlist",
+        base_url=f"https://{urlparse(url).netloc.lower()}/{slug}",
+        regions_json=["UNKNOWN"],
+        capabilities_json=["public_job_board"],
+        access_method="board",
+        status="quarantined",
+        approved_by_user=False,
+        requires_credentials=False,
+        credentials_configured=False,
+        rate_limit_rpm=5,
+        cost_per_call_usd=0,
+        attribution_required=True,
+        terms_notes=f"Confirm the employer and access rights first. Search results, limits and health roll up to {platform} direct.",
+    )
     db.add(src)
     db.flush()
     return src
 
 
-def active_boards(sources: list[Source]) -> dict[str,list[str]]:
-    tenants={}
+def active_boards(sources: list[Source]) -> dict[str, list[str]]:
+    tenants = {}
     for src in sources:
-        if src.access_method=="board" and src.status=="active" and src.approved_by_user:
-            identity=board_identity(src.base_url)
+        if src.access_method == "board" and src.status == "active" and src.approved_by_user:
+            identity = board_identity(src.base_url)
             if identity:
-                platform,slug=identity
-                tenants.setdefault(platform,[]).append(slug)
+                platform, slug = identity
+                tenants.setdefault(platform, []).append(slug)
     return tenants
 
 
 def discover_new_sources_quarantined(db: Session, candidates: list[RawJobCandidate]) -> list[str]:
     """Worker 7: Register newly spotted external career/ATS domains into quarantined state for human approval."""
     known_hosts = {urlparse(s.base_url).netloc.lower() for s in db.query(Source).all()}
-    known_hosts.update({"freehire.me", "himalayas.app", "remotive.com", "jobicy.com", "remoteok.com", "www.workingnomads.com", "weworkremotely.com", "www.arbeitnow.com", "boards-api.greenhouse.io", "job-boards.greenhouse.io", "boards.greenhouse.io", "jobs.lever.co", "api.lever.co", "jobs.ashbyhq.com", "api.ashbyhq.com", "jobs.smartrecruiters.com", "api.smartrecruiters.com", "news.ycombinator.com", "demo.careeros.invalid"})
+    known_hosts.update(
+        {
+            "freehire.me",
+            "himalayas.app",
+            "remotive.com",
+            "jobicy.com",
+            "remoteok.com",
+            "www.workingnomads.com",
+            "weworkremotely.com",
+            "www.arbeitnow.com",
+            "boards-api.greenhouse.io",
+            "job-boards.greenhouse.io",
+            "boards.greenhouse.io",
+            "jobs.lever.co",
+            "api.lever.co",
+            "jobs.ashbyhq.com",
+            "api.ashbyhq.com",
+            "jobs.smartrecruiters.com",
+            "api.smartrecruiters.com",
+            "news.ycombinator.com",
+            "demo.careeros.invalid",
+        }
+    )
 
     newly_quarantined: list[str] = []
     for cand in candidates:
         # Extract only fixed-host ATS links from untrusted hiring signals. Never follow a link here.
-        links=re.findall(r'https://[A-Za-z.-]+/[A-Za-z0-9_-]+(?=[/\s?"<>#]|$)',cand.description_html_or_text[:20000])
-        for url in (cand.source_url,cand.apply_url,*dict.fromkeys(links)):
-            board=propose_board(db,url or "")
+        links = re.findall(
+            r'https://[A-Za-z.-]+/[A-Za-z0-9_-]+(?=[/\s?"<>#]|$)',
+            cand.description_html_or_text[:20000],
+        )
+        for url in (cand.source_url, cand.apply_url, *dict.fromkeys(links)):
+            board = propose_board(db, url or "")
             if board:
                 newly_quarantined.append(board.base_url)
-            if url not in (cand.source_url,cand.apply_url):
+            if url not in (cand.source_url, cand.apply_url):
                 continue
             if not url:
                 continue
             try:
                 validate_link(url)
-                parsed=urlparse(url)
+                parsed = urlparse(url)
             except ValueError:
                 continue
             host = parsed.netloc.lower()
             if not host or host in known_hosts:
                 continue
             # Look for direct ATS / career subdomains worth reviewing
-            if any(marker in host for marker in ("careers.", "jobs.", "apply.", "workable.com", "myworkdayjobs.com", "recruitee.com")):
+            if any(
+                marker in host
+                for marker in (
+                    "careers.",
+                    "jobs.",
+                    "apply.",
+                    "workable.com",
+                    "myworkdayjobs.com",
+                    "recruitee.com",
+                )
+            ):
                 adapter_key = f"discovered_{re.sub(r'[^a-z0-9]+', '_', host)[:50]}"
                 if not db.query(Source).filter(Source.adapter_key == adapter_key).first():
                     src = Source(
@@ -560,12 +640,20 @@ async def inspect_public_job_url(
         return {"ok": False, "error": "Provide a public HTTP or HTTPS listing link"}
     if not manual_description.strip():
         if urlparse(url).scheme != "https" or urlparse(url).hostname not in {
-            "boards-api.greenhouse.io", "api.ashbyhq.com", "api.lever.co", "api.smartrecruiters.com"
+            "boards-api.greenhouse.io",
+            "api.ashbyhq.com",
+            "api.lever.co",
+            "api.smartrecruiters.com",
         }:
-            return {"ok": False, "error": "Paste the job description. Automatic imports are limited to public ATS APIs."}
+            return {
+                "ok": False,
+                "error": "Paste the job description. Automatic imports are limited to public ATS APIs.",
+            }
         try:
             async with httpx.AsyncClient() as client:
-                fetched_status, final_url, raw, _ = await safe_fetch_bytes(client, url, timeout=12.0)
+                fetched_status, final_url, raw, _ = await safe_fetch_bytes(
+                    client, url, timeout=12.0
+                )
             if fetched_status < 400:
                 html_text = raw.decode("utf-8", errors="replace")
                 soup = BeautifulSoup(html_text, "html.parser")
@@ -626,7 +714,9 @@ async def inspect_public_job_url(
 
     from careeros.agents.discovery.persistence import upsert_normalized_job
 
-    job, created = upsert_normalized_job(db, source=manual_src, provider_run_id=None, cand=cand, norm=norm)
+    job, created = upsert_normalized_job(
+        db, source=manual_src, provider_run_id=None, cand=cand, norm=norm
+    )
     db.commit()
     return {
         "ok": True,

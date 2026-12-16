@@ -5,11 +5,11 @@ This repository implements **CareerOS AI** per `CareerOS_AI_Codex_Master_Prompt.
 ## Repository Layout
 - `backend/careeros/` — Python 3.12 FastAPI modular monolith:
   - `config.py` — Pydantic settings with safe local defaults (`127.0.0.1`, dry-run default, zero spend cap)
-  - `db/` — SQLAlchemy 2.0 models (all 23 tables) & Alembic migrations
+  - `db/` — SQLAlchemy 2.0 models (25 tables including execution leases and request logs) & Alembic migrations
   - `security/` — SSRF URL guard, HTML/prompt-injection sanitizer, secret redactor, Fernet crypto, deterministic `ApprovalGate`
   - `orchestrator/` — Task leases, checkpoints, retries, cancellation/kill switch, budget enforcement, IST daily scheduler
   - `agents/` — Domain 1 (`discovery`), Domain 2 (`matching`), Domain 3 (`applications`)
-  - `api/` — Versioned REST endpoints + health/SSE/ops
+  - `api/` — REST endpoints, health, operations and opt-in read-only previews
 - `backend/tests/` — Pytest unit, integration, security, and acceptance suites
 - `frontend/` — React + TypeScript + Vite SPA dashboard + Vitest + Playwright E2E tests
 - `docs/` — `ARCHITECTURE.md`, `PROVIDER_AUDIT.md`, `SECURITY.md`, `ACCEPTANCE.md`, `OPERATIONS.md`
@@ -27,4 +27,4 @@ This repository implements **CareerOS AI** per `CareerOS_AI_Codex_Master_Prompt.
 - Run backend tests: `.\.venv\Scripts\python.exe -m pytest -q`
 - Run backend server: `.\.venv\Scripts\uvicorn.exe careeros.main:app --host 127.0.0.1 --port 8000`
 - Run frontend dev: `cd frontend; npm run dev`
-- Run frontend tests: `cd frontend; npm test`
+- Run frontend tests: `cd frontend; npm.cmd test`

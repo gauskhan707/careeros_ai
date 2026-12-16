@@ -44,7 +44,9 @@ def _is_public_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool
 
 
 # Installed per provider task so every request and redirect consumes its own slot.
-before_request: ContextVar[Callable[[], Awaitable[None]] | None] = ContextVar("before_request", default=None)
+before_request: ContextVar[Callable[[], Awaitable[None]] | None] = ContextVar(
+    "before_request", default=None
+)
 
 
 def validate_link(url: str) -> str:
@@ -53,7 +55,12 @@ def validate_link(url: str) -> str:
         raise UnsafeURLError("Invalid link")
     parsed = urlparse(url)
     host = (parsed.hostname or "").rstrip(".").lower()
-    if parsed.scheme not in {"http", "https"} or not host or "@" in parsed.netloc or "%" in parsed.netloc:
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not host
+        or "@" in parsed.netloc
+        or "%" in parsed.netloc
+    ):
         raise UnsafeURLError("Invalid web destination")
     if parsed.port not in {None, 80, 443}:
         raise UnsafeURLError("Unexpected port")
@@ -79,7 +86,9 @@ def validate_outbound_url(url: str, *, allow_localhost_in_test: bool = False) ->
     validate_link(url)
     # DNS resolution check
     try:
-        addr_infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
+        addr_infos = socket.getaddrinfo(
+            host, parsed.port or (443 if parsed.scheme == "https" else 80)
+        )
     except socket.gaierror as exc:
         raise UnsafeURLError(f"Hostname resolution failed for {host}: {exc}") from exc
 
@@ -114,12 +123,20 @@ async def safe_fetch_bytes(
         if reserve:
             await reserve()
         async with client.stream(
-            method, current_url, headers=request_headers, params=params if hop == 0 else None,
-            timeout=timeout, follow_redirects=False
+            method,
+            current_url,
+            headers=request_headers,
+            params=params if hop == 0 else None,
+            timeout=timeout,
+            follow_redirects=False,
         ) as resp:
             if resp.is_redirect:
                 target = urljoin(current_url, resp.headers.get("location", ""))
-                if headers or urlparse(target).netloc != urlparse(url).netloc or urlparse(target).scheme != "https":
+                if (
+                    headers
+                    or urlparse(target).netloc != urlparse(url).netloc
+                    or urlparse(target).scheme != "https"
+                ):
                     raise UnsafeURLError("Refusing credentialed, cross-host or insecure redirect")
                 current_url = target
                 continue

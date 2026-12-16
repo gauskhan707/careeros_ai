@@ -1,77 +1,31 @@
-# CareerOS AI — Operations, Scheduling & Deployment Guide
+# Operating guide
 
-## 1. Quick Start for Beginners (Windows PowerShell)
+## Windows
 
-### Option A: One-Command Launcher
-```powershell
-cd C:\DataScience_Lab\1_CareerOS-AI
-.\scripts\start_windows.ps1
-```
-Then open **http://127.0.0.1:8000** in your browser.
+From the repository, run `.\scripts\start_windows.ps1`. Use `-CheckOnly` to run dependency checks, build, migrations and configuration validation without starting a listener. This still updates the configured database. Use `-RefreshDependencies` to reinstall after dependency changes. The application binds to 127.0.0.1:8000. Use one server process and one database. For split development, run `.\.venv\Scripts\python.exe -m uvicorn careeros.main:app --host 127.0.0.1 --port 8000` and `npm.cmd run dev` in frontend. The optional Bash launcher is untested here.
 
-### Option B: Manual Step-by-Step (Windows)
-1. Activate / verify Python 3.12 virtual environment:
-   ```powershell
-   .\.venv\Scripts\alembic.exe upgrade head
-   ```
-2. Build the web UI (if not built):
-   ```powershell
-   cd frontend; npm install; npm run build; cd ..
-   ```
-3. Start the server locally (`127.0.0.1:8000`):
-   ```powershell
-   .\.venv\Scripts\uvicorn.exe careeros.main:app --host 127.0.0.1 --port 8000
-   ```
+Before upgrading, stop the server and make a private copy of the complete data directory, any external DB and the server configuration. Use `.\.venv\Scripts\python.exe -m alembic current` and `upgrade head`. If a preexisting schema was made without Alembic, compare its tables, constraints and columns with the initial revision before adopting a migration baseline. Do not blindly stamp a database. A fresh install runs through revisions 3ade01d47e5f and 214ebedb2f81. When changing DATA_DIR, also set CAREEROS_DATABASE_URL explicitly.
 
-### First-Time User Walkthrough
-1. **Try Sample Mode or Upload Your Résumé:**
-   - Open **Career Profile** -> click **Load 6-Month Sample Fixture** to explore with hypothetical data, OR click **Upload Résumé** (`.pdf`, `.docx`, `.txt`, `.md`).
-   - Review extracted facts (Employment vs Internships vs Projects vs Education are kept strictly separate), adjust your Mumbai radius / preferred cities / target roles, and click **Confirm & Save Profile**.
-2. **Run Job Discovery:**
-   - Open **Sources & Discovery** -> click **Run Live Discovery Now** (or paste individual Naukri/LinkedIn/company URLs in **Manual URL / Restricted Portal Import**).
-3. **Review Ranked Matches:**
-   - Open **Opportunity Feed** (sorted in exact 9-tier India-first geographic order by default). Click any job to read quoted mandatory checks, subscores (`Skills 30% / Experience 25% / Location 20% / Portfolio 15% / Alignment 10%`), skill gaps, and original application URL.
-4. **Prepare & Approve Applications (Safe Dry-Run Default):**
-   - Click **Shortlist** -> open **Applications & Approvals** -> click **Prepare Package** to generate ATS-readable `.docx` and `.pdf` files plus unified diff from your master résumé.
-   - Fill in any flagged sensitive unknown questions (such as expected CTC or visa sponsorship).
-   - Request Dry-Run Approval -> Approve -> Execute Dry-Run (or click **Mark Submitted Manually** after applying on the employer's official portal).
+## Daily operation
 
----
+- Security & Ops persists the 06:00 discovery and 08:00 briefing check times in India time. A briefing is generated when the search finishes. The later check can recover a missing window. Select catch up once or wait for the next window. A brief is a daily snapshot, so subsequent new jobs may appear in the feed first.
+- Enabling the schedule after the scheduled time can immediately start a public search. `-EnableScheduler` or CAREEROS_SCHEDULER_ENABLED=true forces it on until the flag is removed and the server restarted. Environment cron defaults initialize new preferences. Existing profiles use their saved times.
+- With scheduling enabled, CAREEROS_INCREMENTAL_ENABLED=true adds smaller Freehire, Himalayas and JobsForce passes at noon and 18:00 IST. These recompute matches from bounded refreshes. They do not implement provider-specific delta streams. Weekly insights are rolling seven-day queries. Alerts appear in the app. No email, push or OS notifications.
+- Monitor next run, budget, provider health, partial warnings and redacted audit records. Default daily limit is 100 discovery requests. The measured 25-row-per-adapter comparison used 52. Adding watches and retries increases usage. Manual public searches count too. Short-lived integration previews and manual imports are separate user requests outside this ledger. Under partial coverage, review the affected adapter before retrying. Disable problematic feeds or stop the active search. In-flight reads may finish. Stop the server for a full halt.
+- A process must stay running and the machine awake. Recovery uses persisted windows and a lease with expiry. A crash can require waiting for lease expiry and restarting. A cancelled window is not automatically replayed. Use a manual search to refresh sooner. Check `/api/ops/scheduler` and `/api/discovery/runs` with the same credentials as the UI.
 
-## 2. Daily Automation (IST Defaults) & Important Local Limitation
+## Backups and recovery
 
-- **Default IST Schedule (`Asia/Kolkata`):**
-  - `06:00 IST`: Daily discovery & verification across active permitted sources within daily/monthly budgets.
-  - `08:00 IST`: Daily briefing compilation (surfaces partial provider warnings and avoids duplicate alerts for already-notified jobs).
-- **Important Local-Mode Warning:**
-  - Running CareerOS AI on your Windows laptop executes scheduled jobs **only while your computer is awake and the CareerOS process is running** (e.g., started via `.\scripts\start_windows.ps1 -EnableScheduler` or Windows Task Scheduler).
-  - If your PC was asleep at 06:00 IST, the **Missed-Run Recovery Policy** (`run_once_on_startup` by default, or `skip_until_next_window`) recovers the day's missed window cleanly once on startup without duplicating jobs.
+Security & Ops writes an encrypted profile ZIP under `data/backups` and downloads plaintext JSON. The ZIP needs the original secret or `data/.local_fernet.key`. Keep a protected copy of the key separately. Restore either format only from a trusted copy. It replaces profile facts, preferences and saved answers. Reconfirm the profile and recheck sensitive answers. Restoring invalidates pending approvals. Delete a demo profile before importing a live snapshot.
 
----
+The profile bundle excludes résumé binaries, job history, applications, artifacts, approvals and operational logs. For full local recovery stop the server, copy the entire private data directory including SQLite WAL files and the original configuration to secure offline storage. Restore the complete set to the same paths on a separate isolated installation running the same code version. Verify the profile and document links, check integrity, migrate if necessary and review pending activity before enabling the scheduler. Full-system recovery has not been rehearsed. For PostgreSQL use a database-native backup plus the file volume and keys.
 
-## 3. Optional Hosted Deployment & Cost Estimate
+## Optional private host
 
-To run 24/7 even when your laptop is off:
-1. Provision a small VPS (e.g., 2 vCPU / 2–4 GB RAM Linux VM) or Docker host using `docker-compose.yml` (includes `pgvector/pgvector:pg16` + CareerOS app).
-2. **Mandatory Security Steps Before Exposing Beyond Localhost:**
-   - Set a strong random `CAREEROS_AUTH_TOKEN` and `CAREEROS_SECRET_KEY` in `.env`.
-   - Bind behind HTTPS (Caddy/Nginx TLS reverse proxy) — never expose plain HTTP on the public internet.
-   - Keep `CAREEROS_DRY_RUN_DEFAULT=true` and `CAREEROS_MAX_MONTHLY_USD_BUDGET=0.00` unless you explicitly enable paid APIs.
-3. **Realistic Monthly Cost Estimate:**
-   - Local PC mode + free live sources + deterministic local matching: **$0.00 / month**.
-   - Hosted small VPS (e.g., Hetzner/DigitalOcean/AWS Lightsail 2 GB–4 GB): **~$5–$12 / month**.
-   - Optional keyed LLM/search APIs (only if you supply keys & raise `CAREEROS_MAX_MONTHLY_USD_BUDGET`): **$0–$10 / month**.
+No cloud resources were created. For budgeting, an [AWS Lightsail Linux instance](https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-bundles.html) with public IPv4 and 2 GB is listed at USD 12/month, or USD 24 for 4 GB. Verify local region, tax, storage, transfer and backup charges. Size from actual memory usage. This estimate excludes external APIs.
 
----
+1. On an authorized private host with Docker Compose, use protected environment values for POSTGRES_PASSWORD (URL-safe), CAREEROS_AUTH_TOKEN and a different CAREEROS_SECRET_KEY. Generate unique high-entropy secrets of at least 32 characters. Leave scheduling off during validation. Never include tokens in the image or command history.
+2. Run `docker compose config --quiet` then `docker compose up -d --build`. Keep PostgreSQL private. The app port publishes on host loopback only. Use a private tunnel or authenticated TLS reverse proxy with an explicit CAREEROS_CORS_ORIGINS origin, restricted firewall, trusted proxy settings and request limits. Never publish raw HTTP.
+3. Unlock the dashboard, confirm health, upload and download synthetic data, verify persistence across a restart, check an isolated restore and inspect logs. Enable one scheduler only after that. Preserve named volumes. Use `docker compose stop` to pause.
 
-## 4. Backup, Restore & Complete Deletion
-- **Backup:** Open **Security & Ops** -> click **Export Backup (ZIP + JSON)** (or `POST /api/ops/backup`). Archives are saved to `data/backups/`.
-- **Restore:** Click **Restore Snapshot JSON** (`POST /api/ops/restore`) to recover profile, preferences, skill evidence, and saved screening answers.
-- **Delete:** Open **Career Profile** -> **Delete Profile** (`DELETE /api/profile`) to wipe profile rows and unlink uploaded résumé files from disk.
-
----
-
-## 5. Adding a New Discovery Source Safely
-1. Create an adapter implementing `DiscoveryAdapter` (`backend/careeros/agents/discovery/base.py`) using `safe_fetch_bytes` (SSRF + redirect hop checks) and `sanitize_untrusted_text`.
-2. Register it in `build_adapter_registry()` (`adapters.py`) and `DEFAULT_SOURCES_CATALOG` (`workers.py`).
-3. Newly discovered unverified domains automatically enter `status="quarantined"` (`approved_by_user=False`) and require explicit approval in **Sources & Discovery** before executing.
+The Compose path is a deployment proposal. Docker, PostgreSQL and the hosted scheduler were not executed in this Windows environment.

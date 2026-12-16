@@ -21,7 +21,9 @@ from careeros.security.approval_gate import (
     verify_and_consume_approval,
 )
 
-router = APIRouter(prefix="/api/discovery", tags=["discovery"], dependencies=[Depends(verify_api_access)])
+router = APIRouter(
+    prefix="/api/discovery", tags=["discovery"], dependencies=[Depends(verify_api_access)]
+)
 
 
 class DiscoveryRunRequest(BaseModel):
@@ -43,13 +45,16 @@ class InspectUrlRequest(BaseModel):
 
 
 @router.post("/boards")
-def add_board(payload: InspectUrlRequest,db: Session=Depends(get_db)):
+def add_board(payload: InspectUrlRequest, db: Session = Depends(get_db)):
     from careeros.agents.discovery.workers import propose_board
-    board=propose_board(db,payload.url)
+
+    board = propose_board(db, payload.url)
     if not board:
-        raise HTTPException(422,"Use a new public job board URL from Greenhouse, Ashby, Lever or SmartRecruiters")
+        raise HTTPException(
+            422, "Use a new public job board URL from Greenhouse, Ashby, Lever or SmartRecruiters"
+        )
     db.commit()
-    return {"id":board.id,"status":board.status}
+    return {"id": board.id, "status": board.status}
 
 
 @router.get("/sources")
@@ -84,19 +89,25 @@ def list_sources(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
 
 
 @router.post("/sources/{source_id}/status")
-def update_source_status(source_id: int, payload: SourceToggleRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+def update_source_status(
+    source_id: int, payload: SourceToggleRequest, db: Session = Depends(get_db)
+) -> dict[str, Any]:
     src = db.get(Source, source_id)
     if src is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Source not found")
 
     if payload.action == "disable":
         if not src.approved_by_user:
-            raise HTTPException(403,"This source has not passed review")
+            raise HTTPException(403, "This source has not passed review")
         src.status = "disabled"
         db.commit()
         return {"id": src.id, "status": src.status}
 
-    if src.access_method == "disabled_restricted" or src.requires_credentials or src.cost_per_call_usd:
+    if (
+        src.access_method == "disabled_restricted"
+        or src.requires_credentials
+        or src.cost_per_call_usd
+    ):
         raise HTTPException(403, "Restricted or metered sources cannot be enabled here")
     if payload.action == "approve_quarantined":
         if src.status != "quarantined":
@@ -135,17 +146,26 @@ def update_source_status(source_id: int, payload: SourceToggleRequest, db: Sessi
 
     # Enable existing user-approved source
     if src.access_method == "disabled_restricted":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Restricted scraping sources cannot be enabled")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Restricted scraping sources cannot be enabled",
+        )
     if src.status == "quarantined" or not src.approved_by_user:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Quarantined sources require approve_quarantined with approval")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Quarantined sources require approve_quarantined with approval",
+        )
     src.status = "active"
     db.commit()
     return {"id": src.id, "status": src.status}
 
 
 @router.post("/sources/approvals/{approval_id}/decide")
-def decide_source_approval(approval_id: int, approve: bool, db: Session = Depends(get_db)) -> dict[str, Any]:
+def decide_source_approval(
+    approval_id: int, approve: bool, db: Session = Depends(get_db)
+) -> dict[str, Any]:
     from careeros.db.models import Approval
+
     record = db.get(Approval, approval_id)
     if not record or record.action_type != "approve_discovered_source":
         raise HTTPException(403, "Not a source approval")
@@ -157,14 +177,16 @@ def decide_source_approval(approval_id: int, approve: bool, db: Session = Depend
 
 
 @router.post("/run")
-async def trigger_discovery(payload: DiscoveryRunRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+async def trigger_discovery(
+    payload: DiscoveryRunRequest, db: Session = Depends(get_db)
+) -> dict[str, Any]:
     res = await run_discovery_orchestration(
         db,
         source_keys=payload.source_keys,
         max_per_source=payload.max_per_source,
         trigger="manual",
     )
-    if res["status"] in {"busy","cancelled"}:
+    if res["status"] in {"busy", "cancelled"}:
         return res
     match_res = run_matching_for_active_profile(db)
     res["matching"] = match_res
@@ -172,7 +194,9 @@ async def trigger_discovery(payload: DiscoveryRunRequest, db: Session = Depends(
 
 
 @router.post("/inspect-url")
-async def inspect_job_url(payload: InspectUrlRequest, db: Session = Depends(get_db)) -> dict[str, Any]:
+async def inspect_job_url(
+    payload: InspectUrlRequest, db: Session = Depends(get_db)
+) -> dict[str, Any]:
     result = await inspect_public_job_url(
         db,
         url=payload.url,

@@ -25,7 +25,9 @@ from careeros.services.profile_service import get_or_create_active_profile
 SCORE_VERSION = "heuristic-v2.0"
 
 
-def _collect_profile_skills(profile: Profile, evidences: list[SkillEvidence]) -> tuple[dict[str, str], list[SkillEvidence], list[SkillEvidence], list[SkillEvidence]]:
+def _collect_profile_skills(
+    profile: Profile, evidences: list[SkillEvidence]
+) -> tuple[dict[str, str], list[SkillEvidence], list[SkillEvidence], list[SkillEvidence]]:
     """Return (skill_to_provenance, employment_list, internship_list, project_list)."""
     skill_sources: dict[str, str] = {}
     employment: list[SkillEvidence] = []
@@ -76,14 +78,16 @@ def _evaluate_eligibility(
 
     # 1. Verification / open status check
     if job.verification_status in {"expired", "withdrawn"}:
-        checks.append({
-            "constraint": "listing_open",
-            "outcome": "fail",
-            "strictness": "mandatory",
-            "evidence_quote": f"Posting status is {job.verification_status}.",
-            "source_url": job.canonical_url,
-            "timestamp": now_iso,
-        })
+        checks.append(
+            {
+                "constraint": "listing_open",
+                "outcome": "fail",
+                "strictness": "mandatory",
+                "evidence_quote": f"Posting status is {job.verification_status}.",
+                "source_url": job.canonical_url,
+                "timestamp": now_iso,
+            }
+        )
         ineligible_reasons.append(f"Posting is {job.verification_status}")
 
     # 2. Geography & Work Authorization check
@@ -94,196 +98,312 @@ def _evaluate_eligibility(
             uncertain.append("India work authorization is unconfirmed.")
         if job.remote_scope == "country_restricted":
             if job.remote_restrictions_text or job.location_raw:
-                checks.append({
-                    "constraint": "geography_work_authorization",
-                    "outcome": "fail",
+                checks.append(
+                    {
+                        "constraint": "geography_work_authorization",
+                        "outcome": "fail",
+                        "strictness": "mandatory",
+                        "evidence_quote": job.remote_restrictions_text or job.location_raw,
+                        "source_url": job.canonical_url,
+                        "timestamp": now_iso,
+                    }
+                )
+                ineligible_reasons.append(
+                    f"Remote restricted outside India: {job.remote_restrictions_text or job.location_raw}"
+                )
+        elif job.remote_scope == "timezone_restricted":
+            checks.append(
+                {
+                    "constraint": "geography_timezone",
+                    "outcome": "uncertain",
                     "strictness": "mandatory",
                     "evidence_quote": job.remote_restrictions_text or job.location_raw,
                     "source_url": job.canonical_url,
                     "timestamp": now_iso,
-                })
-                ineligible_reasons.append(f"Remote restricted outside India: {job.remote_restrictions_text or job.location_raw}")
-        elif job.remote_scope == "timezone_restricted":
-            checks.append({
-                "constraint": "geography_timezone",
-                "outcome": "uncertain",
-                "strictness": "mandatory",
-                "evidence_quote": job.remote_restrictions_text or job.location_raw,
-                "source_url": job.canonical_url,
-                "timestamp": now_iso,
-            })
+                }
+            )
             uncertain.append("Timezone restriction may conflict with IST; verify async overlap.")
         elif job.remote_scope == "unknown":
-            checks.append({
-                "constraint": "geography_work_authorization",
-                "outcome": "unknown",
-                "strictness": "mandatory",
-                "evidence_quote": job.location_raw or "Remote without explicit country eligibility",
-                "source_url": job.canonical_url,
-                "timestamp": now_iso,
-            })
-            uncertain.append("Remote listing has no explicit India / worldwide eligibility evidence.")
+            checks.append(
+                {
+                    "constraint": "geography_work_authorization",
+                    "outcome": "unknown",
+                    "strictness": "mandatory",
+                    "evidence_quote": job.location_raw
+                    or "Remote without explicit country eligibility",
+                    "source_url": job.canonical_url,
+                    "timestamp": now_iso,
+                }
+            )
+            uncertain.append(
+                "Remote listing has no explicit India / worldwide eligibility evidence."
+            )
         else:
-            checks.append({
-                "constraint": "geography_work_authorization",
-                "outcome": "pass",
-                "strictness": "mandatory",
-                "evidence_quote": job.remote_restrictions_text or job.location_raw,
-                "source_url": job.canonical_url,
-                "timestamp": now_iso,
-            })
+            checks.append(
+                {
+                    "constraint": "geography_work_authorization",
+                    "outcome": "pass",
+                    "strictness": "mandatory",
+                    "evidence_quote": job.remote_restrictions_text or job.location_raw,
+                    "source_url": job.canonical_url,
+                    "timestamp": now_iso,
+                }
+            )
     elif job.geo_tier == 9:
         desc_low = job.description_sanitized.lower()
-        if any(p in desc_low for p in ("no sponsorship", "without sponsorship", "must already be authorized", "citizens only")):
-            checks.append({
-                "constraint": "international_visa_sponsorship",
-                "outcome": "fail",
-                "strictness": "mandatory",
-                "evidence_quote": "Posting restricts candidates requiring visa sponsorship.",
-                "source_url": job.canonical_url,
-                "timestamp": now_iso,
-            })
+        if any(
+            p in desc_low
+            for p in (
+                "no sponsorship",
+                "without sponsorship",
+                "must already be authorized",
+                "citizens only",
+            )
+        ):
+            checks.append(
+                {
+                    "constraint": "international_visa_sponsorship",
+                    "outcome": "fail",
+                    "strictness": "mandatory",
+                    "evidence_quote": "Posting restricts candidates requiring visa sponsorship.",
+                    "source_url": job.canonical_url,
+                    "timestamp": now_iso,
+                }
+            )
             if profile.needs_sponsorship:
                 ineligible_reasons.append("International role does not sponsor visas")
         elif any(p in desc_low for p in ("visa sponsorship", "relocation", "sponsor")):
-            checks.append({
-                "constraint": "international_visa_sponsorship",
-                "outcome": "pass_conditional",
-                "strictness": "mandatory",
-                "evidence_quote": f"Mentions relocation/visa support ({job.location_raw}).",
-                "source_url": job.canonical_url,
-                "timestamp": now_iso,
-            })
-            potential_reasons.append("International relocation role requires visa sponsorship confirmation.")
+            checks.append(
+                {
+                    "constraint": "international_visa_sponsorship",
+                    "outcome": "pass_conditional",
+                    "strictness": "mandatory",
+                    "evidence_quote": f"Mentions relocation/visa support ({job.location_raw}).",
+                    "source_url": job.canonical_url,
+                    "timestamp": now_iso,
+                }
+            )
+            potential_reasons.append(
+                "International relocation role requires visa sponsorship confirmation."
+            )
         else:
-            checks.append({
-                "constraint": "international_visa_sponsorship",
-                "outcome": "unknown",
-                "strictness": "mandatory",
-                "evidence_quote": job.location_raw,
-                "source_url": job.canonical_url,
-                "timestamp": now_iso,
-            })
-            uncertain.append("International location: visa sponsorship policy not explicitly stated.")
+            checks.append(
+                {
+                    "constraint": "international_visa_sponsorship",
+                    "outcome": "unknown",
+                    "strictness": "mandatory",
+                    "evidence_quote": job.location_raw,
+                    "source_url": job.canonical_url,
+                    "timestamp": now_iso,
+                }
+            )
+            uncertain.append(
+                "International location: visa sponsorship policy not explicitly stated."
+            )
     else:
         # India Tier 3-8
-        checks.append({
-            "constraint": "geography_work_authorization",
-            "outcome": "pass" if india_authorized else "unknown",
-            "strictness": "mandatory",
-            "evidence_quote": f"Located in India ({job.location_raw}) matching India authorization.",
-            "source_url": job.canonical_url,
-            "timestamp": now_iso,
-        })
+        checks.append(
+            {
+                "constraint": "geography_work_authorization",
+                "outcome": "pass" if india_authorized else "unknown",
+                "strictness": "mandatory",
+                "evidence_quote": f"Located in India ({job.location_raw}) matching India authorization.",
+                "source_url": job.canonical_url,
+                "timestamp": now_iso,
+            }
+        )
         if not india_authorized:
             uncertain.append("India work authorization not confirmed in profile.")
 
     # 3. Experience check — strictly uses verified full-time employment months (never inflates with projects!)
     emp_years = round((profile.experience_months_verified or 0) / 12.0, 2)
-    senior = re.search(r"\b(?:staff|principal|architect|director|vp|head|senior|sr|lead|manager|iii|iv|am/m)\b",job.canonical_title,re.I)
-    if senior and emp_years < 2 and not re.search(r"\b(?:junior|assistant|trainee|intern)\b",job.canonical_title,re.I):
+    senior = re.search(
+        r"\b(?:staff|principal|architect|director|vp|head|senior|sr|lead|manager|iii|iv|am/m)\b",
+        job.canonical_title,
+        re.I,
+    )
+    if (
+        senior
+        and emp_years < 2
+        and not re.search(r"\b(?:junior|assistant|trainee|intern)\b", job.canonical_title, re.I)
+    ):
         ineligible_reasons.append("Outside early-career target based on title seniority")
-        checks.append({"constraint":"seniority", "outcome":"fail", "strictness":"heuristic",
-            "evidence_quote":job.canonical_title, "source_url":job.canonical_url,"timestamp":now_iso})
+        checks.append(
+            {
+                "constraint": "seniority",
+                "outcome": "fail",
+                "strictness": "heuristic",
+                "evidence_quote": job.canonical_title,
+                "source_url": job.canonical_url,
+                "timestamp": now_iso,
+            }
+        )
     if job.experience_min_years is not None:
         gap = job.experience_min_years - emp_years
         if gap <= 0:
-            checks.append({
-                "constraint": "experience_years",
-                "outcome": "pass",
-                "strictness": "strict" if job.experience_strict else "flexible",
-                "evidence_quote": f"Requires {job.experience_min_years}+ yrs; confirmed employment = {emp_years} yrs ({profile.experience_months_verified}m).",
-                "source_url": job.canonical_url,
-                "timestamp": now_iso,
-            })
+            checks.append(
+                {
+                    "constraint": "experience_years",
+                    "outcome": "pass",
+                    "strictness": "strict" if job.experience_strict else "flexible",
+                    "evidence_quote": f"Requires {job.experience_min_years}+ yrs; confirmed employment = {emp_years} yrs ({profile.experience_months_verified}m).",
+                    "source_url": job.canonical_url,
+                    "timestamp": now_iso,
+                }
+            )
         elif job.experience_strict:
-            checks.append({
-                "constraint": "experience_years",
-                "outcome": "fail",
-                "strictness": "mandatory",
-                "evidence_quote": f"Strict {job.experience_min_years}+ yrs required vs {emp_years} yrs verified employment.",
-                "source_url": job.canonical_url,
-                "timestamp": now_iso,
-            })
+            checks.append(
+                {
+                    "constraint": "experience_years",
+                    "outcome": "fail",
+                    "strictness": "mandatory",
+                    "evidence_quote": f"Strict {job.experience_min_years}+ yrs required vs {emp_years} yrs verified employment.",
+                    "source_url": job.canonical_url,
+                    "timestamp": now_iso,
+                }
+            )
             ineligible_reasons.append(
                 f"Requires {job.experience_min_years}+ years strictly (candidate has {profile.experience_months_verified} months verified employment)"
             )
             missing.append(f"{job.experience_min_years}+ years experience (strict)")
         elif gap <= 2.0 and not job.experience_strict:
             is_stretch = True
-            checks.append({
-                "constraint": "experience_years",
-                "outcome": "stretch",
-                "strictness": "flexible",
-                "evidence_quote": f"Preferred {job.experience_min_years}+ yrs (flexible); candidate has {emp_years} yrs employment.",
-                "source_url": job.canonical_url,
-                "timestamp": now_iso,
-            })
-            potential_reasons.append(f"Stretch role: prefers {job.experience_min_years}+ yrs (flexible requirement).")
+            checks.append(
+                {
+                    "constraint": "experience_years",
+                    "outcome": "stretch",
+                    "strictness": "flexible",
+                    "evidence_quote": f"Preferred {job.experience_min_years}+ yrs (flexible); candidate has {emp_years} yrs employment.",
+                    "source_url": job.canonical_url,
+                    "timestamp": now_iso,
+                }
+            )
+            potential_reasons.append(
+                f"Stretch role: prefers {job.experience_min_years}+ yrs (flexible requirement)."
+            )
             missing.append(f"{job.experience_min_years}+ years preferred (flexible stretch)")
         else:
-            checks.append({
-                "constraint": "experience_years",
-                "outcome": "fail",
-                "strictness": "likely_mandatory",
-                "evidence_quote": f"Asks for {job.experience_min_years}+ yrs vs {emp_years} yrs verified employment.",
-                "source_url": job.canonical_url,
-                "timestamp": now_iso,
-            })
-            ineligible_reasons.append(f"Experience gap too wide ({job.experience_min_years}+ yrs vs {emp_years} yrs)")
+            checks.append(
+                {
+                    "constraint": "experience_years",
+                    "outcome": "fail",
+                    "strictness": "likely_mandatory",
+                    "evidence_quote": f"Asks for {job.experience_min_years}+ yrs vs {emp_years} yrs verified employment.",
+                    "source_url": job.canonical_url,
+                    "timestamp": now_iso,
+                }
+            )
+            ineligible_reasons.append(
+                f"Experience gap too wide ({job.experience_min_years}+ yrs vs {emp_years} yrs)"
+            )
             missing.append(f"{job.experience_min_years}+ years experience")
 
     # 4. Degree check where explicitly mandatory
     if job.degree_strict and job.required_degree:
-        has_edu = any(e.category == "education" and
-            re.search(r"\b"+re.escape(job.required_degree.casefold().replace(".",""))+r"\b",e.title.casefold().replace(".",""))
-            for e in evidences)
+        has_edu = any(
+            e.category == "education"
+            and re.search(
+                r"\b" + re.escape(job.required_degree.casefold().replace(".", "")) + r"\b",
+                e.title.casefold().replace(".", ""),
+            )
+            for e in evidences
+        )
         if not has_edu:
-            uncertain.append(f"Requires {job.required_degree}; confirm education entries in profile.")
-            checks.append({
-                "constraint": "required_degree",
-                "outcome": "unknown",
-                "strictness": "mandatory",
-                "evidence_quote": f"Posting states mandatory degree ({job.required_degree}); degree match unconfirmed.",
-                "source_url": job.canonical_url,
-                "timestamp": now_iso,
-            })
+            uncertain.append(
+                f"Requires {job.required_degree}; confirm education entries in profile."
+            )
+            checks.append(
+                {
+                    "constraint": "required_degree",
+                    "outcome": "unknown",
+                    "strictness": "mandatory",
+                    "evidence_quote": f"Posting states mandatory degree ({job.required_degree}); degree match unconfirmed.",
+                    "source_url": job.canonical_url,
+                    "timestamp": now_iso,
+                }
+            )
 
     # 5. User hard preferences (work mode & employment type)
     allowed_types = {t.lower() for t in (pref.employment_types_json or [])}
-    if allowed_types and job.employment_type != "unknown" and job.employment_type.lower() not in allowed_types:
-        ineligible_reasons.append(f"Employment type '{job.employment_type}' excluded by user preferences")
+    if (
+        allowed_types
+        and job.employment_type != "unknown"
+        and job.employment_type.lower() not in allowed_types
+    ):
+        ineligible_reasons.append(
+            f"Employment type '{job.employment_type}' excluded by user preferences"
+        )
 
     allowed_modes = {m.lower() for m in (pref.work_modes_json or [])}
     if allowed_modes and job.work_mode != "unknown" and job.work_mode.lower() not in allowed_modes:
         ineligible_reasons.append(f"Work mode '{job.work_mode}' excluded by user preferences")
 
-    strict_cert = re.search(r"\b(?:must (?:hold|have)|required|mandatory)\b[^.;\n]{0,55}\b(?:certified|certification)\b|\b(?:certification|certified)\b[^.;\n]{0,55}\b(?:required|mandatory)\b",job.description_sanitized,re.I)
-    if strict_cert and not any(e.category=="certification" and len(e.title)>4 and e.title.casefold() in strict_cert.group().casefold() for e in evidences):
+    strict_cert = re.search(
+        r"\b(?:must (?:hold|have)|required|mandatory)\b[^.;\n]{0,55}\b(?:certified|certification)\b|\b(?:certification|certified)\b[^.;\n]{0,55}\b(?:required|mandatory)\b",
+        job.description_sanitized,
+        re.I,
+    )
+    if strict_cert and not any(
+        e.category == "certification"
+        and len(e.title) > 4
+        and e.title.casefold() in strict_cert.group().casefold()
+        for e in evidences
+    ):
         uncertain.append("Confirm required certification")
-        checks.append({"constraint":"certification", "outcome":"unknown", "strictness":"mandatory",
-            "evidence_quote":strict_cert.group(), "source_url":job.canonical_url,"timestamp":now_iso})
-    if job.geo_tier in {t["tier"] for t in pref.geo_priority_tiers_json if not t.get("enabled", True)}:
+        checks.append(
+            {
+                "constraint": "certification",
+                "outcome": "unknown",
+                "strictness": "mandatory",
+                "evidence_quote": strict_cert.group(),
+                "source_url": job.canonical_url,
+                "timestamp": now_iso,
+            }
+        )
+    if job.geo_tier in {
+        t["tier"] for t in pref.geo_priority_tiers_json if not t.get("enabled", True)
+    }:
         ineligible_reasons.append("Location excluded by preferences")
     if is_stretch and not pref.include_stretch_roles:
         ineligible_reasons.append("Stretch roles disabled")
-    if job.experience_min_years is not None and job.experience_min_years > pref.experience_max_years and not pref.include_stretch_roles:
+    if (
+        job.experience_min_years is not None
+        and job.experience_min_years > pref.experience_max_years
+        and not pref.include_stretch_roles
+    ):
         ineligible_reasons.append("Exceeds preferred experience range")
-    if job.remote_scope=="global_remote_india_eligible" and job.experience_min_years is None and (
-        len(job.description_sanitized.strip())<125 or re.search(r"\b(?:ii|iii|experienced)\b",job.canonical_title,re.I)):
-        uncertain.append("Limited evidence for a global role. Verify seniority and India hiring with the employer.")
+    if (
+        job.remote_scope == "global_remote_india_eligible"
+        and job.experience_min_years is None
+        and (
+            len(job.description_sanitized.strip()) < 125
+            or re.search(r"\b(?:ii|iii|experienced)\b", job.canonical_title, re.I)
+        )
+    ):
+        uncertain.append(
+            "Limited evidence for a global role. Verify seniority and India hiring with the employer."
+        )
     if not job.description_sanitized.strip() and job.experience_min_years is None:
         uncertain.append("Posting has no description. Check the requirements with the employer.")
-    if job.verification_status=="unknown":
+    if job.verification_status == "unknown":
         uncertain.append("Open status has not been verified.")
     if job.injection_flags_json:
         uncertain.append("Flagged posting text requires manual verification.")
     missing.extend(r for r in ineligible_reasons if r not in missing)
     for check in checks:
-        if check["constraint"] in {"experience_years","required_degree","international_visa_sponsorship"}:
-            key = {"experience_years":r"\b(?:years?|yrs?)\b","required_degree":re.escape(job.required_degree),
-                   "international_visa_sponsorship":"visa|sponsor|relocat"}[check["constraint"]]
-            excerpt = re.search(r"[^.\n]{0,70}(?:"+key+r")[^.\n]{0,85}",job.description_sanitized,re.I)
+        if check["constraint"] in {
+            "experience_years",
+            "required_degree",
+            "international_visa_sponsorship",
+        }:
+            key = {
+                "experience_years": r"\b(?:years?|yrs?)\b",
+                "required_degree": re.escape(job.required_degree),
+                "international_visa_sponsorship": "visa|sponsor|relocat",
+            }[check["constraint"]]
+            excerpt = re.search(
+                r"[^.\n]{0,70}(?:" + key + r")[^.\n]{0,85}", job.description_sanitized, re.I
+            )
             if excerpt:
                 check["explanation"] = check["evidence_quote"]
                 check["evidence_quote"] = excerpt.group().strip()
@@ -304,12 +424,24 @@ def run_matching_for_active_profile(db: Session) -> dict[str, Any]:
     """Run Agent 2 eligibility + evidence-backed ranking across all canonical jobs."""
     profile = get_or_create_active_profile(db)
     pref = profile.preferences or Preference(profile_id=profile.id)
-    evidences = db.query(SkillEvidence).filter(SkillEvidence.profile_id == profile.id, SkillEvidence.verified_by_user.is_(True)).all() if profile.confirmed_by_user_at else []
+    evidences = (
+        db.query(SkillEvidence)
+        .filter(SkillEvidence.profile_id == profile.id, SkillEvidence.verified_by_user.is_(True))
+        .all()
+        if profile.confirmed_by_user_at
+        else []
+    )
     from careeros.agents.discovery.persistence import refresh_expiry
+
     refresh_expiry(db)
     jobs = db.query(JobCanonical).all()
-    eligibility_by_job = {e.job_canonical_id:e for e in db.query(EligibilityAssessment).filter_by(profile_id=profile.id)}
-    matches_by_job = {m.job_canonical_id:m for m in db.query(MatchAssessment).filter_by(profile_id=profile.id)}
+    eligibility_by_job = {
+        e.job_canonical_id: e
+        for e in db.query(EligibilityAssessment).filter_by(profile_id=profile.id)
+    }
+    matches_by_job = {
+        m.job_canonical_id: m for m in db.query(MatchAssessment).filter_by(profile_id=profile.id)
+    }
 
     if not jobs:
         return {"evaluated": 0, "counts": {}}
@@ -354,17 +486,26 @@ def run_matching_for_active_profile(db: Session) -> dict[str, Any]:
     weights = {k: v / weight_sum for k, v in weights.items()}
 
     target_role_tokens = {
-        r.lower().strip() for r in ((pref.target_roles_json or []) + (pref.role_synonyms_json or [])) if r.strip()
+        r.lower().strip()
+        for r in ((pref.target_roles_json or []) + (pref.role_synonyms_json or []))
+        if r.strip()
     }
     enabled_tiers = {
         int(t["tier"]) for t in (pref.geo_priority_tiers_json or []) if t.get("enabled", True)
     } or set(range(1, 10))
 
-    counts: dict[str, int] = {"eligible": 0, "potentially_eligible": 0, "unknown": 0, "ineligible": 0}
+    counts: dict[str, int] = {
+        "eligible": 0,
+        "potentially_eligible": 0,
+        "unknown": 0,
+        "ineligible": 0,
+    }
     now = utcnow()
 
     for idx, job in enumerate(jobs):
-        elig_status, is_stretch, checks, missing, uncertain = _evaluate_eligibility(job, profile, pref, evidences)
+        elig_status, is_stretch, checks, missing, uncertain = _evaluate_eligibility(
+            job, profile, pref, evidences
+        )
         counts[elig_status] = counts.get(elig_status, 0) + 1
 
         # Upsert EligibilityAssessment
@@ -401,7 +542,9 @@ def run_matching_for_active_profile(db: Session) -> dict[str, Any]:
 
         explicit_ratio = (len(matched_skills) / len(req_skills)) if req_skills else 0.55
         sem_sim = semantic_sims[idx]
-        skills_score = round(min(100.0, (explicit_ratio * 65.0) + (min(1.0, sem_sim * 2.2) * 35.0)), 1)
+        skills_score = round(
+            min(100.0, (explicit_ratio * 65.0) + (min(1.0, sem_sim * 2.2) * 35.0)), 1
+        )
 
         # Subscore 2: Experience (uses verified employment + separate internship credit without inflation)
         emp_yrs = (profile.experience_months_verified or 0) / 12.0
@@ -430,9 +573,13 @@ def run_matching_for_active_profile(db: Session) -> dict[str, Any]:
             loc_score = 85.0 if job.geo_tier < 9 else 55.0
 
         # Subscore 4: Portfolio & Project Evidence
-        proj_blob = " ".join(f"{p.title} {p.description} {' '.join(p.skills_json or [])}" for p in projects).lower()
+        proj_blob = " ".join(
+            f"{p.title} {p.description} {' '.join(p.skills_json or [])}" for p in projects
+        ).lower()
         proj_hits = sum(1 for sk in req_skills if sk.lower() in proj_blob)
-        has_github = bool((profile.links_json or {}).get("github") or any(p.evidence_url for p in projects))
+        has_github = bool(
+            (profile.links_json or {}).get("github") or any(p.evidence_url for p in projects)
+        )
         if projects:
             portfolio_score = min(100.0, 48.0 + proj_hits * 14.0 + (15.0 if has_github else 0.0))
         else:
@@ -440,13 +587,27 @@ def run_matching_for_active_profile(db: Session) -> dict[str, Any]:
 
         for p in projects[:2]:
             if any(sk.lower() in f"{p.title} {p.description}".lower() for sk in req_skills):
-                citations.append({"claim": f"Portfolio alignment via '{p.title}'", "source": p.evidence_url or "Confirmed Project"})
+                citations.append(
+                    {
+                        "claim": f"Portfolio alignment via '{p.title}'",
+                        "source": p.evidence_url or "Confirmed Project",
+                    }
+                )
 
         # Subscore 5: Role & Salary Alignment (missing salary treated as neutral UNKNOWN, NEVER zero!)
         title_low = job.canonical_title.lower()
-        role_hit = any(rt in title_low or title_low in rt for rt in target_role_tokens) or job.normalized_role_family != "other"
+        role_hit = (
+            any(rt in title_low or title_low in rt for rt in target_role_tokens)
+            or job.normalized_role_family != "other"
+        )
         base_align = 85.0 if role_hit else 45.0
-        if job.salary_known and pref.salary_min and job.salary_max and job.salary_currency == pref.salary_currency and job.salary_period == pref.salary_period:
+        if (
+            job.salary_known
+            and pref.salary_min
+            and job.salary_max
+            and job.salary_currency == pref.salary_currency
+            and job.salary_period == pref.salary_period
+        ):
             if job.salary_max < pref.salary_min:
                 base_align -= 25.0
             else:
@@ -474,20 +635,35 @@ def run_matching_for_active_profile(db: Session) -> dict[str, Any]:
             f"Build a small verifiable GitHub micro-project demonstrating {gap} before applying."
             for gap in skill_gaps[:3]
         ]
-        interview_topics = [f"{sk} fundamentals & applied tradeoffs" for sk in (matched_skills[:3] or req_skills[:3])]
+        interview_topics = [
+            f"{sk} fundamentals & applied tradeoffs"
+            for sk in (matched_skills[:3] or req_skills[:3])
+        ]
         if job.normalized_role_family == "genai_engineer":
-            interview_topics.append("RAG chunking, hybrid retrieval, grounding & evaluation metrics")
+            interview_topics.append(
+                "RAG chunking, hybrid retrieval, grounding & evaluation metrics"
+            )
         elif job.normalized_role_family in {"ml_engineer", "data_scientist"}:
-            interview_topics.append("Leakage prevention, validation splits, precision-recall tradeoffs")
+            interview_topics.append(
+                "Leakage prevention, validation splits, precision-recall tradeoffs"
+            )
 
         if elig_status == "ineligible":
             next_action = f"Skip or review blocker: {'; '.join(missing[:2]) or 'Mandatory constraint mismatch'}"
         elif elig_status == "unknown":
-            next_action = "Verify remote/visa eligibility on original posting before preparing application."
+            next_action = (
+                "Verify remote/visa eligibility on original posting before preparing application."
+            )
         elif is_stretch:
-            next_action = "Stretch role: shortlist if portfolio projects strongly offset experience gap."
+            next_action = (
+                "Stretch role: shortlist if portfolio projects strongly offset experience gap."
+            )
         else:
-            next_action = "Review source and skill gaps before shortlisting." if overall < 75 else "Review this strong match and prepare a package."
+            next_action = (
+                "Review source and skill gaps before shortlisting."
+                if overall < 75
+                else "Review this strong match and prepare a package."
+            )
 
         match = matches_by_job.get(job.id)
         if match is None:
@@ -511,7 +687,9 @@ def run_matching_for_active_profile(db: Session) -> dict[str, Any]:
         match.skill_gaps_json = skill_gaps
         match.evidence_citations_json = citations
         match.salary_uncertainty_note = salary_note
-        match.employer_summary = f"{job.employer_name} — {job.location_raw or 'Location unspecified'}"
+        match.employer_summary = (
+            f"{job.employer_name} — {job.location_raw or 'Location unspecified'}"
+        )
         match.learning_recommendations_json = learning_recs
         match.interview_topics_json = interview_topics
         match.next_action = next_action[:240]

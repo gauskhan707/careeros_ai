@@ -10,9 +10,24 @@ interface Props {
 }
 
 export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloadAll }) => {
-  const [repos,setRepos]=useState<Awaited<ReturnType<typeof api.previewGitHub>>>([])
-  const [extra,setExtra]=useState({auth:profile.authorized_countries.join(', '),period:profile.preferences.salary_period,types:profile.preferences.employment_types.join(', '),modes:profile.preferences.work_modes.join(', '),maxYears:profile.preferences.experience_max_years,stretch:profile.preferences.include_stretch_roles})
-  const csv=(value:string)=>value.split(',').map(v=>v.trim()).filter(Boolean)
+  const [weights, setWeights] = useState(profile.preferences.weights);
+  const [tiers, setTiers] = useState(profile.preferences.geo_priority_tiers);
+  const [synonyms, setSynonyms] = useState(profile.preferences.role_synonyms?.join(', ') || '');
+  const [available, setAvailable] = useState(profile.available_from || '');
+  const [repos, setRepos] = useState<Awaited<ReturnType<typeof api.previewGitHub>>>([]);
+  const [extra, setExtra] = useState({
+    auth: profile.authorized_countries.join(', '),
+    period: profile.preferences.salary_period,
+    types: profile.preferences.employment_types.join(', '),
+    modes: profile.preferences.work_modes.join(', '),
+    maxYears: profile.preferences.experience_max_years,
+    stretch: profile.preferences.include_stretch_roles,
+  });
+  const csv = (value: string) =>
+    value
+      .split(',')
+      .map((v) => v.trim())
+      .filter(Boolean);
   const [form, setForm] = useState({
     full_name: profile.full_name,
     email: profile.email,
@@ -60,8 +75,19 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
       salary_min: p.preferences.salary_min ?? '',
       salary_currency: p.preferences.salary_currency,
     });
-    setRepos([])
-    setExtra({auth:p.authorized_countries.join(', '),period:p.preferences.salary_period,types:p.preferences.employment_types.join(', '),modes:p.preferences.work_modes.join(', '),maxYears:p.preferences.experience_max_years,stretch:p.preferences.include_stretch_roles})
+    setRepos([]);
+    setWeights(p.preferences.weights);
+    setTiers(p.preferences.geo_priority_tiers);
+    setSynonyms(p.preferences.role_synonyms.join(', '));
+    setAvailable(p.available_from || '');
+    setExtra({
+      auth: p.authorized_countries.join(', '),
+      period: p.preferences.salary_period,
+      types: p.preferences.employment_types.join(', '),
+      modes: p.preferences.work_modes.join(', '),
+      maxYears: p.preferences.experience_max_years,
+      stretch: p.preferences.include_stretch_roles,
+    });
     setEvidence(p.skill_evidence);
   };
 
@@ -91,7 +117,9 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
         summary: String(parsed.summary || prev.summary),
         github: links.github || prev.github,
         portfolio: links.portfolio || prev.portfolio,
-        experience_months_verified: Number(parsed.experience_months_employment_only ?? prev.experience_months_verified),
+        experience_months_verified: Number(
+          parsed.experience_months_employment_only ?? prev.experience_months_verified,
+        ),
       }));
 
       const mapped: SkillEvidenceItem[] = [
@@ -152,7 +180,8 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
           verified_by_user: false,
         })),
       ];
-      for(const cert of (parsed.certifications || []) as SkillEvidenceItem[]) mapped.push({...cert,category:'certification',location:'',verified_by_user:false})
+      for (const cert of (parsed.certifications || []) as SkillEvidenceItem[])
+        mapped.push({ ...cert, category: 'certification', location: '', verified_by_user: false });
       if (skills.length > 0) {
         mapped.push({
           category: 'skill',
@@ -170,7 +199,9 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
         });
       }
       setEvidence(mapped);
-      setMessage(`Parsed ${rv.original_filename}. Review separated sections below and click Confirm & Save.`);
+      setMessage(
+        `Parsed ${rv.original_filename}. Review separated sections below and click Confirm & Save.`,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Upload failed');
     } finally {
@@ -184,6 +215,7 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
     setMessage('');
     try {
       const profilePayload = {
+        available_from: available,
         full_name: form.full_name,
         email: form.email,
         phone: form.phone,
@@ -192,8 +224,8 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
         city: form.city,
         state: form.state,
         country: form.country,
-        notice_period_days: form.notice_period_days===''?null:Number(form.notice_period_days),
-        authorized_countries:csv(extra.auth),
+        notice_period_days: form.notice_period_days === '' ? null : Number(form.notice_period_days),
+        authorized_countries: csv(extra.auth),
         experience_months_verified: Number(form.experience_months_verified) || 0,
         needs_sponsorship: form.needs_sponsorship,
         visa_notes: form.visa_notes,
@@ -204,8 +236,14 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
         confirm,
       };
       const preferencesPayload = {
-        salary_period:extra.period, employment_types:csv(extra.types), work_modes:csv(extra.modes),
-        include_stretch_roles:extra.stretch,experience_max_years:extra.maxYears,
+        role_synonyms: csv(synonyms),
+        geo_priority_tiers: tiers,
+        weights,
+        salary_period: extra.period,
+        employment_types: csv(extra.types),
+        work_modes: csv(extra.modes),
+        include_stretch_roles: extra.stretch,
+        experience_max_years: extra.maxYears,
         target_roles: form.target_roles_csv
           .split(',')
           .map((s) => s.trim())
@@ -227,11 +265,13 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
       } else {
         updated = await api.updateProfile({
           ...profilePayload,
-          skill_evidence: evidence.map(row=>({...row,verified_by_user:confirm})),
+          skill_evidence: evidence.map((row) => ({ ...row, verified_by_user: confirm })),
           preferences: preferencesPayload,
         });
       }
-      onUpdated(updated); if(confirm) await api.runMatching(); await onReloadAll();
+      onUpdated(updated);
+      if (confirm) await api.runMatching();
+      await onReloadAll();
       syncFromProfile(updated);
       setMessage(`Saved profile version v${updated.version}${confirm ? ' (Confirmed)' : ''}.`);
     } catch (err) {
@@ -307,7 +347,8 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
       {profile.source_mode === 'sample_fixture' && (
         <div className="banner banner-demo" role="status">
           <span>
-            <strong>Synthetic 6-Month Test Profile Active:</strong> This is sample fixture data for safe evaluation — delete the sample profile before importing your own résumé.
+            <strong>Synthetic 6-Month Test Profile Active:</strong> This is sample fixture data for safe
+            evaluation — delete the sample profile before importing your own résumé.
           </span>
         </div>
       )}
@@ -325,9 +366,12 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
       <section className="card" aria-labelledby="upload-heading">
         <div className="card-header">
           <div>
-            <h2 id="upload-heading" className="card-title">1. Résumé Upload & Quick Actions</h2>
+            <h2 id="upload-heading" className="card-title">
+              1. Résumé Upload & Quick Actions
+            </h2>
             <p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-              Accepts PDF, DOCX, TXT, or Markdown (≤10 MB). Stored privately on this machine — never committed to Git.
+              Accepts PDF, DOCX, TXT, or Markdown (≤10 MB). Stored privately on this machine — never
+              committed to Git.
             </p>
           </div>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -370,23 +414,43 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
         <div className="grid-3">
           <div className="field">
             <label htmlFor="full-name">Full Name</label>
-            <input id="full-name" value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} />
+            <input
+              id="full-name"
+              value={form.full_name}
+              onChange={(e) => setForm({ ...form, full_name: e.target.value })}
+            />
           </div>
           <div className="field">
             <label htmlFor="email">Email</label>
-            <input id="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+            <input
+              id="email"
+              value={form.email}
+              onChange={(e) => setForm({ ...form, email: e.target.value })}
+            />
           </div>
           <div className="field">
             <label htmlFor="phone">Phone</label>
-            <input id="phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+            <input
+              id="phone"
+              value={form.phone}
+              onChange={(e) => setForm({ ...form, phone: e.target.value })}
+            />
           </div>
           <div className="field">
             <label htmlFor="city">City</label>
-            <input id="city" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />
+            <input
+              id="city"
+              value={form.city}
+              onChange={(e) => setForm({ ...form, city: e.target.value })}
+            />
           </div>
           <div className="field">
             <label htmlFor="country">Country</label>
-            <input id="country" value={form.country} onChange={(e) => setForm({ ...form, country: e.target.value })} />
+            <input
+              id="country"
+              value={form.country}
+              onChange={(e) => setForm({ ...form, country: e.target.value })}
+            />
           </div>
           <div className="field">
             <label htmlFor="exp-months">Verified Employment Months</label>
@@ -400,7 +464,11 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
           </div>
           <div className="field">
             <label htmlFor="github-url">GitHub URL</label>
-            <input id="github-url" value={form.github} onChange={(e) => setForm({ ...form, github: e.target.value })} />
+            <input
+              id="github-url"
+              value={form.github}
+              onChange={(e) => setForm({ ...form, github: e.target.value })}
+            />
           </div>
           <div className="field">
             <label htmlFor="notice-days">Notice Period (Days)</label>
@@ -413,7 +481,9 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
             />
           </div>
           <div className="field">
-            <label htmlFor="salary-min">Min Expected Salary ({form.salary_currency} / {extra.period})</label>
+            <label htmlFor="salary-min">
+              Min Expected Salary ({form.salary_currency} / {extra.period})
+            </label>
             <input
               id="salary-min"
               type="number"
@@ -443,19 +513,160 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
             />
           </div>
         </div>
+        <details style={{ marginTop: 14 }}>
+          <summary>Search terms, location tiers & score weights</summary>
+          <div className="grid-2 extended">
+            <label className="field">
+              Related role names
+              <textarea rows={3} value={synonyms} onChange={(e) => setSynonyms(e.target.value)} />
+            </label>
+            <label className="field">
+              Available from
+              <input
+                value={available}
+                onChange={(e) => setAvailable(e.target.value)}
+                placeholder="YYYY-MM-DD"
+              />
+            </label>
+          </div>
+          <div className="grid-3">
+            {tiers?.map((t) => (
+              <label className="check" key={t.tier}>
+                <input
+                  type="checkbox"
+                  checked={t.enabled}
+                  onChange={(e) =>
+                    setTiers(
+                      tiers.map((item) =>
+                        item.tier === t.tier ? { ...item, enabled: e.target.checked } : item,
+                      ),
+                    )
+                  }
+                />
+                {t.tier} · {t.label}
+              </label>
+            ))}
+          </div>
+          <p>Weights are normalized to a total of 100%. They affect fit after eligibility checks.</p>
+          <div className="grid-3">
+            {Object.entries(weights || {}).map(([k, v]) => (
+              <label className="field" key={k}>
+                {k}
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.01"
+                  value={v}
+                  onChange={(e) => setWeights({ ...weights, [k]: Number(e.target.value) })}
+                />
+              </label>
+            ))}
+          </div>
+        </details>
         <div className="grid-3 extended">
-          {(['headline','state','portfolio','visa_notes','salary_currency'] as const).map(k=><label className="field" key={k}>{k.replaceAll('_',' ')}<input value={form[k]} onChange={e=>setForm({...form,[k]:e.target.value})}/></label>)}
-          <label className="field">Summary<textarea rows={3} value={form.summary} onChange={e=>setForm({...form,summary:e.target.value})}/></label>
-          {(['auth','types','modes','period'] as const).map(k=><label className="field" key={k}>{{auth:'Authorized countries',types:'Job types',modes:'Work modes',period:'Salary period'}[k]}<input value={extra[k]} onChange={e=>setExtra({...extra,[k]:e.target.value})}/></label>)}
-          <label className="field">Target experience ceiling (years)<input type="number" min="0" max="50" value={extra.maxYears} onChange={e=>setExtra({...extra,maxYears:Number(e.target.value)})}/></label>
-          <label className="check"><input type="checkbox" checked={form.needs_sponsorship} onChange={e=>setForm({...form,needs_sponsorship:e.target.checked})}/>Needs visa sponsorship</label>
-          <label className="check"><input type="checkbox" checked={extra.stretch} onChange={e=>setExtra({...extra,stretch:e.target.checked})}/>Include stretch roles</label>
+          {(['headline', 'state', 'portfolio', 'visa_notes', 'salary_currency'] as const).map((k) => (
+            <label className="field" key={k}>
+              {k.replaceAll('_', ' ')}
+              <input value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
+            </label>
+          ))}
+          <label className="field">
+            Summary
+            <textarea
+              rows={3}
+              value={form.summary}
+              onChange={(e) => setForm({ ...form, summary: e.target.value })}
+            />
+          </label>
+          {(['auth', 'types', 'modes', 'period'] as const).map((k) => (
+            <label className="field" key={k}>
+              {
+                {
+                  auth: 'Authorized countries',
+                  types: 'Job types',
+                  modes: 'Work modes',
+                  period: 'Salary period',
+                }[k]
+              }
+              <input value={extra[k]} onChange={(e) => setExtra({ ...extra, [k]: e.target.value })} />
+            </label>
+          ))}
+          <label className="field">
+            Target experience ceiling (years)
+            <input
+              type="number"
+              min="0"
+              max="50"
+              value={extra.maxYears}
+              onChange={(e) => setExtra({ ...extra, maxYears: Number(e.target.value) })}
+            />
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={form.needs_sponsorship}
+              onChange={(e) => setForm({ ...form, needs_sponsorship: e.target.checked })}
+            />
+            Needs visa sponsorship
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={extra.stretch}
+              onChange={(e) => setExtra({ ...extra, stretch: e.target.checked })}
+            />
+            Include stretch roles
+          </label>
         </div>
-        {form.github && profile.source_mode!=='sample_fixture' && <>
-          <button className="btn" onClick={async()=>{try{setRepos(await api.previewGitHub(form.github));setMessage('Review public projects. Confirm only your own contributions.')}catch(e){setError(String(e))}}}>Read public repositories from GitHub</button>
-          {repos.map(r=><div className="actions" key={r.evidence_url}><a href={r.evidence_url} rel="noreferrer" target="_blank">{r.title}</a> {r.language} · {r.description}
-          <button className="btn" disabled={evidence.some(e=>e.evidence_url===r.evidence_url)} onClick={()=>setEvidence([...evidence,{...r,category:'project',organization:'',location:'',skills:[],start_date:'',end_date:'',is_current:false,duration_months:0,verified_by_user:false}])}>Add as project for review</button></div>)}
-        </>}
+        {form.github && profile.source_mode !== 'sample_fixture' && (
+          <>
+            <button
+              className="btn"
+              onClick={async () => {
+                try {
+                  setRepos(await api.previewGitHub(form.github));
+                  setMessage('Review public projects. Confirm only your own contributions.');
+                } catch (e) {
+                  setError(String(e));
+                }
+              }}
+            >
+              Read public repositories from GitHub
+            </button>
+            {repos.map((r) => (
+              <div className="actions" key={r.evidence_url}>
+                <a href={r.evidence_url} rel="noreferrer" target="_blank">
+                  {r.title}
+                </a>{' '}
+                {r.language} · {r.description}
+                <button
+                  className="btn"
+                  disabled={evidence.some((e) => e.evidence_url === r.evidence_url)}
+                  onClick={() =>
+                    setEvidence([
+                      ...evidence,
+                      {
+                        ...r,
+                        category: 'project',
+                        organization: '',
+                        location: '',
+                        skills: [],
+                        start_date: '',
+                        end_date: '',
+                        is_current: false,
+                        duration_months: 0,
+                        verified_by_user: false,
+                      },
+                    ])
+                  }
+                >
+                  Add as project for review
+                </button>
+              </div>
+            ))}
+          </>
+        )}
       </section>
 
       <section className="card" aria-labelledby="evidence-heading">
@@ -469,7 +680,12 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
             </p>
           </div>
           <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-            {(['education','skill','certification'] as const).map(cat=><button key={cat} className="btn" onClick={()=>addEvidenceRow(cat)}><Plus size={14}/>{cat}</button>)}
+            {(['education', 'skill', 'certification'] as const).map((cat) => (
+              <button key={cat} className="btn" onClick={() => addEvidenceRow(cat)}>
+                <Plus size={14} />
+                {cat}
+              </button>
+            ))}
             <button type="button" className="btn" onClick={() => addEvidenceRow('employment')}>
               <Plus size={14} /> Employment
             </button>
@@ -482,15 +698,17 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
           </div>
         </div>
         {evidence.length === 0 ? (
-          <p style={{ color: 'var(--text-muted)' }}>No evidence entries yet. Upload a résumé or load the 6-month sample fixture.</p>
+          <p style={{ color: 'var(--text-muted)' }}>
+            No evidence entries yet. Upload a résumé or load the 6-month sample fixture.
+          </p>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
             {evidence.map((ev, idx) => (
-              <div
-                key={`${ev.category}-${idx}`}
-                className="evidence-row"
-              >
-                <span className="badge badge-neutral" style={{ textTransform: 'capitalize', justifyContent: 'center' }}>
+              <div key={`${ev.category}-${idx}`} className="evidence-row">
+                <span
+                  className="badge badge-neutral"
+                  style={{ textTransform: 'capitalize', justifyContent: 'center' }}
+                >
                   {ev.category}
                 </span>
                 <input
@@ -498,7 +716,9 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
                   placeholder="Title / Role"
                   value={ev.title}
                   onChange={(e) =>
-                    setEvidence((prev) => prev.map((row, i) => (i === idx ? { ...row, title: e.target.value } : row)))
+                    setEvidence((prev) =>
+                      prev.map((row, i) => (i === idx ? { ...row, title: e.target.value } : row)),
+                    )
                   }
                   style={{ padding: '7px 10px', border: '1px solid var(--border)', borderRadius: '8px' }}
                 />
@@ -520,7 +740,9 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
                   value={ev.duration_months}
                   onChange={(e) =>
                     setEvidence((prev) =>
-                      prev.map((row, i) => (i === idx ? { ...row, duration_months: Number(e.target.value) } : row)),
+                      prev.map((row, i) =>
+                        i === idx ? { ...row, duration_months: Number(e.target.value) } : row,
+                      ),
                     )
                   }
                   style={{ padding: '7px 10px', border: '1px solid var(--border)', borderRadius: '8px' }}
@@ -534,8 +756,33 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
                   <Trash2 size={14} />
                 </button>
                 <div className="grid-3 evidence-detail">
-                  {(['start_date','end_date','evidence_url','description'] as const).map(k=><label className="field" key={k}>{k.replaceAll('_',' ')}<textarea rows={k==='description'?3:1} value={ev[k]} onChange={e=>setEvidence(prev=>prev.map((r,i)=>i===idx?{...r,[k]:e.target.value}:r))}/></label>)}
-                  <label className="field">Skills (comma separated)<input value={ev.skills.join(',')} onChange={e=>setEvidence(prev=>prev.map((r,i)=>i===idx?{...r,skills:e.target.value.split(',')}:r))}/></label>
+                  {(['start_date', 'end_date', 'evidence_url', 'description'] as const).map((k) => (
+                    <label className="field" key={k}>
+                      {k.replaceAll('_', ' ')}
+                      <textarea
+                        rows={k === 'description' ? 3 : 1}
+                        value={ev[k]}
+                        onChange={(e) =>
+                          setEvidence((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, [k]: e.target.value } : r)),
+                          )
+                        }
+                      />
+                    </label>
+                  ))}
+                  <label className="field">
+                    Skills (comma separated)
+                    <input
+                      value={ev.skills.join(',')}
+                      onChange={(e) =>
+                        setEvidence((prev) =>
+                          prev.map((r, i) =>
+                            i === idx ? { ...r, skills: e.target.value.split(',') } : r,
+                          ),
+                        )
+                      }
+                    />
+                  </label>
                 </div>
               </div>
             ))}
@@ -545,7 +792,12 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
           <button type="button" className="btn" onClick={() => handleSave(false)} disabled={busy}>
             Save Draft
           </button>
-          <button type="button" className="btn btn-primary" onClick={() => handleSave(true)} disabled={busy}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => handleSave(true)}
+            disabled={busy}
+          >
             <CheckCircle2 size={16} />
             Confirm & Save Profile
           </button>

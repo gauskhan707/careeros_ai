@@ -43,7 +43,9 @@ export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryComplete
         manual_description: inspectJd,
       });
       if (res.ok) {
-        setInspectMsg(`Imported job #${String(res.job_id)} (${String(res.canonical_title)}) — status: ${String(res.verification_status)}`);
+        setInspectMsg(
+          `Imported job #${String(res.job_id)} (${String(res.canonical_title)}) — status: ${String(res.verification_status)}`,
+        );
         setInspectUrl('');
         setInspectTitle('');
         setInspectLoc('');
@@ -78,7 +80,8 @@ export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryComplete
           <div>
             <h2 className="card-title">Live Job Discovery & Source Health</h2>
             <p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: '0.86rem' }}>
-              Queries permitted free public APIs & direct company ATS boards. Partial failures are surfaced visibly.
+              Queries permitted free public APIs & direct company ATS boards. Partial failures are
+              surfaced visibly.
             </p>
           </div>
           <button type="button" className="btn btn-primary" onClick={handleRunLive} disabled={running}>
@@ -87,17 +90,56 @@ export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryComplete
           </button>
         </div>
 
-        <button className="btn" onClick={async()=>{try{const run=(await api.listDiscoveryRuns()).find(r=>r.status==='running');if(run){await api.cancelRun(Number(run.id));setInspectMsg('Cancellation requested. The current provider may finish first.')}else setInspectMsg('No running search found.')}catch(e){setError(String(e))}}}>Stop active search</button>
+        <button
+          className="btn"
+          onClick={async () => {
+            try {
+              const run = (await api.listDiscoveryRuns()).find((r) => r.status === 'running');
+              if (run) {
+                await api.cancelRun(Number(run.id));
+                setInspectMsg('Cancellation requested. The current provider may finish first.');
+              } else setInspectMsg('No running search found.');
+            } catch (e) {
+              setError(String(e));
+            }
+          }}
+        >
+          Stop active search
+        </button>
         {summary && (
-          <div style={{ marginTop: '12px', padding: '12px', background: 'var(--surface-muted)', borderRadius: '10px' }}>
+          <div
+            style={{
+              marginTop: '12px',
+              padding: '12px',
+              background: 'var(--surface-muted)',
+              borderRadius: '10px',
+            }}
+          >
             <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', fontSize: '0.9rem' }}>
-              <span><strong>Run Status:</strong> {String(lastRun?.status)}</span>
-              <span><strong>Fetched:</strong> {String(summary.total_fetched ?? 0)}</span>
-              <span><strong>New Canonical:</strong> {String(summary.total_new_canonical ?? 0)}</span>
-              <span><strong>Deduplicated:</strong> {String(summary.total_deduped ?? 0)}</span>
+              <span>
+                <strong>Run Status:</strong> {String(lastRun?.status)}
+              </span>
+              <span>
+                <strong>Fetched:</strong> {String(summary.total_fetched ?? 0)}
+              </span>
+              <span>
+                <strong>New Canonical:</strong> {String(summary.total_new_canonical ?? 0)}
+              </span>
+              <span>
+                <strong>Deduplicated:</strong> {String(summary.total_deduped ?? 0)}
+              </span>
             </div>
             {failures.length > 0 && (
-              <div style={{ marginTop: '8px', color: 'var(--warn)', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <div
+                style={{
+                  marginTop: '8px',
+                  color: 'var(--warn)',
+                  fontSize: '0.85rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                }}
+              >
                 <AlertTriangle size={15} />
                 Partial coverage warnings: {failures.map((f) => `${f.source} (${f.reason})`).join('; ')}
               </div>
@@ -107,25 +149,53 @@ export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryComplete
       </section>
 
       <section className="card">
-        <h3 className="card-title" style={{ marginBottom: '10px' }}>Manual URL / Restricted Portal Import</h3>
-        <form onSubmit={handleInspectUrl} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        <h3 className="card-title" style={{ marginBottom: '10px' }}>
+          Manual URL / Restricted Portal Import
+        </h3>
+        <form
+          onSubmit={handleInspectUrl}
+          style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}
+        >
           <div className="grid-3">
             <div className="field">
               <label htmlFor="inspect-url">Job URL</label>
-              <input id="inspect-url" required value={inspectUrl} onChange={(e) => setInspectUrl(e.target.value)} placeholder="https://..." />
+              <input
+                id="inspect-url"
+                required
+                value={inspectUrl}
+                onChange={(e) => setInspectUrl(e.target.value)}
+                placeholder="https://..."
+              />
             </div>
             <div className="field">
               <label htmlFor="inspect-title">Title (optional override)</label>
-              <input id="inspect-title" value={inspectTitle} onChange={(e) => setInspectTitle(e.target.value)} placeholder="Data Scientist" />
+              <input
+                id="inspect-title"
+                value={inspectTitle}
+                onChange={(e) => setInspectTitle(e.target.value)}
+                placeholder="Data Scientist"
+              />
             </div>
             <div className="field">
               <label htmlFor="inspect-loc">Location (optional)</label>
-              <input id="inspect-loc" value={inspectLoc} onChange={(e) => setInspectLoc(e.target.value)} placeholder="Mumbai / Remote India" />
+              <input
+                id="inspect-loc"
+                value={inspectLoc}
+                onChange={(e) => setInspectLoc(e.target.value)}
+                placeholder="Mumbai / Remote India"
+              />
             </div>
           </div>
           <div className="field">
-            <label htmlFor="inspect-jd">Paste job description (required outside supported ATS APIs)</label>
-            <textarea id="inspect-jd" rows={2} value={inspectJd} onChange={(e) => setInspectJd(e.target.value)} />
+            <label htmlFor="inspect-jd">
+              Paste job description (required outside supported ATS APIs)
+            </label>
+            <textarea
+              id="inspect-jd"
+              rows={2}
+              value={inspectJd}
+              onChange={(e) => setInspectJd(e.target.value)}
+            />
           </div>
           <div>
             <button type="submit" className="btn">
@@ -136,18 +206,41 @@ export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryComplete
       </section>
 
       <section className="card">
-        <form className="actions" style={{marginBottom:20}} onSubmit={async e=>{
-          e.preventDefault(); const form=e.currentTarget;setError('')
-          try {await api.proposeBoard(String(new FormData(form).get('url')));form.reset();await onDiscoveryCompleted();setInspectMsg('Board queued for review in the registry below.')}
-          catch(err){setError(String(err))}
-        }}>
-          <label className="field" style={{flex:'1 1 260px'}}>Employer board URL · Greenhouse, Lever, Ashby or SmartRecruiters
-            <input required name="url" type="url" placeholder="https://jobs.lever.co/company"/></label>
+        <form
+          className="actions"
+          style={{ marginBottom: 20 }}
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const form = e.currentTarget;
+            setError('');
+            try {
+              await api.proposeBoard(String(new FormData(form).get('url')));
+              form.reset();
+              await onDiscoveryCompleted();
+              setInspectMsg('Board queued for review in the registry below.');
+            } catch (err) {
+              setError(String(err));
+            }
+          }}
+        >
+          <label className="field" style={{ flex: '1 1 260px' }}>
+            Employer board URL · Greenhouse, Lever, Ashby or SmartRecruiters
+            <input required name="url" type="url" placeholder="https://jobs.lever.co/company" />
+          </label>
           <button className="btn">Add for review</button>
         </form>
-        <h3 className="card-title" style={{ marginBottom: '10px' }}>Source Registry ({sources.length})</h3>
-        <div tabIndex={0} role="region" aria-label="Provider performance and controls" style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', minWidth: '680px', borderCollapse: 'collapse', fontSize: '0.85rem' }}>
+        <h3 className="card-title" style={{ marginBottom: '10px' }}>
+          Source Registry ({sources.length})
+        </h3>
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="Provider performance and controls"
+          style={{ overflowX: 'auto' }}
+        >
+          <table
+            style={{ width: '100%', minWidth: '680px', borderCollapse: 'collapse', fontSize: '0.85rem' }}
+          >
             <thead>
               <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border)' }}>
                 <th style={{ padding: '8px' }}>Source</th>
@@ -169,28 +262,70 @@ export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryComplete
                   </td>
                   <td style={{ padding: '8px' }}>{String(s.access_method)}</td>
                   <td style={{ padding: '8px' }}>
-                    <span className={`badge ${s.status === 'active' ? 'badge-live' : s.status === 'quarantined' ? 'badge-warn' : 'badge-neutral'}`}>
-                      {s.status==='active'&&s.access_method==='quarantined'?'Reviewed only':String(s.status)}
+                    <span
+                      className={`badge ${s.status === 'active' ? 'badge-live' : s.status === 'quarantined' ? 'badge-warn' : 'badge-neutral'}`}
+                    >
+                      {s.status === 'active' && s.access_method === 'quarantined'
+                        ? 'Reviewed only'
+                        : String(s.status)}
                     </span>
                   </td>
                   <td style={{ padding: '8px' }}>{String(s.yield_count ?? 0)}</td>
-                  <td style={{ padding: '8px' }}>{s.last_successful_run_at?String(s.avg_latency_ms)+' ms':'—'}</td>
-                  <td style={{ padding: '8px', color: 'var(--text-muted)', maxWidth: '300px' }}>{String(s.terms_notes || '')}{!!s.last_error&&<p style={{color:'var(--danger)'}}>{String(s.last_error)}</p>}</td>
                   <td style={{ padding: '8px' }}>
-                    {['active','disabled'].includes(String(s.status)) && !s.requires_credentials && !s.cost_per_call_usd && ['board','public_api','rss','public_rss','official_api'].includes(String(s.access_method)) &&
-                    <button className="btn" onClick={async()=>{try{await api.updateSourceStatus(Number(s.id),s.status==='active'?'disable':'enable');await onDiscoveryCompleted()}catch(e){setError(String(e))}}}>{s.status==='active'?'Disable':'Enable'}</button>}
+                    {s.last_successful_run_at ? String(s.avg_latency_ms) + ' ms' : '—'}
+                  </td>
+                  <td style={{ padding: '8px', color: 'var(--text-muted)', maxWidth: '300px' }}>
+                    {String(s.terms_notes || '')}
+                    {!!s.last_error && <p style={{ color: 'var(--danger)' }}>{String(s.last_error)}</p>}
+                  </td>
+                  <td style={{ padding: '8px' }}>
+                    {['active', 'disabled'].includes(String(s.status)) &&
+                      !s.requires_credentials &&
+                      !s.cost_per_call_usd &&
+                      ['board', 'public_api', 'rss', 'public_rss', 'official_api'].includes(
+                        String(s.access_method),
+                      ) && (
+                        <button
+                          className="btn"
+                          onClick={async () => {
+                            try {
+                              await api.updateSourceStatus(
+                                Number(s.id),
+                                s.status === 'active' ? 'disable' : 'enable',
+                              );
+                              await onDiscoveryCompleted();
+                            } catch (e) {
+                              setError(String(e));
+                            }
+                          }}
+                        >
+                          {s.status === 'active' ? 'Disable' : 'Enable'}
+                        </button>
+                      )}
                     {s.status === 'quarantined' && (
                       <button
                         type="button"
                         className="btn"
                         onClick={async () => {
-                          try { const req = await api.updateSourceStatus(Number(s.id), 'approve_quarantined');
-                          const apId = Number(req.approval_id);
-                          if (apId && window.confirm(`Approve ${String(s.name)} in the registry? ${s.access_method==='board'?'Include this board in future direct searches.':'Review only. No connector installed.'}`)) {
-                            await api.decideSourceApproval(apId, true);
-                            await api.updateSourceStatus(Number(s.id), 'approve_quarantined', apId);
-                            await onDiscoveryCompleted();
-                          }} catch(err){setError(String(err))}
+                          try {
+                            const req = await api.updateSourceStatus(
+                              Number(s.id),
+                              'approve_quarantined',
+                            );
+                            const apId = Number(req.approval_id);
+                            if (
+                              apId &&
+                              window.confirm(
+                                `Approve ${String(s.name)} in the registry? ${s.access_method === 'board' ? 'Include this board in future direct searches.' : 'Review only. No connector installed.'}`,
+                              )
+                            ) {
+                              await api.decideSourceApproval(apId, true);
+                              await api.updateSourceStatus(Number(s.id), 'approve_quarantined', apId);
+                              await onDiscoveryCompleted();
+                            }
+                          } catch (err) {
+                            setError(String(err));
+                          }
                         }}
                       >
                         Review & Approve

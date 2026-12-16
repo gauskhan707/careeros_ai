@@ -151,10 +151,7 @@ def _serialize_profile(db: Session, profile: Profile) -> ProfileOut:
 
 def get_or_create_active_profile(db: Session) -> Profile:
     profile = (
-        db.query(Profile)
-        .filter(Profile.is_active.is_(True))
-        .order_by(Profile.id.asc())
-        .first()
+        db.query(Profile).filter(Profile.is_active.is_(True)).order_by(Profile.id.asc()).first()
     )
     if profile is not None:
         return profile
@@ -263,39 +260,57 @@ def _replace_skill_evidence(
 def _employment_months(evidence: list[SkillEvidence]) -> int:
     """Count only confirmed employment. Use declared duration for undated work."""
     from careeros.services.resume_parser import _parse_month_year
-    today=utcnow()
-    seen=set()
-    declared=0
+
+    today = utcnow()
+    seen = set()
+    declared = 0
     for item in evidence:
-        if item.category!="employment" or not item.verified_by_user or not item.title.strip():
+        if item.category != "employment" or not item.verified_by_user or not item.title.strip():
             continue
-        start=_parse_month_year(item.start_date or "")
-        end=_parse_month_year(item.end_date or "")
+        start = _parse_month_year(item.start_date or "")
+        end = _parse_month_year(item.end_date or "")
         if start and end:
-            seen.update(range(12*start[0]+start[1],min(12*end[0]+end[1],12*today.year+today.month)+1))
+            seen.update(
+                range(
+                    12 * start[0] + start[1],
+                    min(12 * end[0] + end[1], 12 * today.year + today.month) + 1,
+                )
+            )
         else:
-            declared+=item.duration_months
-    return len(seen)+declared
+            declared += item.duration_months
+    return len(seen) + declared
 
 
-def clear_assessments(db: Session,profile_id:int):
+def clear_assessments(db: Session, profile_id: int):
     from careeros.db.models import EligibilityAssessment, MatchAssessment
+
     db.query(MatchAssessment).filter_by(profile_id=profile_id).delete()
     db.query(EligibilityAssessment).filter_by(profile_id=profile_id).delete()
 
 
-def update_profile(db: Session, payload: ProfileUpdateIn, resume_id: int | None = None) -> ProfileOut:
+def update_profile(
+    db: Session, payload: ProfileUpdateIn, resume_id: int | None = None
+) -> ProfileOut:
     profile = get_or_create_active_profile(db)
 
     simple_fields = [
-        "full_name", "email", "phone", "headline", "summary",
-        "city", "state", "country", "needs_sponsorship",
-        "visa_notes", "notice_period_days", "available_from",
+        "full_name",
+        "email",
+        "phone",
+        "headline",
+        "summary",
+        "city",
+        "state",
+        "country",
+        "needs_sponsorship",
+        "visa_notes",
+        "notice_period_days",
+        "available_from",
         "experience_months_verified",
     ]
     for field in simple_fields:
         val = getattr(payload, field)
-        if val is not None or (field=="notice_period_days" and field in payload.model_fields_set):
+        if val is not None or (field == "notice_period_days" and field in payload.model_fields_set):
             setattr(profile, field, val)
     if payload.authorized_countries is not None:
         profile.authorized_countries_json = payload.authorized_countries
@@ -309,20 +324,24 @@ def update_profile(db: Session, payload: ProfileUpdateIn, resume_id: int | None 
         _apply_preference_update(pref, payload.preferences)
 
     if payload.skill_evidence is not None:
-        _replace_skill_evidence(db, profile.id, payload.skill_evidence,resume_id)
+        _replace_skill_evidence(db, profile.id, payload.skill_evidence, resume_id)
 
     db.flush()
     if payload.confirm and profile.experience_months_verified:
-        entries=db.query(SkillEvidence).filter_by(profile_id=profile.id).all()
-        if profile.experience_months_verified>_employment_months(entries):
-            raise ValueError("Verified months exceed employment evidence. Add employment dates or duration. Exclude projects and internships.")
-    clear_assessments(db,profile.id)
+        entries = db.query(SkillEvidence).filter_by(profile_id=profile.id).all()
+        if profile.experience_months_verified > _employment_months(entries):
+            raise ValueError(
+                "Verified months exceed employment evidence. Add employment dates or duration. Exclude projects and internships."
+            )
+    clear_assessments(db, profile.id)
     profile.version += 1
     if payload.confirm:
         profile.confirmed_by_user_at = utcnow()
-    elif payload.model_fields_set - {"preferences","confirm"}:
-        profile.confirmed_by_user_at=None
-    db.query(Approval).filter(Approval.profile_id==profile.id, Approval.status.in_(["pending","approved"])).update({"status":"invalidated"})
+    elif payload.model_fields_set - {"preferences", "confirm"}:
+        profile.confirmed_by_user_at = None
+    db.query(Approval).filter(
+        Approval.profile_id == profile.id, Approval.status.in_(["pending", "approved"])
+    ).update({"status": "invalidated"})
     db.commit()
     db.refresh(profile)
     log_audit_event(
@@ -357,14 +376,12 @@ def upload_and_parse_resume(
     dest_path = settings.uploads_dir / safe_name
 
     raw_text = extract_text_from_resume(ext, content)
-    if not raw_text.strip() or len(raw_text)>200000:
+    if not raw_text.strip() or len(raw_text) > 200000:
         raise ValueError("Empty or too large")
     parsed_facts = parse_resume_facts(raw_text)
     dest_path.write_bytes(content)
 
-    existing_count = (
-        db.query(ResumeVersion).filter(ResumeVersion.profile_id == profile.id).count()
-    )
+    existing_count = db.query(ResumeVersion).filter(ResumeVersion.profile_id == profile.id).count()
     db.query(ResumeVersion).filter(ResumeVersion.profile_id == profile.id).update(
         {"is_master": False}
     )
@@ -443,7 +460,9 @@ def seed_sample_profile_and_demo_jobs(db: Session) -> dict[str, Any]:
     profile.country = "India"
     profile.authorized_countries_json = ["India"]
     profile.needs_sponsorship = True
-    profile.visa_notes = "Authorized in India; requires visa sponsorship for international relocation."
+    profile.visa_notes = (
+        "Authorized in India; requires visa sponsorship for international relocation."
+    )
     profile.notice_period_days = 15
     profile.available_from = "2027-01-01"
     profile.links_json = {
@@ -719,11 +738,17 @@ def seed_sample_profile_and_demo_jobs(db: Session) -> dict[str, Any]:
         emp_slug = item["employer"].lower().replace(" ", "-")
         emp = db.query(Employer).filter(Employer.normalized_slug == emp_slug).first()
         if emp is None:
-            emp = Employer(canonical_name=item["employer"], normalized_slug=emp_slug, india_presence=True)
+            emp = Employer(
+                canonical_name=item["employer"], normalized_slug=emp_slug, india_presence=True
+            )
             db.add(emp)
             db.flush()
 
-        existing = db.query(JobCanonical).filter(JobCanonical.dedup_fingerprint == item["fingerprint"]).first()
+        existing = (
+            db.query(JobCanonical)
+            .filter(JobCanonical.dedup_fingerprint == item["fingerprint"])
+            .first()
+        )
         if existing is None:
             jc = JobCanonical(
                 employer_id=emp.id,
@@ -782,10 +807,20 @@ def seed_sample_profile_and_demo_jobs(db: Session) -> dict[str, Any]:
     for qkey, qprompt, ans, unk, sens in [
         ("work_auth_india", "Are you legally authorized to work in India?", "Yes", False, "normal"),
         ("notice_period", "What is your notice period in days?", "15 days", False, "normal"),
-        ("us_sponsorship", "Will you now or in the future require visa sponsorship for US/EU roles?", "", True, "sensitive"),
+        (
+            "us_sponsorship",
+            "Will you now or in the future require visa sponsorship for US/EU roles?",
+            "",
+            True,
+            "sensitive",
+        ),
         ("current_ctc", "What is your current / expected compensation?", "", True, "sensitive"),
     ]:
-        if not db.query(SavedAnswer).filter(SavedAnswer.profile_id == profile.id, SavedAnswer.question_key == qkey).first():
+        if (
+            not db.query(SavedAnswer)
+            .filter(SavedAnswer.profile_id == profile.id, SavedAnswer.question_key == qkey)
+            .first()
+        ):
             db.add(
                 SavedAnswer(
                     profile_id=profile.id,
@@ -809,15 +844,17 @@ def seed_sample_profile_and_demo_jobs(db: Session) -> dict[str, Any]:
         entity_id=str(profile.id),
         details={"seeded_demo_jobs": seeded_jobs, "source_mode": "sample_fixture"},
     )
-    return {"profile_id": profile.id, "source_mode": "sample_fixture", "seeded_demo_jobs": seeded_jobs}
+    return {
+        "profile_id": profile.id,
+        "source_mode": "sample_fixture",
+        "seeded_demo_jobs": seeded_jobs,
+    }
 
 
 def export_profile_bundle(db: Session) -> dict[str, Any]:
     """Export all personal career profile data, preferences, evidence, and saved answers."""
     profile_out = get_active_profile_out(db)
-    answers = (
-        db.query(SavedAnswer).filter(SavedAnswer.profile_id == profile_out.id).all()
-    )
+    answers = db.query(SavedAnswer).filter(SavedAnswer.profile_id == profile_out.id).all()
     return {
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "schema_version": "1.0",
@@ -844,13 +881,13 @@ def delete_profile_completely(db: Session, *, delete_demo_jobs: bool = False) ->
 
     profile_id = profile.id
     resumes = db.query(ResumeVersion).filter(ResumeVersion.profile_id == profile_id).all()
-    settings=get_settings()
-    removed_files=0
+    settings = get_settings()
+    removed_files = 0
     for art in db.query(Artifact).filter_by(profile_id=profile_id):
-        path=Path(art.file_path).resolve()
+        path = Path(art.file_path).resolve()
         if path.is_relative_to(settings.exports_dir.resolve()) and path.is_file():
             path.unlink()
-            removed_files+=1
+            removed_files += 1
     for r in resumes:
         if r.stored_path:
             p = Path(r.stored_path)

@@ -50,8 +50,8 @@ class Settings(BaseSettings):
     jsearch_api_key: str = Field(default="")
     theirstack_api_key: str = Field(default="")
 
-    gmail_readonly_token: str = Field(default="",repr=False)
-    calendar_readonly_token: str = Field(default="",repr=False)
+    gmail_readonly_token: str = Field(default="", repr=False)
+    calendar_readonly_token: str = Field(default="", repr=False)
     google_client_id: str = Field(default="")
     google_client_secret: str = Field(default="")
     google_redirect_uri: str = Field(
@@ -80,7 +80,9 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> list[str]:
-        return [origin.strip() for origin in self.careeros_cors_origins.split(",") if origin.strip()]
+        return [
+            origin.strip() for origin in self.careeros_cors_origins.split(",") if origin.strip()
+        ]
 
     def ensure_directories(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
@@ -99,9 +101,11 @@ class Settings(BaseSettings):
             "exa": bool(self.exa_api_key.strip()),
             "jsearch": bool(self.jsearch_api_key.strip()),
             "theirstack": bool(self.theirstack_api_key.strip()),
-            "gmail":bool(self.gmail_readonly_token),
-            "calendar":bool(self.calendar_readonly_token),
-            "google_oauth": bool(self.google_client_id.strip() and self.google_client_secret.strip()),
+            "gmail": bool(self.gmail_readonly_token),
+            "calendar": bool(self.calendar_readonly_token),
+            "google_oauth": bool(
+                self.google_client_id.strip() and self.google_client_secret.strip()
+            ),
         }
 
 

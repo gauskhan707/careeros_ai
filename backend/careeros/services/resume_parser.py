@@ -19,7 +19,13 @@ _URL_RE = re.compile(r"https?://[^\s,)>\]\"']+")
 
 _SECTION_ALIASES: dict[str, tuple[str, ...]] = {
     "summary": ("summary", "profile", "objective", "about me"),
-    "experience": ("experience", "work experience", "employment", "professional experience", "work history"),
+    "experience": (
+        "experience",
+        "work experience",
+        "employment",
+        "professional experience",
+        "work history",
+    ),
     "internships": ("internship", "internships", "training"),
     "projects": ("projects", "academic projects", "personal projects", "key projects"),
     "education": ("education", "academic background", "academics", "qualifications"),
@@ -28,21 +34,90 @@ _SECTION_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 _KNOWN_SKILLS = [
-    "python", "sql", "postgresql", "mysql", "sqlite", "pandas", "numpy", "scikit-learn",
-    "pytorch", "tensorflow", "keras", "xgboost", "lightgbm", "langchain", "langgraph",
-    "llamaindex", "rag", "llm", "generative ai", "nlp", "computer vision", "transformers",
-    "huggingface", "fastapi", "flask", "django", "docker", "kubernetes", "git", "aws",
-    "gcp", "azure", "mlflow", "airflow", "spark", "pyspark", "tableau", "power bi",
-    "matplotlib", "seaborn", "plotly", "statistics", "a/b testing", "feature engineering",
-    "prompt engineering", "vector database", "faiss", "pgvector", "qdrant", "pinecone",
-    "chromadb", "openai api", "anthropic", "react", "typescript", "javascript", "excel",
+    "python",
+    "sql",
+    "postgresql",
+    "mysql",
+    "sqlite",
+    "pandas",
+    "numpy",
+    "scikit-learn",
+    "pytorch",
+    "tensorflow",
+    "keras",
+    "xgboost",
+    "lightgbm",
+    "langchain",
+    "langgraph",
+    "llamaindex",
+    "rag",
+    "llm",
+    "generative ai",
+    "nlp",
+    "computer vision",
+    "transformers",
+    "huggingface",
+    "fastapi",
+    "flask",
+    "django",
+    "docker",
+    "kubernetes",
+    "git",
+    "aws",
+    "gcp",
+    "azure",
+    "mlflow",
+    "airflow",
+    "spark",
+    "pyspark",
+    "tableau",
+    "power bi",
+    "matplotlib",
+    "seaborn",
+    "plotly",
+    "statistics",
+    "a/b testing",
+    "feature engineering",
+    "prompt engineering",
+    "vector database",
+    "faiss",
+    "pgvector",
+    "qdrant",
+    "pinecone",
+    "chromadb",
+    "openai api",
+    "anthropic",
+    "react",
+    "typescript",
+    "javascript",
+    "excel",
 ]
 
 _MONTH_MAP = {
-    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
-    "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
-    "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
-    "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
+    "jan": 1,
+    "january": 1,
+    "feb": 2,
+    "february": 2,
+    "mar": 3,
+    "march": 3,
+    "apr": 4,
+    "april": 4,
+    "may": 5,
+    "jun": 6,
+    "june": 6,
+    "jul": 7,
+    "july": 7,
+    "aug": 8,
+    "august": 8,
+    "sep": 9,
+    "sept": 9,
+    "september": 9,
+    "oct": 10,
+    "october": 10,
+    "nov": 11,
+    "november": 11,
+    "dec": 12,
+    "december": 12,
 }
 
 _DATE_RANGE_RE = re.compile(
@@ -103,7 +178,7 @@ def _parse_month_year(token: str) -> tuple[int, int] | None:
         return now.year, now.month
     iso = re.fullmatch(r"(\d{4})-(0[1-9]|1[0-2])(?:-\d{2})?", cleaned)
     if iso:
-        return int(iso[1]),int(iso[2])
+        return int(iso[1]), int(iso[2])
     slash = re.match(r"^(\d{1,2})/(\d{4})$", cleaned)
     if slash:
         month, year = int(slash.group(1)), int(slash.group(2))
@@ -134,7 +209,7 @@ def _split_sections(raw_text: str) -> dict[str, list[str]]:
         heading, colon, inline = stripped.partition(":")
         if colon and heading.lower() in _SECTION_ALIASES["skills"]:
             current = "skills"
-            sections.setdefault(current,[]).append(inline)
+            sections.setdefault(current, []).append(inline)
             continue
         normalized = re.sub(r"[:\-_]+$", "", stripped).strip().lower()
         matched_section: str | None = None
@@ -182,14 +257,27 @@ def _parse_entries(lines: list[str], default_category: str) -> list[dict[str, An
 
     for ln in lines:
         date_match = _DATE_RANGE_RE.search(ln)
-        if date_match and current and not current["start_date"] and not (ln[:date_match.start()]+ln[date_match.end():]).strip(" |,-–—()"):
-            start,end=date_match["start"],date_match["end"]
-            current.update(start_date=start,end_date=end,duration_months=_estimate_duration_months(start,end),
-                           is_current=end.lower() in {"present","current","now"})
+        if (
+            date_match
+            and current
+            and not current["start_date"]
+            and not (ln[: date_match.start()] + ln[date_match.end() :]).strip(" |,-–—()")
+        ):
+            start, end = date_match["start"], date_match["end"]
+            current.update(
+                start_date=start,
+                end_date=end,
+                duration_months=_estimate_duration_months(start, end),
+                is_current=end.lower() in {"present", "current", "now"},
+            )
             continue
         is_bullet = ln.startswith(("-", "•", "*"))
         looks_like_heading = (not is_bullet) and (
-            date_match is not None or "|" in ln or " at " in ln.lower() or " — " in ln or " - " in ln
+            date_match is not None
+            or "|" in ln
+            or " at " in ln.lower()
+            or " — " in ln
+            or " - " in ln
         )
         if looks_like_heading or current is None:
             if current:
@@ -215,7 +303,9 @@ def _parse_entries(lines: list[str], default_category: str) -> list[dict[str, An
 
             lower_entry = ln.lower()
             category = default_category
-            if default_category == "employment" and re.search(r"\b(intern|internship|trainee|apprentice)\b",lower_entry):
+            if default_category == "employment" and re.search(
+                r"\b(intern|internship|trainee|apprentice)\b", lower_entry
+            ):
                 category = "internship"
 
             current = {
@@ -233,7 +323,9 @@ def _parse_entries(lines: list[str], default_category: str) -> list[dict[str, An
         else:
             desc_line = ln.lstrip("-•* ").strip()
             current["description"] = (
-                f"{current['description']}\n{desc_line}".strip() if current["description"] else desc_line
+                f"{current['description']}\n{desc_line}".strip()
+                if current["description"]
+                else desc_line
             )
             url_m = _URL_RE.search(desc_line)
             if url_m and not current["evidence_url"]:
@@ -247,7 +339,7 @@ def _parse_entries(lines: list[str], default_category: str) -> list[dict[str, An
 def parse_resume_facts(raw_text: str) -> dict[str, Any]:
     """Extract structured, non-fabricated facts separating employment, internships, projects, and education."""
     injection_flags = detect_prompt_injection(raw_text)
-    raw_text = sanitize_untrusted_text(raw_text,max_chars=200000).clean_text
+    raw_text = sanitize_untrusted_text(raw_text, max_chars=200000).clean_text
     sections = _split_sections(raw_text)
     header_lines = sections.get("header", [])
 
@@ -285,12 +377,17 @@ def parse_resume_facts(raw_text: str) -> dict[str, Any]:
     certifications = _parse_entries(sections.get("certifications", []), "certification")
     skills = _extract_skills(raw_text, sections.get("skills", []))
 
-    months=set()
+    months = set()
     now = datetime.now()
     for entry in employment:
-        start,end=_parse_month_year(entry["start_date"]),_parse_month_year(entry["end_date"])
+        start, end = _parse_month_year(entry["start_date"]), _parse_month_year(entry["end_date"])
         if start and end:
-            months.update(range(start[0]*12+start[1],min(end[0]*12+end[1],now.year*12+now.month)+1))
+            months.update(
+                range(
+                    start[0] * 12 + start[1],
+                    min(end[0] * 12 + end[1], now.year * 12 + now.month) + 1,
+                )
+            )
     verified_emp_months = len(months)
     internship_months = sum(e.get("duration_months", 0) for e in internships)
 
