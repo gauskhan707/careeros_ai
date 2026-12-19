@@ -1,0 +1,46 @@
+# CareerOS AI — Render Cloud Blueprint (Free Tier, No Credit Card Required)
+# Note: Render Free web services spin down after 15 minutes of inactivity.
+# Render Free PostgreSQL expires after 30 days unless upgraded or swapped to an external database URL.
+# Personal data (.env, data/, *.db, resumes) is excluded by .dockerignore and never deployed.
+
+services:
+  - type: web
+    name: careeros-ai
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /
+    envVars:
+      - key: PORT
+        value: 10000
+      - key: CAREEROS_ENV
+        value: production
+      - key: CAREEROS_HOST
+        value: 0.0.0.0
+      - key: CAREEROS_TIMEZONE
+        value: Asia/Kolkata
+      - key: CAREEROS_DRY_RUN_DEFAULT
+        value: "true"
+      - key: CAREEROS_MAX_MONTHLY_USD_BUDGET
+        value: "0.0"
+      - key: CAREEROS_SCHEDULER_ENABLED
+        value: "false"
+      - key: CAREEROS_INCREMENTAL_ENABLED
+        value: "false"
+      - key: INTERNATIONAL_DISCOVERY_ENABLED
+        value: "false"
+      - key: CAREEROS_AUTH_TOKEN
+        generateValue: true
+      - key: CAREEROS_SECRET_KEY
+        generateValue: true
+      - key: CAREEROS_DATABASE_URL
+        fromDatabase:
+          name: careeros-db
+          property: connectionString
+
+databases:
+  - name: careeros-db
+    plan: free
+    databaseName: careeros
+    user: careeros

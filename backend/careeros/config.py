@@ -7,11 +7,21 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Tuple, Type
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
+
+
+def normalize_database_url(url: str) -> str:
+    """Ensure generic postgres:// and postgresql:// URLs use the installed psycopg v3 driver."""
+    clean = str(url or "").strip()
+    if clean.startswith("postgres://"):
+        return "postgresql+psycopg://" + clean[len("postgres://") :]
+    if clean.startswith("postgresql://"):
+        return "postgresql+psycopg://" + clean[len("postgresql://") :]
+    return clean
 
 
 def _dotenv_disabled() -> bool:
@@ -50,6 +60,11 @@ class Settings(BaseSettings):
     careeros_database_url: str = Field(
         default=f"sqlite:///{(ROOT_DIR / 'data' / 'careeros.db').as_posix()}"
     )
+
+    @field_validator("careeros_database_url", mode="before")
+    @classmethod
+    def _normalize_db_url(cls, value: str) -> str:
+        return normalize_database_url(value)
 
     careeros_dry_run_default: bool = Field(default=True)
     careeros_max_monthly_usd_budget: float = Field(default=0.0, ge=0.0)
@@ -113,9 +128,13 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> list[str]:
-        return [
-            origin.strip() for origin in self.careeros_cors_origins.split(",") if origin.strip()
+        origins = [
+            origin.strip().rstrip("/") for origin in self.careeros_cors_origins.split(",") if origin.strip()
         ]
+        render_url = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+        if render_url and render_url.startswith(("https://", "http://")) and render_url not in origins:
+            origins.append(render_url)
+        return origins
 
     def ensure_directories(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)

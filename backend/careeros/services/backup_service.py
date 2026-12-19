@@ -19,6 +19,8 @@ from careeros.db.models import (
     Application,
     Approval,
     Artifact,
+    AuditEvent,
+    Budget,
     Communication,
     DailyBriefing,
     Feedback,
@@ -35,8 +37,14 @@ from careeros.db.models import (
     utcnow,
 )
 from careeros.security.crypto import decrypt_secret, encrypt_secret
+from careeros.security.redaction import redact_structure
 from careeros.services.audit_service import log_audit_event
-from careeros.services.profile_service import get_or_create_active_profile
+from careeros.services.product_improvements import get_feature_flags, set_feature_flags
+from careeros.services.profile_service import (
+    get_geo_overrides,
+    get_or_create_active_profile,
+    save_geo_overrides,
+)
 
 
 def _iso(dt: datetime | None) -> str | None:
@@ -344,6 +352,12 @@ def create_full_encrypted_backup(db: Session) -> dict[str, Any]:
     evidences = db.query(SkillEvidence).filter_by(profile_id=profile.id).all()
     answers = db.query(SavedAnswer).filter_by(profile_id=profile.id).all()
     feedbacks = db.query(Feedback).filter_by(profile_id=profile.id).all()
+    budgets = db.query(Budget).all()
+    sources = db.query(Source).order_by(Source.id.asc()).all()
+    task_runs = db.query(TaskRun).order_by(TaskRun.id.desc()).limit(50).all()
+    audit_rows = db.query(AuditEvent).order_by(AuditEvent.id.desc()).limit(200).all()
+    geo_ovr = get_geo_overrides(profile.id)
+    flags = get_feature_flags()
 
     bundle = {
         "schema_version": "2.0",
@@ -578,6 +592,67 @@ def create_full_encrypted_backup(db: Session) -> dict[str, Any]:
         "files": {
             "uploads": _pack_files(settings.uploads_dir, [(r.stored_path, r.file_hash_sha256) for r in resumes]),
             "exports": _pack_files(settings.exports_dir, [(a.file_path, a.sha256) for a in arts]),
+        },
+        "operational_state": {
+            "credentials_excluded": True,
+            "budgets": [
+                {
+                    "period_key": b.period_key,
+                    "scope": b.scope,
+                    "limit_calls": b.limit_calls,
+                    "used_calls": b.used_calls,
+                    "limit_usd": b.limit_usd,
+                    "spent_usd": b.spent_usd,
+                    "currency": b.currency,
+                    "unit_kind": b.unit_kind,
+                    "resets_at": _iso(b.resets_at),
+                }
+                for b in budgets
+            ],
+            "sources": [
+                {
+                    "adapter_key": s.adapter_key,
+                    "status": s.status,
+                    "approved_by_user": bool(s.approved_by_user),
+                    "health_score": float(s.health_score or 0.0),
+                    "avg_latency_ms": int(s.avg_latency_ms or 0),
+                    "yield_count": int(s.yield_count or 0),
+                    "last_error": redact_structure(s.last_error or ""),
+                    "terms_notes": str(s.terms_notes or ""),
+                    "last_successful_run_at": _iso(s.last_successful_run_at),
+                }
+                for s in sources
+            ],
+            "task_runs": [
+                {
+                    "task_type": tr.task_type,
+                    "trigger": tr.trigger,
+                    "window_key": tr.window_key,
+                    "workflow_scope": tr.workflow_scope,
+                    "status": "cancelled" if tr.status in {"running", "queued"} else tr.status,
+                    "started_at": _iso(tr.started_at),
+                    "finished_at": _iso(tr.finished_at),
+                    "summary_json": redact_structure(tr.summary_json or {}),
+                    "checkpoint_json": redact_structure(tr.checkpoint_json or {}),
+                    "error_message": str(tr.error_message or "")[:500],
+                }
+                for tr in reversed(task_runs)
+            ],
+            "audit_events": [
+                {
+                    "event_type": ev.event_type,
+                    "actor": ev.actor,
+                    "action": ev.action,
+                    "outcome": ev.outcome,
+                    "entity_type": ev.entity_type,
+                    "entity_id": ev.entity_id,
+                    "details_json": redact_structure(ev.details_json or {}),
+                    "created_at": _iso(ev.created_at),
+                }
+                for ev in reversed(audit_rows)
+            ],
+            "geo_overrides": geo_ovr,
+            "feature_flags": flags,
         },
     }
 
@@ -963,12 +1038,129 @@ def restore_full_encrypted_backup(db: Session, raw_zip: bytes) -> dict[str, Any]
             )
 
         files_restored = len(file_paths)
+        op_state = bundle.get("operational_state") or {}
+        sources_updated = 0
+        budgets_restored = 0
+        task_runs_restored = 0
+        audit_events_restored = 0
+
+        if isinstance(op_state, dict):
+            src_by_key = {s.adapter_key: s for s in db.query(Source).all()}
+            for src_data in op_state.get("sources", []) or []:
+                key = str(src_data.get("adapter_key") or "")
+                target_src = src_by_key.get(key)
+                if target_src is None:
+                    continue
+                target_src.health_score = float(src_data.get("health_score", target_src.health_score))
+                target_src.avg_latency_ms = int(src_data.get("avg_latency_ms", target_src.avg_latency_ms))
+                target_src.yield_count = int(src_data.get("yield_count", target_src.yield_count))
+                target_src.last_error = str(src_data.get("last_error") or "")[:500]
+                if src_data.get("last_successful_run_at"):
+                    target_src.last_successful_run_at = _parse_iso(src_data.get("last_successful_run_at"))
+                sources_updated += 1
+
+            existing_budgets = {(b.period_key, b.scope): b for b in db.query(Budget).all()}
+            for b_data in op_state.get("budgets", []) or []:
+                scope = str(b_data.get("scope") or "")
+                period_key = str(b_data.get("period_key") or "")
+                if not scope or not period_key:
+                    continue
+                row = existing_budgets.get((period_key, scope))
+                max_safe_usd = min(float(b_data.get("limit_usd") or 0.0), float(settings.careeros_max_monthly_usd_budget))
+                if row is not None:
+                    row.used_calls = max(0, int(b_data.get("used_calls") or 0))
+                    row.spent_usd = max(0.0, float(b_data.get("spent_usd") or 0.0))
+                    if scope == "global_monthly":
+                        row.limit_usd = max_safe_usd
+                else:
+                    db.add(
+                        Budget(
+                            period_key=period_key,
+                            scope=scope,
+                            limit_calls=max(0, int(b_data.get("limit_calls") or 0)),
+                            used_calls=max(0, int(b_data.get("used_calls") or 0)),
+                            limit_usd=max_safe_usd if scope == "global_monthly" else 0.0,
+                            spent_usd=max(0.0, float(b_data.get("spent_usd") or 0.0)),
+                            currency=str(b_data.get("currency") or "USD"),
+                            unit_kind=str(b_data.get("unit_kind") or "mixed"),
+                            resets_at=_parse_iso(b_data.get("resets_at")),
+                        )
+                    )
+                budgets_restored += 1
+
+            if op_state.get("task_runs") is not None:
+                db.query(TaskRun).delete(synchronize_session=False)
+                for tr_data in op_state.get("task_runs", []) or []:
+                    st_val = str(tr_data.get("status") or "cancelled")
+                    if st_val in {"running", "queued"}:
+                        st_val = "cancelled"
+                    db.add(
+                        TaskRun(
+                            task_type=str(tr_data.get("task_type") or "discovery_run"),
+                            trigger=str(tr_data.get("trigger") or "restored"),
+                            window_key=str(tr_data.get("window_key") or ""),
+                            workflow_scope=str(tr_data.get("workflow_scope") or "all"),
+                            status=st_val,
+                            started_at=_parse_iso(tr_data.get("started_at")) or utcnow(),
+                            finished_at=_parse_iso(tr_data.get("finished_at")),
+                            summary_json=tr_data.get("summary_json") or {},
+                            checkpoint_json=tr_data.get("checkpoint_json") or {},
+                            error_message=str(tr_data.get("error_message") or "")[:500],
+                        )
+                    )
+                    task_runs_restored += 1
+
+            if op_state.get("audit_events") is not None:
+                db.query(AuditEvent).delete(synchronize_session=False)
+                for ev_data in op_state.get("audit_events", []) or []:
+                    db.add(
+                        AuditEvent(
+                            event_type=str(ev_data.get("event_type") or "restored_event"),
+                            actor=str(ev_data.get("actor") or "system"),
+                            action=str(ev_data.get("action") or "restored"),
+                            outcome=str(ev_data.get("outcome") or "info"),
+                            entity_type=str(ev_data.get("entity_type") or ""),
+                            entity_id=str(ev_data.get("entity_id") or ""),
+                            details_json=redact_structure(ev_data.get("details_json") or {}),
+                            created_at=_parse_iso(ev_data.get("created_at")) or utcnow(),
+                        )
+                    )
+                    audit_events_restored += 1
+
         db.commit()
     except Exception:
         db.rollback()
         for path in created_files:
             path.unlink(missing_ok=True)
         raise
+
+    if isinstance(op_state, dict):
+        geo_data = op_state.get("geo_overrides")
+        if isinstance(geo_data, dict):
+            save_geo_overrides(
+                profile.id,
+                paused_search_cities=[
+                    str(c) for c in (geo_data.get("paused_search_cities") or []) if isinstance(c, str)
+                ],
+                city_aliases={
+                    str(k): [str(v) for v in vals if isinstance(v, str)]
+                    for k, vals in (geo_data.get("city_aliases") or {}).items()
+                    if isinstance(vals, list)
+                },
+            )
+        flags_data = op_state.get("feature_flags")
+        if isinstance(flags_data, dict):
+            set_feature_flags(
+                daily_decision_brief=flags_data.get("daily_decision_brief")
+                if isinstance(flags_data.get("daily_decision_brief"), bool)
+                else None,
+                learning_loop=flags_data.get("learning_loop")
+                if isinstance(flags_data.get("learning_loop"), bool)
+                else None,
+                interview_brief=flags_data.get("interview_brief")
+                if isinstance(flags_data.get("interview_brief"), bool)
+                else None,
+            )
 
     log_audit_event(
         db,
@@ -978,7 +1170,14 @@ def restore_full_encrypted_backup(db: Session, raw_zip: bytes) -> dict[str, Any]
         outcome="allowed",
         entity_type="profile",
         entity_id=str(profile.id),
-        details={"files_restored": files_restored, "dry_run_default": True, "scheduler_paused": True},
+        details={
+            "files_restored": files_restored,
+            "dry_run_default": True,
+            "scheduler_paused": True,
+            "credentials_excluded": True,
+            "sources_updated": sources_updated,
+            "budgets_restored": budgets_restored,
+        },
     )
     return {
         "restored": True,
@@ -990,4 +1189,11 @@ def restore_full_encrypted_backup(db: Session, raw_zip: bytes) -> dict[str, Any]
         "dry_run_default": True,
         "scheduler_paused": True,
         "approvals_invalidated": True,
+        "operational_restored": {
+            "credentials_excluded": True,
+            "sources_updated": sources_updated,
+            "budgets_restored": budgets_restored,
+            "task_runs_restored": task_runs_restored,
+            "audit_events_restored": audit_events_restored,
+        },
     }

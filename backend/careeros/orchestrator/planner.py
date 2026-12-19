@@ -12,7 +12,7 @@ from careeros.agents.discovery.workers import active_boards, ensure_default_sour
 from careeros.config import get_settings
 from careeros.orchestrator.workflows import city_rotation, select_sources
 from careeros.orchestrator.ledger import get_budget_snapshot
-from careeros.services.profile_service import get_or_create_active_profile
+from careeros.services.profile_service import get_geo_overrides, get_or_create_active_profile
 
 # Advisory ceiling only when user leaves pay-as-you-go off (never spending permission!)
 OPTIONAL_1000_CREDIT_TEMPLATE = {
@@ -42,10 +42,34 @@ def build_rotation_plan(
     pref = profile.preferences
     sources = ensure_default_sources(db)
     budgets = get_budget_snapshot(db)
-    rotation = city_rotation(db, workflow_scope, pref.search_cities_json, max_cities_per_batch, batch_index)
+    geo_ovr = get_geo_overrides(profile.id)
+    rotation = city_rotation(
+        db,
+        workflow_scope,
+        pref.search_cities_json,
+        max_cities_per_batch,
+        batch_index,
+        paused_cities=geo_ovr["paused_search_cities"],
+    )
     active_sources, skipped_sources = select_sources(
         db, sources, build_adapter_registry(), workflow_scope
     )
+    active_sources = [
+        src
+        for _, src in sorted(
+            enumerate(active_sources),
+            key=lambda pair: (-(pair[1].yield_count or 0), -(pair[1].health_score or 0.0), pair[0]),
+        )
+    ]
+    source_yield_metrics = [
+        {
+            "adapter_key": s.adapter_key,
+            "yield_count": int(s.yield_count or 0),
+            "health_score": round(float(s.health_score or 0.0), 2),
+            "avg_latency_ms": int(s.avg_latency_ms or 0),
+        }
+        for s in active_sources
+    ]
     channels_per_city = [
         {
             "city": city,
@@ -74,6 +98,8 @@ def build_rotation_plan(
         **rotation,
         "channels_plan": channels_per_city,
         "active_sources_planned": [s.adapter_key for s in active_sources],
+        "source_yield_metrics": source_yield_metrics,
+        "city_aliases": geo_ovr["city_aliases"],
         "skipped_sources": skipped_sources,
         "titles": roles,
         "estimated_free_api_calls": calls,

@@ -25,7 +25,7 @@ from careeros.db.models import (
     TaskRun,
     utcnow,
 )
-from careeros.orchestrator.engine import run_discovery_orchestration
+from careeros.orchestrator.engine import reconcile_task_run_funnel, run_discovery_orchestration
 from careeros.services.audit_service import log_audit_event
 from careeros.services.profile_service import get_or_create_active_profile
 
@@ -230,6 +230,8 @@ async def run_scheduled_window(
             "notified_count": 0,
         }
     match_res = run_matching_for_active_profile(db)
+    if disc_res.get("task_run_id"):
+        reconcile_task_run_funnel(db, disc_res["task_run_id"])
     if respect_briefing_time and not _brief_due(get_or_create_active_profile(db).preferences, ref):
         return {
             "date": date_str, "discovery": disc_res, "matching": match_res,
@@ -404,6 +406,7 @@ async def _refresh():
         )
         if result["status"] in {"completed", "partial"}:
             run_matching_for_active_profile(db)
+            reconcile_task_run_funnel(db, result.get("task_run_id"))
 
 
 async def _scheduled_intl_rotation_job() -> None:
@@ -420,6 +423,7 @@ async def _scheduled_intl_rotation_job() -> None:
         )
         if result["status"] in {"completed", "partial"}:
             run_matching_for_active_profile(db)
+            reconcile_task_run_funnel(db, result.get("task_run_id"))
 
 
 async def _scheduled_verification_check() -> None:
@@ -440,6 +444,7 @@ async def _scheduled_verification_check() -> None:
             )
             if result["status"] in {"completed", "partial"}:
                 run_matching_for_active_profile(db)
+                reconcile_task_run_funnel(db, result.get("task_run_id"))
         log_audit_event(
             db,
             event_type="scheduler_verification_check",

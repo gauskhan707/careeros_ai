@@ -18,4 +18,4 @@ RUN pip install --no-cache-dir ".[postgres]"
 RUN useradd --system --create-home careeros && mkdir -p /app/data && chown careeros:careeros /app/data
 USER careeros
 EXPOSE 8000
-CMD ["sh", "-ec", "alembic upgrade head && exec uvicorn careeros.main:app --host 0.0.0.0 --port 8000"]
+CMD ["sh", "-ec", "alembic upgrade head && exec uvicorn careeros.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

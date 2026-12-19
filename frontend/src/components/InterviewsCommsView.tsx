@@ -39,6 +39,7 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
   const [oauthStartInfo, setOauthStartInfo] = useState<Record<string, unknown> | null>(null);
   const [traceableBrief, setTraceableBrief] = useState<Record<string, unknown> | null>(null);
   const [preview, setPreview] = useState<Array<Record<string, string>> | null>(null);
+  const [timelineFilter, setTimelineFilter] = useState<'all' | 'interviews' | 'messages'>('all');
   const [busy, setBusy] = useState(false);
   const [remove, setRemove] = useState<OAuthConnectionData | null>(null);
   const inboxes = (oauthState?.connections ?? []).filter(c =>
@@ -154,11 +155,11 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
         <div className="card-header">
           <div>
             <h2 id="oauth-heading" className="card-title">
-              <Shield size={16} style={{ verticalAlign: 'middle' }} /> Google connections
+              <Shield size={16} style={{ verticalAlign: 'middle' }} /> Connected Google Accounts
             </h2>
             <p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: '0.84rem' }}>
-              Header access checks recent inbox subjects and senders. Read-only access can also
-              read relevant message text. Sync runs only when you choose it. Nothing is sent or accepted.
+              Connect Gmail and Calendar in read-only mode to spot recruiter replies and interview invites.
+              Syncs only run when you click Sync — CareerOS never sends emails or accepts invites for you.
             </p>
           </div>
           <span className={`badge ${oauthState?.google_client_configured ? 'badge-live' : 'badge-warn'}`}>
@@ -380,10 +381,10 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
         }}
       />
       <details className="card">
-        <summary>Read-only Gmail & calendar previews</summary>
-        <p>
-          Requires separate short-lived Google access tokens in server settings. Preview the latest
-          headers or events without importing them.
+        <summary>Advanced: Test Server Token Previews</summary>
+        <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+          For manual developer tokens configured in environment settings only. Most users should use
+          Connected Google Accounts above.
         </p>
         <div className="actions">
           {(['gmail', 'calendar'] as const).map((service) => (
@@ -412,7 +413,7 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
       <div className="grid-2">
         <section className="card">
           <h2 className="card-title" style={{ marginBottom: '10px' }}>
-            <Calendar size={16} style={{ verticalAlign: 'middle' }} /> Schedule Interview & Prep Brief
+            <Calendar size={16} style={{ verticalAlign: 'middle' }} /> Interview Prep Planner
           </h2>
           {applications.length === 0 ? (
             <p style={{ color: 'var(--text-muted)' }}>
@@ -479,7 +480,7 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
 
         <section className="card">
           <h2 className="card-title" style={{ marginBottom: '10px' }}>
-            <Mail size={16} style={{ verticalAlign: 'middle' }} /> Log Inbound Email / Portal Reply
+            <Mail size={16} style={{ verticalAlign: 'middle' }} /> Log Email or Recruiter Note
           </h2>
           <form
             onSubmit={handleIngestInbound}
@@ -505,7 +506,7 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
               />
             </div>
             <div className="field">
-              <label htmlFor="in-body">Message Text (Sanitized Against Prompt Injection)</label>
+              <label htmlFor="in-body">Email or Message Text</label>
               <textarea
                 id="in-body"
                 rows={2}
@@ -523,7 +524,7 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
 
       <section className="card">
         <h3 className="card-title" style={{ marginBottom: '10px' }}>
-          <Send size={15} style={{ verticalAlign: 'middle' }} /> Draft Approval-Gated Targeted Outreach
+          <Send size={15} style={{ verticalAlign: 'middle' }} /> Draft Follow-Up Message (Practice Only)
         </h3>
         <p>
           {applications.length
@@ -589,12 +590,31 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
       </section>
 
       <section className="card">
-        <h3 className="card-title" style={{ marginBottom: '10px' }}>
-          Scheduled Interviews & Communications
-        </h3>
-        {applications
-          .flatMap((a) => a.interviews)
-          .map((iv) => (
+        <div className="card-header">
+          <h3 className="card-title">Interviews &amp; Messages Timeline</h3>
+          <div className="quick-chips" style={{ margin: 0 }}>
+            {(
+              [
+                ['all', 'All Updates'],
+                ['interviews', 'Interviews Only'],
+                ['messages', 'Emails & Drafts Only'],
+              ] as const
+            ).map(([val, lbl]) => (
+              <button
+                key={val}
+                type="button"
+                className={`chip-btn ${timelineFilter === val ? 'selected' : ''}`}
+                onClick={() => setTimelineFilter(val)}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+        </div>
+        {timelineFilter !== 'messages' &&
+          applications
+            .flatMap((a) => a.interviews)
+            .map((iv) => (
             <div
               key={iv.id}
               style={{
@@ -641,7 +661,7 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
                     })
                   }
                 >
-                  Load Traceable Interview Brief (F03)
+                  Load Interview Prep Evidence
                 </button>
               )}
             </div>
@@ -651,7 +671,8 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
             {JSON.stringify(traceableBrief, null, 2)}
           </pre>
         )}
-        {communications.map((c) => (
+        {communications.length > 0 && timelineFilter !== 'interviews' &&
+          communications.map((c) => (
           <div
             key={c.id}
             style={{
@@ -665,20 +686,22 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
               <span>
                 <strong>
-                  [{c.direction}] {c.subject}
+                  [{c.direction === 'inbound' ? 'Received' : 'Draft'}] {c.subject}
                 </strong>{' '}
                 — {c.counterparty}
               </span>
               <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                 {c.classification && c.classification !== 'unclassified' && (
-                  <span className="badge badge-neutral">
-                    {c.classification} ({Math.round((c.classification_confidence ?? 0) * 100)}%)
+                  <span className="badge badge-neutral" style={{ textTransform: 'capitalize' }}>
+                    {c.classification.replaceAll('_', ' ')} ({Math.round((c.classification_confidence ?? 0) * 100)}%)
                   </span>
                 )}
                 {c.linkage_method && (
-                  <span className="badge badge-neutral">linked: {c.linkage_method}</span>
+                  <span className="badge badge-neutral">Matched: {c.linkage_method.replaceAll('_', ' ')}</span>
                 )}
-                <span className="badge badge-neutral">{c.status}</span>
+                <span className="badge badge-neutral" style={{ textTransform: 'capitalize' }}>
+                  {c.status.replaceAll('_', ' ')}
+                </span>
               </div>
             </div>
             <p style={{ margin: '4px 0 0', color: 'var(--text-muted)' }}>{c.body_sanitized}</p>
@@ -779,7 +802,9 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
                 ))}
           </div>
         ))}
-        {communications.length === 0 && applications.every((a) => a.interviews.length === 0) && (
+        {timelineFilter !== 'interviews' &&
+          communications.length === 0 &&
+          applications.every((a) => a.interviews.length === 0) && (
           <p style={{ margin: 0, color: 'var(--text-muted)' }}>No interviews or messages logged yet.</p>
         )}
       </section>

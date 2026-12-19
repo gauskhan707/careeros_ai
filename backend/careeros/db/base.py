@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-from careeros.config import get_settings
+from careeros.config import get_settings, normalize_database_url
 
 
 class Base(DeclarativeBase):
@@ -18,7 +18,7 @@ class Base(DeclarativeBase):
 def create_careeros_engine(database_url: str | None = None) -> Engine:
     """Create configured SQLAlchemy engine for SQLite or PostgreSQL."""
     settings = get_settings()
-    url = database_url or settings.careeros_database_url
+    url = normalize_database_url(database_url) if database_url else settings.careeros_database_url
     connect_args: dict[str, Any] = {}
     engine_kwargs: dict[str, Any] = {"future": True}
 

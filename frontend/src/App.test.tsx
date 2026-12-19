@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 
@@ -91,8 +91,14 @@ describe('CareerOS App dashboard', () => {
       expect(screen.getByText(/Eligible Matches/i)).toBeInTheDocument();
     });
     expect(screen.getByText(/Sample 6M Fixture/i)).toBeInTheDocument();
+    const primaryNav = screen.getByRole('navigation', { name: 'Primary navigation' });
+    expect(primaryNav).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'Quick mobile navigation' })).toBeInTheDocument();
+    for (const label of ['Today', 'Jobs', 'Applications', 'Inbox & Interviews', 'Job Sources', 'My Profile', 'Settings']) {
+      expect(within(primaryNav).getByRole('button', { name: new RegExp(`^${label}`) })).toBeInTheDocument();
+    }
 
-    fireEvent.click(screen.getByRole('button', { name: /Career Profile/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'My Profile' }));
     await waitFor(() => {
       expect(screen.getByDisplayValue(/Aarav Sharma/i)).toBeInTheDocument();
     });

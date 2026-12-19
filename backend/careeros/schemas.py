@@ -51,6 +51,8 @@ class PreferenceUpdateIn(BaseModel):
     work_modes: list[str] | None = None
     geo_priority_tiers: list[GeoTierConfig] | None = None
     search_cities: list[str] | None = Field(default=None, max_length=100)
+    paused_search_cities: list[str] | None = Field(default=None, max_length=100)
+    city_aliases: dict[str, list[str]] | None = None
     mumbai_radius_km: int | None = Field(default=None, ge=5, le=200)
     salary_min: int | None = Field(default=None, ge=0)
     salary_max: int | None = Field(default=None, ge=0)
@@ -73,7 +75,7 @@ class PreferenceUpdateIn(BaseModel):
             raise ValueError("Choose a daily time in IST.")
         return value
 
-    @field_validator("search_cities")
+    @field_validator("search_cities", "paused_search_cities")
     @classmethod
     def valid_search_cities(cls, value):
         if value is None:
@@ -85,9 +87,48 @@ class PreferenceUpdateIn(BaseModel):
             for market, preset in MARKET_CITY_PRESETS.items()
             for city in preset["cities"]
         }
-        if set(value) - known:
-            raise ValueError("Select a city and country from the search markets")
-        return list(dict.fromkeys(value))
+        cleaned: list[str] = []
+        custom_pat = re.compile(r"^[^,<>{}\[\]\r\n]{2,60},\s*[^,<>{}\[\]\r\n]{2,60}$")
+        for item in value:
+            raw = str(item or "").strip()
+            if raw in known:
+                cleaned.append(raw)
+                continue
+            if not custom_pat.fullmatch(raw):
+                raise ValueError("Select or enter cities in 'City, Country' format")
+            city_part, country_part = raw.split(",", 1)
+            city_norm = " ".join(city_part.split())
+            country_norm = " ".join(country_part.split())
+            if len(city_norm) < 2 or len(country_norm) < 2:
+                raise ValueError("Select or enter cities in 'City, Country' format")
+            cleaned.append(f"{city_norm}, {country_norm}")
+        return list(dict.fromkeys(cleaned))
+
+    @field_validator("city_aliases")
+    @classmethod
+    def valid_city_aliases(cls, value):
+        if value is None:
+            return None
+        if len(value) > 50:
+            raise ValueError("Too many city alias groups")
+        safe_pat = re.compile(r"^[^<>{}\[\]\r\n]{2,60}$")
+        out: dict[str, list[str]] = {}
+        for k, aliases in value.items():
+            key_clean = " ".join(str(k or "").split())
+            if not key_clean or len(key_clean) > 80 or any(ch in key_clean for ch in "<>{}[]\r\n"):
+                raise ValueError("Invalid canonical city name for alias")
+            if not isinstance(aliases, list) or len(aliases) > 10:
+                raise ValueError("Aliases must be a list of up to 10 items")
+            clean_aliases = []
+            for a in aliases:
+                val = " ".join(str(a or "").split())
+                if val:
+                    if not safe_pat.fullmatch(val):
+                        raise ValueError("Invalid city alias format")
+                    clean_aliases.append(val)
+            if clean_aliases:
+                out[key_clean] = list(dict.fromkeys(clean_aliases))
+        return out
 
     @field_validator("cron_discovery", "cron_briefing")
     @classmethod
@@ -134,6 +175,8 @@ class PreferenceOut(BaseModel):
     work_modes: list[str]
     geo_priority_tiers: list[GeoTierConfig]
     search_cities: list[str]
+    paused_search_cities: list[str] = Field(default_factory=list)
+    city_aliases: dict[str, list[str]] = Field(default_factory=dict)
     mumbai_radius_km: int
     salary_min: int | None
     salary_max: int | None

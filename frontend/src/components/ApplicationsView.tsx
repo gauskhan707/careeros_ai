@@ -1,9 +1,42 @@
-import React, { useState } from 'react';
-import { CheckCircle2, Download, ExternalLink, FileText, Lock, PlayCircle, XCircle } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  FileText,
+  Lock,
+  PlayCircle,
+  XCircle,
+} from 'lucide-react';
 import { api } from '../api';
 import type { ApplicationData } from '../types';
 import { safeHref } from '../utils/safeHref';
 import { ConfirmDialog } from './ConfirmDialog';
+
+const APP_STATUS_LABELS: Record<string, string> = {
+  shortlisted: 'Saved',
+  prepared: 'Docs Ready',
+  awaiting_review: 'Needs Review',
+  approved: 'Approved (Practice)',
+  submitted: 'Applied',
+  awaiting: 'Waiting Reply',
+  awaiting_response: 'Waiting Reply',
+  interview: 'Interviewing',
+  offer: 'Offer',
+  rejected: 'Not Selected',
+  withdrawn: 'Withdrawn',
+  failed_uncertain: 'Check Status',
+};
+
+const ARTIFACT_LABELS: Record<string, string> = {
+  tailored_resume_docx: 'Tailored Resume (Word .docx)',
+  tailored_resume_pdf: 'Tailored Resume (PDF)',
+  cover_letter_pdf: 'Cover Letter (PDF)',
+};
+
+const formatAppStatus = (status: string) =>
+  APP_STATUS_LABELS[status] ?? status.replaceAll('_', ' ');
 
 interface Props {
   applications: ApplicationData[];
@@ -16,6 +49,8 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
+  const detailRef = useRef<HTMLElement>(null);
 
   const selected = applications.find((a) => a.id === selectedId) || applications[0] || null;
 
@@ -37,6 +72,11 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
       setReuse(false);
       setSelectedId(id);
       setMsg('');
+    }
+    if (typeof window !== 'undefined' && window.innerWidth <= 1110) {
+      requestAnimationFrame(() => {
+        detailRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      });
     }
   };
   const diff = selected?.artifacts.find((a) => a.artifact_type === 'tailored_resume_docx')
@@ -80,10 +120,10 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
       <section className="card">
         <div className="card-header">
           <div>
-            <h2 className="card-title">Applications & Approval Queue ({applications.length})</h2>
+            <h2 className="card-title">Saved Applications ({applications.length})</h2>
             <p style={{ margin: '3px 0 0', color: 'var(--text-muted)', fontSize: '0.86rem' }}>
-              Prepare truthful DOCX/PDF materials, inspect diffs, resolve sensitive unknowns, and enforce
-              cryptographic approvals (Dry-Run default ON).
+              Prepare your resume and cover letter, answer screening questions, run a safety check,
+              then apply directly on the company&apos;s site (Practice Mode is ON by default).
             </p>
           </div>
         </div>
@@ -92,16 +132,16 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
       {applications.length === 0 ? (
         <div className="card">
           <p style={{ margin: 0, color: 'var(--text-muted)' }}>
-            No applications shortlisted yet. Open Opportunity Feed and click Shortlist on any role.
+            No applications saved yet. Open Jobs and tap Shortlist on any role to begin.
           </p>
         </div>
       ) : (
         <div className="feed-layout with-detail">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <div ref={listRef} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
             {applications.map((app) => (
               <article
                 key={app.id}
-                className="card"
+                className="card job-card"
                 style={{
                   cursor: 'pointer',
                   borderColor: selected?.id === app.id ? 'var(--primary)' : undefined,
@@ -117,23 +157,36 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                   }}
                 >
                   <div>
-                    <div style={{ display: 'flex', gap: '6px', marginBottom: '5px', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', gap: '6px', marginBottom: '6px', flexWrap: 'wrap' }}>
                       <span className={`badge ${app.is_demo ? 'badge-demo' : 'badge-live'}`}>
-                        {app.is_demo ? 'DEMO' : 'LIVE'}
+                        {app.is_demo ? 'Sample' : 'Live'}
                       </span>
-                      <span className="badge badge-neutral" style={{ textTransform: 'uppercase' }}>
-                        {app.status}
+                      <span className="badge badge-neutral">
+                        {formatAppStatus(app.status)}
                       </span>
-                      <span className="badge badge-neutral">{app.submission_mode}</span>
+                      <span className="badge badge-neutral">
+                        {app.submission_mode === 'manual_package'
+                          ? 'Manual Apply'
+                          : app.submission_mode === 'dry_run'
+                            ? 'Practice Mode'
+                            : app.submission_mode.replaceAll('_', ' ')}
+                      </span>
                       {app.claims_verified === false ? (
-                        <span className="badge badge-warn">Claim Check Blocked</span>
+                        <span className="badge badge-warn">Check Claims</span>
                       ) : (
                         app.artifacts.length > 0 && (
-                          <span className="badge badge-live">Claims Verified</span>
+                          <span className="badge badge-live">Facts Checked</span>
                         )
                       )}
                     </div>
-                    <button className="title-btn" onClick={() => show(app.id)}>
+                    <button
+                      type="button"
+                      className="title-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        show(app.id);
+                      }}
+                    >
                       {app.job_title}
                     </button>{' '}
                     · {app.employer_name}
@@ -149,7 +202,7 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                       void runAction(async () => {
                         show(app.id);
                         await api.prepareApplication(app.id);
-                      }, `Prepared tailored DOCX/PDF package for ${app.job_title}.`);
+                      }, `Prepared tailored resume & cover letter for ${app.job_title}.`);
                     }}
                   >
                     <FileText size={14} /> Prepare Package
@@ -160,9 +213,22 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
           </div>
 
           {selected && (
-            <aside className="card" aria-label="Application approval and artifacts">
+            <aside
+              ref={detailRef}
+              className="card detail"
+              aria-label="Application approval and artifacts"
+            >
               <div className="card-header">
-                <h3 className="card-title">{selected.job_title}</h3>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn mobile-only-btn"
+                    onClick={() => listRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })}
+                  >
+                    <ArrowLeft size={14} /> Back to List
+                  </button>
+                  <h3 className="card-title">{selected.job_title}</h3>
+                </div>
                 {(() => {
                   const safeApplyUrl = safeHref(selected.official_apply_url);
                   return safeApplyUrl ? (
@@ -172,12 +238,56 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                       rel="noopener noreferrer"
                       className="btn"
                     >
-                      Apply URL <ExternalLink size={14} />
+                      Apply on Company Site <ExternalLink size={14} />
                     </a>
                   ) : (
                     <span className="badge badge-danger">Unsafe link blocked</span>
                   );
                 })()}
+              </div>
+
+              <div className="progress-steps" aria-label="Application progress">
+                <div
+                  className={`progress-step ${
+                    selected.artifacts.length > 0 ? 'done' : 'active'
+                  }`}
+                >
+                  1. Prepare Docs
+                </div>
+                <div
+                  className={`progress-step ${
+                    selected.artifacts.length > 0 && selected.unknown_questions.length === 0
+                      ? 'done'
+                      : selected.artifacts.length > 0
+                        ? 'active'
+                        : ''
+                  }`}
+                >
+                  2. Screening Questions
+                </div>
+                <div
+                  className={`progress-step ${
+                    approvals.some((a) => a.status === 'executed' || a.status === 'approved') ||
+                    selected.submitted_at
+                      ? 'done'
+                      : selected.artifacts.length > 0 && selected.unknown_questions.length === 0
+                        ? 'active'
+                        : ''
+                  }`}
+                >
+                  3. Practice Safety Check
+                </div>
+                <div
+                  className={`progress-step ${
+                    selected.submitted_at
+                      ? 'done'
+                      : approvals.some((a) => a.status === 'executed' || a.status === 'approved')
+                        ? 'active'
+                        : ''
+                  }`}
+                >
+                  4. Apply &amp; Confirm
+                </div>
               </div>
 
               {selected.verification_status && selected.verification_status !== 'verified' && (
@@ -192,9 +302,9 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
 
               {/* Unknown Sensitive Screening Questions */}
               <p>
-                {selected.employer_name} · {selected.status}
+                {selected.employer_name} · <strong>{formatAppStatus(selected.status)}</strong>
                 {selected.manual_confirmation_source && selected.manual_confirmation_source !== 'none'
-                  ? ` (${selected.manual_confirmation_source})`
+                  ? ` (${selected.manual_confirmation_source.replaceAll('_', ' ')})`
                   : ''}
               </p>
               <div className="actions">
@@ -209,7 +319,7 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                       }, 'Updated tracking status')
                     }
                   >
-                    Mark {status}
+                    Mark {formatAppStatus(status)}
                   </button>
                 ))}
               </div>
@@ -334,14 +444,14 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                 </div>
               )}
 
-              {/* Generated Artifacts + Diff + ATS Verification */}
+              {/* Generated Documents + Diff */}
               <div style={{ marginBottom: '14px' }}>
-                <strong style={{ fontSize: '0.88rem' }}>
-                  Prepared Artifacts & ATS Checks ({selected.artifacts.length}):
+                <strong style={{ fontSize: '0.9rem' }}>
+                  Prepared Documents ({selected.artifacts.length}):
                 </strong>
                 {selected.artifacts.length === 0 ? (
                   <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
-                    Prepare your package to review the documents and compare them with your résumé.
+                    Tap &ldquo;Prepare Package&rdquo; first to generate your tailored resume and cover letter.
                   </p>
                 ) : (
                   <div
@@ -353,7 +463,7 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                         style={{
                           border: '1px solid var(--border)',
                           borderRadius: '8px',
-                          padding: '8px 10px',
+                          padding: '10px 12px',
                           flexWrap: 'wrap',
                           display: 'flex',
                           justifyContent: 'space-between',
@@ -361,14 +471,14 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                           gap: '8px',
                         }}
                       >
-                        <div style={{ fontSize: '0.82rem' }}>
-                          <strong>{art.artifact_type}</strong>
+                        <div style={{ fontSize: '0.84rem' }}>
+                          <strong>{ARTIFACT_LABELS[art.artifact_type] ?? art.artifact_type}</strong>
                           <div>
-                            {index < 3 ? 'Current package' : 'Previous revision'} · #{art.id}
+                            {index < 3 ? 'Latest version' : 'Older draft'} · #{art.id}
                           </div>
                           <div style={{ color: 'var(--text-muted)' }}>
-                            ATS Readable: {art.ats_readability_report?.ats_readable ? 'Yes' : 'Check'} ·
-                            Words: {String(art.ats_readability_report?.extracted_words ?? 0)}
+                            Easy for job portals to read: {art.ats_readability_report?.ats_readable ? 'Yes' : 'Needs check'} ·{' '}
+                            {String(art.ats_readability_report?.extracted_words ?? 0)} words
                           </div>
                         </div>
                         <button
@@ -382,7 +492,7 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                           <Download size={14} /> Download
                         </button>
                         <details style={{ width: '100%' }}>
-                          <summary>Review text, edit safely & evidence</summary>
+                          <summary>Review &amp; edit text safely</summary>
                           {editingArtifactId === art.id ? (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '6px' }}>
                               <textarea
@@ -400,7 +510,7 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                                     void runAction(async () => {
                                       await api.editArtifact(selected.id, art.id, artifactDraft);
                                       setEditingArtifactId(null);
-                                    }, 'Saved verified artifact edit and re-checked ATS readability.')
+                                    }, 'Saved verified edit and checked readability.')
                                   }
                                 >
                                   Save Verified Edit
@@ -427,7 +537,7 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                                   .catch((e) => setError(String(e)))
                               }
                             >
-                              Save Verified Text (.txt)
+                              Save Text (.txt)
                             </button>
                             {!selected.submitted_at && (
                               <button
@@ -438,19 +548,22 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                                   setArtifactDraft(art.content_text);
                                 }}
                               >
-                                Edit & Re-verify
+                                Edit &amp; Re-verify
                               </button>
                             )}
                           </div>
-                          <pre tabIndex={0}>{JSON.stringify(art.source_facts, null, 2)}</pre>
-                          <small>SHA-256 {art.sha256}</small>
+                          <details style={{ marginTop: 8 }}>
+                            <summary style={{ fontSize: '0.8rem' }}>Source facts &amp; file hash</summary>
+                            <pre tabIndex={0}>{JSON.stringify(art.source_facts, null, 2)}</pre>
+                            <small>SHA-256: {art.sha256}</small>
+                          </details>
                         </details>
                       </div>
                     ))}
                     {diff && (
                       <details>
                         <summary style={{ cursor: 'pointer', fontSize: '0.84rem', fontWeight: 600 }}>
-                          Preview Unified Diff vs Master Résumé
+                          Compare Changes vs Your Master Resume
                         </summary>
                         <pre
                           tabIndex={0}
@@ -471,7 +584,7 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                 )}
               </div>
 
-              {/* Cryptographic Approval Gate */}
+              {/* Review & Apply Checklist */}
               <div
                 style={{
                   padding: '12px',
@@ -486,11 +599,14 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                     alignItems: 'center',
                     gap: '6px',
                     fontWeight: 700,
-                    fontSize: '0.9rem',
+                    fontSize: '0.92rem',
                   }}
                 >
-                  <Lock size={15} /> Cryptographic Approval & Submission Gate
+                  <Lock size={15} /> Review &amp; Safe Submission Checklist
                 </div>
+                <p style={{ margin: '4px 0 0', fontSize: '0.81rem', color: 'var(--text-muted)' }}>
+                  Practice mode prevents automatic sending. Run a practice check first or record your manual submission.
+                </p>
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px' }}>
                   <button
                     type="button"
@@ -505,10 +621,10 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                     onClick={() =>
                       void runAction(async () => {
                         await api.requestApproval(selected.id, true);
-                      }, 'Created SHA-256 bound Dry-Run approval request.')
+                      }, 'Created practice safety check request ready for your approval.')
                     }
                   >
-                    Request Dry-Run Approval
+                    Request Practice Check
                   </button>
                   <button
                     type="button"
@@ -518,14 +634,14 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                       setPromptDialog({
                         title: 'Mark Submitted Manually',
                         description:
-                          'Only record a submission you already made yourself outside CareerOS AI.',
+                          'Only record a submission you already completed yourself on the employer website.',
                         confirmLabel: 'Record Submission',
                         inputLabel: 'Receipt or confirmation note',
-                        inputPlaceholder: 'e.g., Submitted via employer portal at 14:30 IST',
+                        inputPlaceholder: 'e.g., Submitted via employer website at 14:30 IST',
                         onConfirm: async (note) => {
                           await runAction(async () => {
                             await api.submitApplication(selected.id, 'manual_package', undefined, note);
-                          }, 'Recorded manual package submission.');
+                          }, 'Recorded manual submission.');
                         },
                       });
                     }}
@@ -545,8 +661,8 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                           background: '#fff',
                           border: '1px solid var(--border)',
                           borderRadius: '8px',
-                          padding: '8px 10px',
-                          fontSize: '0.8rem',
+                          padding: '10px',
+                          fontSize: '0.82rem',
                         }}
                       >
                         <div
@@ -555,11 +671,12 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                             justifyContent: 'space-between',
                             alignItems: 'center',
                             gap: '6px',
+                            flexWrap: 'wrap',
                           }}
                         >
                           <span>
-                            <strong>Approval #{ap.id}</strong> ({ap.status}) ·{' '}
-                            {ap.dry_run ? 'Dry-Run' : 'Live'}
+                            <strong>Check #{ap.id}</strong> ({ap.status}) ·{' '}
+                            {ap.dry_run ? 'Practice Only' : 'Live'}
                           </span>
                           {ap.status === 'pending' && (
                             <div style={{ display: 'flex', gap: '6px' }}>
@@ -569,7 +686,7 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                                 onClick={() =>
                                   void runAction(async () => {
                                     await api.decideApproval(ap.id, true);
-                                  }, `Approved #${ap.id}.`)
+                                  }, `Approved practice check #${ap.id}.`)
                                 }
                               >
                                 <CheckCircle2 size={13} /> Approve
@@ -580,7 +697,7 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                                 onClick={() =>
                                   void runAction(async () => {
                                     await api.decideApproval(ap.id, false);
-                                  }, `Rejected #${ap.id}.`)
+                                  }, `Rejected check #${ap.id}.`)
                                 }
                               >
                                 <XCircle size={13} /> Reject
@@ -594,23 +711,20 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                               onClick={() =>
                                 void runAction(async () => {
                                   await api.submitApplication(selected.id, 'dry_run', ap.id);
-                                }, 'Executed Dry-Run submission with zero external side effects.')
+                                }, 'Practice check finished safely with nothing sent outside.')
                               }
                             >
-                              <PlayCircle size={13} /> Execute Dry-Run
+                              <PlayCircle size={13} /> Run Practice Check
                             </button>
                           )}
                         </div>
-                        <div
-                          style={{
-                            color: 'var(--text-muted)',
-                            marginTop: '3px',
-                            wordBreak: 'break-all',
-                          }}
-                        >
-                          {ap.target_destination} · Expires {new Date(ap.expires_at).toLocaleString()} ·
-                          SHA-256 {ap.payload_hash}
-                        </div>
+                        <details style={{ marginTop: 4 }}>
+                          <summary style={{ fontSize: '0.78rem' }}>Verification details &amp; expiry</summary>
+                          <div style={{ color: 'var(--text-muted)', marginTop: '3px', wordBreak: 'break-all' }}>
+                            Target: {ap.target_destination} · Expires {new Date(ap.expires_at).toLocaleString()} ·
+                            SHA-256: {ap.payload_hash}
+                          </div>
+                        </details>
                       </div>
                     ))}
                   </div>
@@ -619,45 +733,50 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                 <div
                   style={{
                     marginTop: '10px',
-                    padding: '8px 10px',
+                    padding: '10px 12px',
                     background: '#fff',
                     borderRadius: '8px',
                     border: '1px solid var(--border)',
-                    fontSize: '0.8rem',
+                    fontSize: '0.82rem',
                   }}
                 >
-                  <strong>Manual ATS Handoff Checklist</strong>
-                  <ol style={{ margin: '4px 0 0 18px', padding: 0 }}>
-                    <li>Download tailored DOCX/PDF or verified `.txt` above.</li>
+                  <strong>How to Apply Yourself</strong>
+                  <ol style={{ margin: '6px 0 0 18px', padding: 0 }}>
+                    <li>Download your tailored resume and cover letter above.</li>
                     <li>
-                      Open official link (`Apply URL`) — opening links never auto-marks submitted.
+                      Open <strong>Apply on Company Site</strong> (merely viewing the link never marks it applied).
                     </li>
-                    <li>Paste confirmed screening answers, submit externally, then click Mark Submitted Manually.</li>
+                    <li>Fill in the company form using your saved answers, then tap <strong>Mark Submitted Manually</strong>.</li>
                   </ol>
                 </div>
-                {(selected.submission_attempts || []).length > 0 && (
-                  <div style={{ marginTop: '8px', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                    <strong>Durable Submission Ledger:</strong>{' '}
-                    {(selected.submission_attempts || [])
-                      .slice(0, 3)
-                      .map((sa) => `#${sa.id} [${sa.connector_key}:${sa.attempt_status}]`)
-                      .join(' · ')}
-                  </div>
-                )}
-                {Object.keys(selected.receipt || {}).length > 0 && (
-                  <pre
-                    tabIndex={0}
-                    style={{
-                      marginTop: '10px',
-                      fontSize: '0.75rem',
-                      background: '#fff',
-                      padding: '8px',
-                      borderRadius: '8px',
-                      overflowX: 'auto',
-                    }}
-                  >
-                    {JSON.stringify(selected.receipt, null, 2)}
-                  </pre>
+                {((selected.submission_attempts || []).length > 0 || Object.keys(selected.receipt || {}).length > 0) && (
+                  <details style={{ marginTop: '10px', fontSize: '0.8rem' }}>
+                    <summary>Technical Check History &amp; Receipt</summary>
+                    {(selected.submission_attempts || []).length > 0 && (
+                      <div style={{ marginTop: '6px', color: 'var(--text-muted)' }}>
+                        <strong>Submission attempts:</strong>{' '}
+                        {(selected.submission_attempts || [])
+                          .slice(0, 3)
+                          .map((sa) => `#${sa.id} (${sa.connector_key}: ${sa.attempt_status})`)
+                          .join(' · ')}
+                      </div>
+                    )}
+                    {Object.keys(selected.receipt || {}).length > 0 && (
+                      <pre
+                        tabIndex={0}
+                        style={{
+                          marginTop: '8px',
+                          fontSize: '0.75rem',
+                          background: '#fff',
+                          padding: '8px',
+                          borderRadius: '8px',
+                          overflowX: 'auto',
+                        }}
+                      >
+                        {JSON.stringify(selected.receipt, null, 2)}
+                      </pre>
+                    )}
+                  </details>
                 )}
               </div>
             </aside>

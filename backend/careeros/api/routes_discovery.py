@@ -13,7 +13,11 @@ from careeros.agents.matching.engine import run_matching_for_active_profile
 from careeros.api.deps import verify_api_access
 from careeros.db.base import get_db
 from careeros.db.models import ProviderRun, Source, TaskRun
-from careeros.orchestrator.engine import request_task_cancel, run_discovery_orchestration
+from careeros.orchestrator.engine import (
+    reconcile_task_run_funnel,
+    request_task_cancel,
+    run_discovery_orchestration,
+)
 from careeros.security.approval_gate import (
     ApprovalError,
     compute_payload_hash,
@@ -289,6 +293,11 @@ async def trigger_discovery(
         return res
     match_res = run_matching_for_active_profile(db)
     res["matching"] = match_res
+    if res.get("task_run_id"):
+        res["summary"] = {
+            **res["summary"],
+            "reconciliation": reconcile_task_run_funnel(db, res["task_run_id"]),
+        }
     return res
 
 

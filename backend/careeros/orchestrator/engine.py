@@ -18,14 +18,22 @@ from sqlalchemy.orm import Session
 
 from careeros.agents.discovery.adapters import build_adapter_registry, matches_search_city
 from careeros.agents.discovery.base import AdapterResult, DiscoveryQuery
-from careeros.agents.discovery.normalizer import normalize_candidate
+from careeros.agents.discovery.normalizer import matches_preset_filters, normalize_candidate
 from careeros.agents.discovery.persistence import upsert_normalized_job
 from careeros.agents.discovery.workers import (
     discover_new_sources_quarantined,
     ensure_default_sources,
 )
 from careeros.config import get_settings
-from careeros.db.models import Budget, ProviderRun, Source, TaskRun, utcnow
+from careeros.db.models import (
+    Budget,
+    EligibilityAssessment,
+    JobCanonical,
+    ProviderRun,
+    Source,
+    TaskRun,
+    utcnow,
+)
 from careeros.orchestrator.ledger import (
     BudgetReservation,
     ensure_ledger_scopes,
@@ -33,7 +41,7 @@ from careeros.orchestrator.ledger import (
     settle_batch_budget,
 )
 from careeros.services.audit_service import log_audit_event
-from careeros.services.profile_service import get_or_create_active_profile
+from careeros.services.profile_service import get_geo_overrides, get_or_create_active_profile
 
 from careeros.orchestrator.workflows import WORKFLOW_SOURCE_PLANS, city_rotation, select_sources
 
@@ -246,8 +254,12 @@ async def _discover(
             started_at=now,
         )
         db.add(task_run)
+    geo_ovr = get_geo_overrides(profile.id)
     rotation = (task_run.checkpoint_json or {}).get("rotation") or city_rotation(
-        db, workflow_scope, pref.search_cities_json if pref else []
+        db,
+        workflow_scope,
+        pref.search_cities_json if pref else [],
+        paused_cities=geo_ovr["paused_search_cities"],
     )
     task_run.checkpoint_json = {**task_run.checkpoint_json, "rotation": rotation}
     task_run.status = "running"
@@ -265,10 +277,12 @@ async def _discover(
     active_roles = list(pref.target_roles_json if pref else ["Data Scientist", "ML Engineer"]) + list(
         (pref.related_roles_json if pref else []) or []
     )
+    aliases_tuple = {k: tuple(v) for k, v in geo_ovr["city_aliases"].items() if v}
     query = DiscoveryQuery(
         watchlist=active_boards(sources),
         target_roles=active_roles,
         role_synonyms=pref.role_synonyms_json if pref else [],
+        city_aliases=aliases_tuple,
         employment_types=tuple(pref.employment_types_json) if pref else ("full_time",),
         excluded_title_keywords=tuple(pref.excluded_title_keywords_json) if pref else (),
         max_per_source=max_per_source,
@@ -290,6 +304,10 @@ async def _discover(
     total_fetched = previous.get("total_fetched", 0)
     total_new = previous.get("total_new_canonical", 0)
     total_deduped = previous.get("total_deduped", 0)
+    total_raw = sum(int(p.get("funnel", {}).get("raw_returned", 0)) for p in provider_summaries)
+    total_invalid = sum(int(p.get("invalid", 0)) for p in provider_summaries)
+    touched_job_ids: set[int] = set(task_run.checkpoint_json.get("touched_job_ids", []) or [])
+    new_job_ids: set[int] = set(task_run.checkpoint_json.get("new_job_ids", []) or [])
     db.query(RequestLog).filter(RequestLog.requested_at < now - timedelta(days=8)).delete()
     db.commit()
 
@@ -433,7 +451,7 @@ async def _discover(
                 try:
                     with db.begin_nested():
                         norm = normalize_candidate(cand)
-                        _, created = upsert_normalized_job(
+                        job_row, created = upsert_normalized_job(
                             db, source=src, provider_run_id=pr.id, cand=cand, norm=norm
                         )
                 except (ValueError, TypeError, AttributeError, SQLAlchemyError, OverflowError):
@@ -442,10 +460,14 @@ async def _discover(
                     invalid_count += 1
                     continue
                 all_raw_candidates.append(cand)
+                touched_job_ids.add(job_row.id)
                 if created:
                     new_count += 1
+                    new_job_ids.add(job_row.id)
                 else:
                     dedup_count += 1
+        total_raw += len(res.candidates)
+        total_invalid += invalid_count
         pr.status, pr.error_message = res.status, res.error_message[:1000]
         status_label = (
             "completed_with_jobs"
@@ -458,7 +480,10 @@ async def _discover(
             "status_label": status_label,
             "local_city_priority": cities,
             "city_hits": {
-                target: sum(matches_search_city(row, target) for row in res.candidates)
+                target: sum(
+                    matches_search_city(row, target, custom_aliases=aliases_tuple)
+                    for row in res.candidates
+                )
                 for target in cities
             } if res.status in {"success", "partial"} else None,
             "requests": counter,
@@ -491,6 +516,8 @@ async def _discover(
         completed = list(checkpoint.get("completed_sources", []))
         completed.append(src.adapter_key)
         checkpoint["completed_sources"] = completed
+        checkpoint["touched_job_ids"] = sorted(touched_job_ids)
+        checkpoint["new_job_ids"] = sorted(new_job_ids)
         task_run.checkpoint_json = checkpoint
 
         provider_summaries.append(
@@ -535,6 +562,23 @@ async def _discover(
         "total_fetched": total_fetched,
         "total_new_canonical": total_new,
         "total_deduped": total_deduped,
+        "reconciliation": {
+            "raw_fetched": total_raw,
+            "invalid_rejected": total_invalid,
+            "duplicates_merged": total_deduped,
+            "unique_canonical_touched": len(touched_job_ids),
+            "new_created": len(new_job_ids),
+            "existing_updated": max(0, len(touched_job_ids) - len(new_job_ids)),
+            "expired_or_stale": 0,
+            "preset_excluded": 0,
+            "eligible": 0,
+            "potentially_eligible": 0,
+            "unknown_eligibility": 0,
+            "ineligible": 0,
+            "unassessed": len(touched_job_ids),
+            "accounted_total": len(touched_job_ids),
+            "disqualifier_breakdown": {},
+        },
         "partial_failures": partial_failures,
         "quarantined_new_sources": quarantined,
         "providers": provider_summaries,
@@ -544,6 +588,7 @@ async def _discover(
     task_run.finished_at = utcnow()
     task_run.summary_json = summary
     db.commit()
+    summary["reconciliation"] = reconcile_task_run_funnel(db, task_run.id)
 
     log_audit_event(
         db,
@@ -566,6 +611,120 @@ async def _discover(
         "workflow_scope": workflow_scope,
         "summary": summary,
     }
+
+
+def reconcile_task_run_funnel(db: Session, task_run_id: int | None) -> dict[str, Any]:
+    """Reconcile discovery funnel end-to-end across canonical persistence, expiry, preset, and eligibility (S09)."""
+    if not task_run_id:
+        return {}
+    tr = db.get(TaskRun, task_run_id)
+    if tr is None:
+        return {}
+    cp = tr.checkpoint_json or {}
+    summary = dict(tr.summary_json or {})
+    base_rec = dict(summary.get("reconciliation") or {})
+    touched_ids = [int(x) for x in (cp.get("touched_job_ids") or [])]
+    new_ids = set(int(x) for x in (cp.get("new_job_ids") or []))
+    if not touched_ids:
+        rec = {
+            "raw_fetched": int(base_rec.get("raw_fetched", 0)),
+            "invalid_rejected": int(base_rec.get("invalid_rejected", 0)),
+            "duplicates_merged": int(base_rec.get("duplicates_merged", summary.get("total_deduped", 0))),
+            "unique_canonical_touched": 0,
+            "new_created": 0,
+            "existing_updated": 0,
+            "expired_or_stale": 0,
+            "preset_excluded": 0,
+            "eligible": 0,
+            "potentially_eligible": 0,
+            "unknown_eligibility": 0,
+            "ineligible": 0,
+            "unassessed": 0,
+            "accounted_total": 0,
+            "disqualifier_breakdown": {},
+        }
+        summary["reconciliation"] = rec
+        tr.summary_json = summary
+        db.commit()
+        return rec
+
+    profile = get_or_create_active_profile(db)
+    pref = profile.preferences
+    jobs = db.query(JobCanonical).filter(JobCanonical.id.in_(touched_ids)).all()
+    elig_map = {
+        e.job_canonical_id: e
+        for e in db.query(EligibilityAssessment)
+        .filter(
+            EligibilityAssessment.profile_id == profile.id,
+            EligibilityAssessment.job_canonical_id.in_(touched_ids),
+        )
+        .all()
+    }
+    now = utcnow()
+    counts = {
+        "expired_or_stale": 0,
+        "preset_excluded": 0,
+        "eligible": 0,
+        "potentially_eligible": 0,
+        "unknown_eligibility": 0,
+        "ineligible": 0,
+        "unassessed": 0,
+    }
+    disqualifiers: dict[str, int] = {}
+    for job in jobs:
+        exp = job.expires_at.replace(tzinfo=None) if job.expires_at and job.expires_at.tzinfo else job.expires_at
+        now_naive = now.replace(tzinfo=None)
+        if job.verification_status == "expired" or (exp is not None and exp < now_naive):
+            counts["expired_or_stale"] += 1
+            disqualifiers["expired_or_stale"] = disqualifiers.get("expired_or_stale", 0) + 1
+            continue
+        in_preset, reason = matches_preset_filters(
+            title=job.canonical_title,
+            family=job.normalized_role_family,
+            employment_type=job.employment_type,
+            target_roles=pref.target_roles_json if pref else [],
+            related_roles=pref.related_roles_json if pref else [],
+            allowed_employment_types=pref.employment_types_json if pref else [],
+            excluded_keywords=pref.excluded_title_keywords_json if pref else [],
+            description=job.description_sanitized,
+            skills=job.required_skills_json or [],
+        )
+        elig = elig_map.get(job.id)
+        if not in_preset and (elig is None or elig.status == "ineligible"):
+            counts["preset_excluded"] += 1
+            key = reason or "preset_excluded"
+            disqualifiers[key] = disqualifiers.get(key, 0) + 1
+            continue
+        if elig is None:
+            counts["unassessed"] += 1
+        elif elig.status == "eligible":
+            counts["eligible"] += 1
+        elif elig.status == "potentially_eligible":
+            counts["potentially_eligible"] += 1
+        elif elig.status == "unknown":
+            counts["unknown_eligibility"] += 1
+        else:
+            counts["ineligible"] += 1
+            for r in (elig.reasons_json or ["ineligible"])[:2]:
+                label = str(r).split(":")[0][:60]
+                disqualifiers[label] = disqualifiers.get(label, 0) + 1
+
+    accounted = sum(counts.values())
+    rec = {
+        "raw_fetched": int(base_rec.get("raw_fetched", summary.get("total_fetched", 0) + base_rec.get("invalid_rejected", 0))),
+        "invalid_rejected": int(base_rec.get("invalid_rejected", 0)),
+        "duplicates_merged": int(base_rec.get("duplicates_merged", summary.get("total_deduped", 0))),
+        "unique_canonical_touched": len(jobs),
+        "new_created": len(new_ids),
+        "existing_updated": max(0, len(jobs) - len(new_ids)),
+        **counts,
+        "accounted_total": accounted,
+        "disqualifier_breakdown": disqualifiers,
+    }
+    summary["reconciliation"] = rec
+    tr.summary_json = summary
+    db.commit()
+    return rec
 
 
 async def run_india_shortlist_orchestration(

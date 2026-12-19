@@ -118,36 +118,37 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
             )
 
             page.goto(base_url, wait_until="networkidle")
-            page.get_by_role("heading", name="Daily Briefing").wait_for()
+            page.get_by_role("heading", name="Today's Overview").wait_for()
 
             # Load 6-month synthetic fixture from empty state
             page.get_by_role("button", name="Load 6M Sample Scenario").click()
             page.get_by_text("Sample 6M Fixture").wait_for()
             page.screenshot(path=str(SCREENSHOT_DIR / "ui_desktop_briefing.png"), full_page=True)
 
-            # Open Opportunity Feed, verify filters & open Evidence Inspector
-            page.get_by_role("button", name=re.compile("Opportunity Feed", re.I)).click()
+            # Open Jobs, verify filters & open Evidence Inspector
+            primary_nav = page.get_by_role("navigation", name="Primary navigation")
+            primary_nav.get_by_role("button", name=re.compile(r"^Jobs", re.I)).click()
             page.get_by_text("Junior Generative AI & RAG Engineer").wait_for()
-            page.get_by_label("Search Role / Employer / City").fill("no such vacancy")
-            page.get_by_text("Opportunity Feed (0 results)").wait_for()
-            page.get_by_label("Search Role / Employer / City").clear()
+            page.get_by_label("Search Jobs, Companies, or Cities").fill("no such vacancy")
+            page.get_by_text("Matched Jobs (0)").wait_for()
+            page.get_by_label("Search Jobs, Companies, or Cities").clear()
             page.get_by_text("Junior Generative AI & RAG Engineer").click()
             page.get_by_label("Selected job evidence panel").wait_for()
             page.screenshot(path=str(SCREENSHOT_DIR / "ui_desktop_feed.png"), full_page=True)
 
             # Shortlist & Prepare
             page.get_by_role("button", name="Shortlist & Prepare").click()
-            page.get_by_role("button", name=re.compile("Applications & Approvals", re.I)).click()
+            primary_nav.get_by_role("button", name=re.compile(r"^Applications", re.I)).click()
             page.get_by_role("button", name="Prepare Package").first.click()
-            page.get_by_text("tailored_resume_docx").wait_for()
+            page.get_by_text("Tailored Resume (Word .docx)").wait_for()
 
-            # Answer unknown sensitive question, request approval, approve, execute dry-run
+            # Answer unknown sensitive question, request approval, approve, execute practice check
             page.get_by_label(re.compile("expected compensation", re.I)).fill("9 LPA INR")
             page.get_by_role("button", name="Save Answers").click()
             page.get_by_text("Saved verified screening answers").wait_for()
-            page.get_by_role("button", name="Request Dry-Run Approval").click()
+            page.get_by_role("button", name="Request Practice Check").click()
             try:
-                page.get_by_text("Created SHA-256 bound Dry-Run approval request").wait_for(
+                page.get_by_text("Created practice safety check request ready for your approval.").wait_for(
                     timeout=8000
                 )
             except Exception:
@@ -155,8 +156,9 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
                 print("DEBUG BANNERS:", page.locator(".banner").all_inner_texts())
                 raise
             page.get_by_role("button", name="Approve").first.click()
-            page.get_by_role("button", name="Execute Dry-Run").wait_for()
-            page.get_by_role("button", name="Execute Dry-Run").click()
+            page.get_by_role("button", name="Run Practice Check").wait_for()
+            page.get_by_role("button", name="Run Practice Check").click()
+            page.get_by_text("Technical Check History & Receipt").click()
             page.get_by_text('"external_side_effects": false').wait_for()
             page.screenshot(
                 path=str(SCREENSHOT_DIR / "ui_desktop_applications.png"), full_page=True
@@ -176,14 +178,14 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
             page.get_by_role("button", name="Rehearse outreach").click()
             page.get_by_text("Rehearsal complete. Nothing sent.").wait_for()
 
-            # Sources & Discovery tab check
-            page.get_by_role("button", name=re.compile("Sources & Discovery", re.I)).click()
+            # Job Sources tab check
+            primary_nav.get_by_role("button", name=re.compile(r"^Job Sources", re.I)).click()
             page.get_by_text("Freehire (India & Global Direct Career Index)").wait_for()
             page.get_by_text(re.compile(r"\d+ sources ready")).wait_for()
-            page.get_by_label("Workflow Scope").select_option("international")
+            page.get_by_label("Which Jobs to Search").select_option("international")
             page.get_by_text(re.compile("International discovery is off")).wait_for()
-            assert page.get_by_role("button", name="Run Live Discovery Now").is_disabled()
-            page.get_by_role("button", name="Career Profile").first.click()
+            assert page.get_by_role("button", name="Find New Jobs Now").is_disabled()
+            primary_nav.get_by_role("button", name="My Profile").click()
             page.get_by_role("button", name="Choose cities in 13 markets").click()
             for city in ("Pune", "London"):
                 page.get_by_role("button", name=city, exact=True).click()
@@ -191,7 +193,7 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
             page.get_by_role("button", name="Confirm & Save Profile").click()
             page.get_by_text(re.compile("Saved profile version")).wait_for()
             page.reload(wait_until="networkidle")
-            page.get_by_role("button", name=re.compile("Sources & Discovery", re.I)).click()
+            primary_nav.get_by_role("button", name=re.compile(r"^Job Sources", re.I)).click()
             page.get_by_text(re.compile("Local priority for this batch.*Pune")).wait_for()
 
             # Accessibility: keyboard tabbing & mobile viewport (390x844)

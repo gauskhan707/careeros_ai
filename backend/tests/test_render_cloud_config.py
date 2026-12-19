@@ -1,0 +1,93 @@
+"""Offline verification for Render Cloud blueprint, proxy origins, and Postgres URLs."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from careeros.config import ROOT_DIR, get_settings, normalize_database_url
+from careeros.main import create_app
+
+
+def test_normalize_postgres_urls_for_psycopg_v3() -> None:
+    assert (
+        normalize_database_url("postgres://user:pass@dpg-host:5432/careeros")
+        == "postgresql+psycopg://user:pass@dpg-host:5432/careeros"
+    )
+    assert (
+        normalize_database_url("postgresql://user:pass@dpg-host:5432/careeros")
+        == "postgresql+psycopg://user:pass@dpg-host:5432/careeros"
+    )
+    assert (
+        normalize_database_url("postgresql+psycopg://user:pass@host/db")
+        == "postgresql+psycopg://user:pass@host/db"
+    )
+    assert normalize_database_url("sqlite:///./data/careeros.db") == "sqlite:///./data/careeros.db"
+
+
+def test_render_runtime_origin_and_host_enforced_in_production(
+    isolated_env: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("CAREEROS_ENV", "production")
+    monkeypatch.setenv("CAREEROS_HOST", "0.0.0.0")
+    monkeypatch.setenv("CAREEROS_AUTH_TOKEN", "r" * 40)
+    monkeypatch.setenv("CAREEROS_SECRET_KEY", "s" * 40)
+    monkeypatch.setenv("RENDER_EXTERNAL_HOSTNAME", "careeros-ai.onrender.com")
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://careeros-ai.onrender.com")
+    get_settings.cache_clear()
+
+    app = create_app()
+    with TestClient(app, base_url="https://careeros-ai.onrender.com") as tc:
+        # Static root allows Render's healthCheckPath `/` without leaking API endpoints
+        root_resp = tc.get("/")
+        assert root_resp.status_code in {200, 404}
+
+        # Auth still strictly required for private API routes
+        assert tc.get("/api/system/status").status_code == 401
+
+        # Matching Render Origin + Bearer auth succeeds cleanly
+        ok = tc.get(
+            "/api/system/status",
+            headers={
+                "Authorization": f"Bearer {'r' * 40}",
+                "Origin": "https://careeros-ai.onrender.com",
+            },
+        )
+        assert ok.status_code == 200
+
+        # Untrusted external origin still blocked with HTTP 403
+        blocked = tc.get(
+            "/api/system/status",
+            headers={
+                "Authorization": f"Bearer {'r' * 40}",
+                "Origin": "https://evil.attacker.invalid",
+            },
+        )
+        assert blocked.status_code == 403
+
+        # Forged Host header still rejected with HTTP 400 by TrustedHostMiddleware
+        bad_host = tc.get(
+            "/api/system/status",
+            headers={"Host": "evil.attacker.invalid", "Authorization": f"Bearer {'r' * 40}"},
+        )
+        assert bad_host.status_code == 400
+
+
+def test_render_blueprint_free_and_safe_defaults() -> None:
+    render_file = Path(ROOT_DIR) / "render.yaml"
+    dockerfile = Path(ROOT_DIR) / "Dockerfile"
+    assert render_file.is_file()
+    raw = render_file.read_text(encoding="utf-8")
+    assert "runtime: docker" in raw
+    assert "plan: free" in raw
+    assert "healthCheckPath: /" in raw
+    assert 'CAREEROS_ENV\n        value: production' in raw
+    assert 'CAREEROS_DRY_RUN_DEFAULT\n        value: "true"' in raw
+    assert 'CAREEROS_MAX_MONTHLY_USD_BUDGET\n        value: "0.0"' in raw
+    assert 'CAREEROS_SCHEDULER_ENABLED\n        value: "false"' in raw
+    assert "generateValue: true" in raw
+    assert "CAREEROS_DATABASE_URL" in raw
+
+    df = dockerfile.read_text(encoding="utf-8")
+    assert "${PORT:-8000}" in df

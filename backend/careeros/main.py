@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -100,11 +101,13 @@ def create_app() -> FastAPI:
     ):
         raise RuntimeError("Set a separate random CAREEROS_SECRET_KEY of at least 32 characters")
     allowed_origins = settings.cors_origins_list
+    trusted_hosts = local | {urlparse(x).hostname for x in allowed_origins if urlparse(x).hostname}
+    render_host = os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip()
+    if render_host:
+        trusted_hosts.add(render_host)
     app.add_middleware(
         TrustedHostMiddleware,
-        allowed_hosts=list(
-            local | {urlparse(x).hostname for x in allowed_origins if urlparse(x).hostname}
-        ),
+        allowed_hosts=list(trusted_hosts),
     )
 
     @app.middleware("http")

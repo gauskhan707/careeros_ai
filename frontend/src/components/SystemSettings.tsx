@@ -199,23 +199,32 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
 
       <section className="card">
         <div className="card-header">
-          <h2 className="card-title">Security, Privacy & Runtime Posture</h2>
+          <div>
+            <h2 className="card-title">Safety &amp; Spending Protection</h2>
+            <p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: '0.86rem' }}>
+              CareerOS never sends emails, submits forms, or spends money without your direct confirmation.
+            </p>
+          </div>
           <span className="badge badge-live">
-            <ShieldCheck size={14} /> Dry-Run Default: {status.dry_run_default ? 'ON' : 'OFF'}
+            <ShieldCheck size={14} /> Practice Mode: {status.dry_run_default ? 'ON (Safe)' : 'OFF'}
           </span>
         </div>
         <div className="grid-3">
           <div>
-            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Database Dialect</div>
-            <div style={{ fontWeight: 650 }}>{status.database_dialect}</div>
+            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Submission Lock</div>
+            <div style={{ fontWeight: 650 }}>
+              {status.dry_run_default ? 'Always asks first (Dry-Run)' : 'Manual confirmation'}
+            </div>
           </div>
           <div>
-            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Timezone</div>
-            <div style={{ fontWeight: 650 }}>{status.timezone}</div>
+            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Clock / Schedule Zone</div>
+            <div style={{ fontWeight: 650 }}>{status.timezone} (IST)</div>
           </div>
           <div>
-            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Monthly Spend Cap</div>
-            <div style={{ fontWeight: 650 }}>${status.monthly_budget_usd.toFixed(2)}</div>
+            <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Monthly API Spend Limit</div>
+            <div style={{ fontWeight: 650 }}>
+              ${status.monthly_budget_usd.toFixed(2)} {status.monthly_budget_usd === 0 ? '(Free only)' : ''}
+            </div>
           </div>
         </div>
       </section>
@@ -224,57 +233,59 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
         <div className="card-header">
           <div>
             <h3 className="card-title">
-              <CalendarClock size={16} style={{ verticalAlign: 'middle' }} /> Daily IST Automation &
-              Backup / Restore
+              <CalendarClock size={16} style={{ verticalAlign: 'middle' }} /> Daily Auto-Search Schedule (IST)
             </h3>
             <p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-              Briefings are prepared on completion and checked at the selected time. Local automation
-              runs only while your PC is awake and CareerOS is running.
+              Automatically searches for fresh jobs and updates your overview at your chosen time
+              in India Standard Time while CareerOS is open on your computer.
             </p>
           </div>
+          <span className={`badge ${scheduleActive ? 'badge-live' : 'badge-neutral'}`}>
+            {scheduleActive ? 'Auto-search On' : 'Auto-search Off'}
+          </span>
         </div>
-        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-          <form
-            className="actions"
-            style={{ width: '100%' }}
-            onSubmit={(e) => {
-              e.preventDefault();
-              void toggle(
-                scheduleActive,
-                !!profile?.preferences.notifications_enabled,
-                Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>,
-              );
-            }}
-          >
-            <label className="field">
-              Discovery (IST)
-              <input
-                name="discovery"
-                type="time"
-                required
-                defaultValue={clockTime(profile?.preferences.cron_discovery)}
-              />
-            </label>
-            <label className="field">
-              Briefing check (IST)
-              <input
-                name="briefing"
-                type="time"
-                required
-                defaultValue={clockTime(profile?.preferences.cron_briefing)}
-              />
-            </label>
-            <label className="field">
-              Missed search
-              <select name="missed" defaultValue={profile?.preferences.missed_run_policy}>
-                <option value="run_once_on_startup">Catch up once on startup</option>
-                <option value="skip_until_next_window">Wait until the next day</option>
-              </select>
-            </label>
-            <button className="btn" disabled={busy}>
-              Save schedule
-            </button>
-          </form>
+        <form
+          className="filter-grid"
+          style={{ marginBottom: '12px' }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void toggle(
+              scheduleActive,
+              !!profile?.preferences.notifications_enabled,
+              Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>,
+            );
+          }}
+        >
+          <label className="field">
+            Job Search Time (IST)
+            <input
+              name="discovery"
+              type="time"
+              required
+              defaultValue={clockTime(profile?.preferences.cron_discovery)}
+            />
+          </label>
+          <label className="field">
+            Overview Ready Time (IST)
+            <input
+              name="briefing"
+              type="time"
+              required
+              defaultValue={clockTime(profile?.preferences.cron_briefing)}
+            />
+          </label>
+          <label className="field">
+            If Computer Was Off
+            <select name="missed" defaultValue={profile?.preferences.missed_run_policy}>
+              <option value="run_once_on_startup">Catch up once when opened</option>
+              <option value="skip_until_next_window">Wait until tomorrow</option>
+            </select>
+          </label>
+          <button className="btn" disabled={busy}>
+            Save Schedule
+          </button>
+        </form>
+        <div className="actions">
           <label className="check">
             <input
               type="checkbox"
@@ -284,7 +295,7 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
                 void toggle(e.target.checked, !!profile?.preferences.notifications_enabled)
               }
             />
-            Daily schedule
+            Enable daily auto-search
           </label>
           <label className="check">
             <input
@@ -293,57 +304,23 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
               disabled={busy}
               onChange={(e) => void toggle(scheduleActive, e.target.checked)}
             />
-            In-app alerts
+            Show new-job alerts
           </label>
           <small>
             {scheduler.next_run_time
-              ? 'Next discovery · ' + String(scheduler.next_run_time)
-              : 'Schedule stopped'}
+              ? 'Next scheduled search: ' + String(scheduler.next_run_time)
+              : 'Auto-search is currently paused'}
           </small>
+        </div>
+        <div className="actions" style={{ marginTop: '12px' }}>
           <button
             type="button"
             className="btn btn-primary"
             disabled={busy}
             onClick={() => void handleRunDailyWindow()}
           >
-            <Play size={14} /> Run Today's Window Now
+            <Play size={14} /> Run Today&apos;s Search Now
           </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={busy}
-            onClick={() => void handleBackupDownload()}
-          >
-            <Download size={14} /> Encrypted profile backup (.zip)
-          </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={busy}
-            onClick={() => void handleFullBackupDownload()}
-          >
-            <Download size={14} /> Encrypted profile, applications &amp; files (.zip)
-          </button>
-          <label className="btn" style={{ cursor: 'pointer' }}>
-            <Upload size={14} /> Restore JSON or encrypted ZIP
-            <input
-              type="file"
-              accept=".json,.zip"
-              onChange={handleRestoreFile}
-              className="file-input"
-              disabled={busy}
-            />
-          </label>
-          <label className="btn" style={{ cursor: 'pointer' }}>
-            <Upload size={14} /> Restore Full Encrypted Bundle (.zip)
-            <input
-              type="file"
-              accept=".zip"
-              onChange={handleFullRestoreFile}
-              className="file-input"
-              disabled={busy}
-            />
-          </label>
           <button
             type="button"
             className="btn"
@@ -351,11 +328,11 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
             onClick={() =>
               void toggle(false, !!profile?.preferences.notifications_enabled).then(async () => {
                 setScheduler(await api.pauseScheduler());
-                setOpsMsg('Scheduler paused safely.');
+                setOpsMsg('Auto-search paused safely.');
               })
             }
           >
-            Pause Scheduler
+            Pause Auto-Search
           </button>
           <button
             type="button"
@@ -367,13 +344,98 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
                 .then(async (s) => {
                   setScheduler(s);
                   await onRefresh();
-                  setOpsMsg('Scheduler resumed cleanly.');
+                  setOpsMsg('Auto-search resumed cleanly.');
                 })
                 .catch((e) => setOpsErr(String(e)))
             }
           >
-            Resume Scheduler
+            Resume Auto-Search
           </button>
+        </div>
+        {Array.isArray(scheduler.windows_ist) && scheduler.windows_ist.length > 0 && (
+          <div style={{ marginTop: '10px', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+            <strong>Daily Checkpoints (IST):</strong> {(scheduler.windows_ist as string[]).join(' · ')}
+          </div>
+        )}
+      </section>
+
+      <section className="card">
+        <h3 className="card-title" style={{ marginBottom: '6px' }}>
+          Backups &amp; Recovery
+        </h3>
+        <p style={{ margin: '0 0 12px', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+          Both downloads are encrypted ZIP backups. Restoring a backup pauses auto-search until you
+          confirm your settings.
+        </p>
+        <div className="grid-2">
+          <div style={{ padding: '12px', background: 'var(--surface-muted)', borderRadius: '10px' }}>
+            <strong style={{ display: 'block', marginBottom: '8px', fontSize: '0.9rem' }}>
+              Download Backup
+            </strong>
+            <div className="actions">
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={() => void handleBackupDownload()}
+              >
+                <Download size={14} /> Profile Backup (.zip)
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={() => void handleFullBackupDownload()}
+              >
+                <Download size={14} /> Full Workspace &amp; Files (.zip)
+              </button>
+            </div>
+          </div>
+          <div style={{ padding: '12px', background: 'var(--surface-muted)', borderRadius: '10px' }}>
+            <strong style={{ display: 'block', marginBottom: '8px', fontSize: '0.9rem' }}>
+              Restore from File
+            </strong>
+            <div className="actions">
+              <label className="btn" style={{ cursor: 'pointer' }}>
+                <Upload size={14} /> Restore Profile (.json/.zip)
+                <input
+                  type="file"
+                  accept=".json,.zip"
+                  onChange={handleRestoreFile}
+                  className="file-input"
+                  disabled={busy}
+                />
+              </label>
+              <label className="btn" style={{ cursor: 'pointer' }}>
+                <Upload size={14} /> Restore Full Backup (.zip)
+                <input
+                  type="file"
+                  accept=".zip"
+                  onChange={handleFullRestoreFile}
+                  className="file-input"
+                  disabled={busy}
+                />
+              </label>
+            </div>
+          </div>
+        </div>
+        <div
+          style={{
+            marginTop: '14px',
+            padding: '12px',
+            borderRadius: '10px',
+            border: '1px solid #fecaca',
+            background: 'var(--danger-soft)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '10px',
+            flexWrap: 'wrap',
+          }}
+        >
+          <span style={{ fontSize: '0.85rem', color: '#7f1d1d' }}>
+            <strong>Emergency Stop:</strong> Immediately halts any running background job searches.
+          </span>
           <button
             type="button"
             className="btn btn-danger"
@@ -384,84 +446,29 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
                 .then(async (res) => {
                   setScheduler(res);
                   await onRefresh();
-                  setOpsMsg(`Kill switch triggered (released ${String(res.cleared_leases)} lease(s)).`);
+                  setOpsMsg(`Emergency stop triggered (released ${String(res.cleared_leases)} active task(s)).`);
                 })
                 .catch((e) => setOpsErr(String(e)))
             }
           >
-            Kill Switch (Stop Active Runs)
+            Stop Active Tasks
           </button>
         </div>
-        {Array.isArray(scheduler.windows_ist) && scheduler.windows_ist.length > 0 && (
-          <div style={{ marginTop: '8px', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-            <strong>IST Windows:</strong> {(scheduler.windows_ist as string[]).join(' · ')}
-          </div>
-        )}
-        <small>
-          Both backup downloads are encrypted. Keep your recovery key separate.
-          Restoring a bundle pauses scheduling and invalidates earlier approvals.
-        </small>
       </section>
 
       <section className="card">
-        <h3 className="card-title">Usage & coverage</h3>
-        <p>
-          {String(scheduler.requests_today ?? '…')} / {String(scheduler.request_cap ?? '…')} discovery
-          requests used or reserved today · USD {String(scheduler.monthly_spend ?? '…')} spent this month
+        <h3 className="card-title">Smart Features &amp; Daily Usage</h3>
+        <p style={{ color: 'var(--text-muted)', fontSize: '0.88rem' }}>
+          {String(scheduler.requests_today ?? '…')} / {String(scheduler.request_cap ?? '…')} free daily
+          search requests used · ${String(scheduler.monthly_spend ?? '0')} spent this month
         </p>
-        <details>
-          <summary>Daily searches and briefings · last 7 days (IST)</summary>
-          <p>Only the main daily search appears here. New listings still need eligibility checks.</p>
-          <ul>
-            {((insights.daily_history as DailyRun[]) || []).map((run) => (
-              <li key={run.day}>
-                <strong>{run.day}</strong> · {run.status}
-                {run.windows > 1 && <strong> · Check duplicate runs</strong>}
-                {run.sources_read > 0 && (
-                  <> · {run.sources_successful}/{run.sources_read} feeds succeeded · {run.new_listings} new</>
-                )}
-                {run.briefing && <> · Briefing {run.briefing}</>}
-              </li>
-            ))}
-          </ul>
-        </details>
-        <details>
-          <summary>New listings by source · last 7 days</summary>
-          <ol>
-            {((insights.top_yield_sources as { name: string; yield_count: number }[]) || []).map((s) => (
-              <li key={s.name}>
-                {s.name} · {s.yield_count}
-              </li>
-            ))}
-          </ol>
-        </details>
-        <h3 className="card-title" style={{ marginTop: 16 }}>
-          Credential availability
-        </h3>
-        <p>
-          These settings show configured credentials. Test Gmail separately in Interviews & Comms.
-          Metered searches require review.
-        </p>
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          {Object.entries(status.capabilities).map(([k, enabled]) => (
-            <span key={k} className={`badge ${enabled ? 'badge-live' : 'badge-neutral'}`}>
-              {k === 'gmail' || k === 'calendar' || k === 'google_oauth'
-                ? (k === 'google_oauth' ? 'Google client' : k === 'gmail' ? 'Gmail' : 'Calendar')
-                  + (enabled ? ' · Configured' : ' · Off')
-                : k + (enabled ? ' · Key present' : ' · No key')}
-            </span>
-          ))}
-        </div>
 
-        <h3 className="card-title" style={{ marginTop: 16 }}>
-          Switchable Product Improvements (F01–F03 · Default OFF)
-        </h3>
         <div className="actions" style={{ marginTop: 8 }}>
           {(
             [
-              ['daily_decision_brief', 'F01 Daily Decision Brief'],
-              ['learning_loop', 'F02 Learning Weight Suggestions'],
-              ['interview_brief', 'F03 Traceable Interview Brief'],
+              ['daily_decision_brief', "Today's Quick Picks"],
+              ['learning_loop', 'Smart Match Weight Tuning'],
+              ['interview_brief', 'Evidence-Backed Interview Prep'],
             ] as const
           ).map(([key, label]) => (
             <label className="check" key={key}>
@@ -474,7 +481,7 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
                     .updateFeatures({ [key]: e.target.checked })
                     .then((next) => {
                       setFeatures(next);
-                      setOpsMsg(`Updated ${label}: ${e.target.checked ? 'Enabled' : 'Disabled'}.`);
+                      setOpsMsg(`Updated ${label}: ${e.target.checked ? 'On' : 'Off'}.`);
                     })
                     .catch((err) => setOpsErr(String(err)))
                 }
@@ -484,7 +491,7 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
           ))}
         </div>
         {features.learning_loop && (
-          <div style={{ marginTop: 8, padding: '8px 10px', background: 'var(--surface-muted)', borderRadius: '8px' }}>
+          <div style={{ marginTop: 10, padding: '10px 12px', background: 'var(--surface-muted)', borderRadius: '8px' }}>
             <div className="actions">
               <button
                 type="button"
@@ -497,7 +504,7 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
                     .catch((e) => setOpsErr(String(e)))
                 }
               >
-                Inspect Calibrated Weights
+                Check Suggested Priorities
               </button>
               <button
                 type="button"
@@ -513,12 +520,12 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
                     .catch((e) => setOpsErr(String(e)))
                 }
               >
-                Reset Weights
+                Reset to Default Priorities
               </button>
             </div>
             {learning && (
-              <div style={{ fontSize: '0.8rem', marginTop: 6 }}>
-                Samples: {String(learning.sample_size)} ({String(learning.uncertainty)}) · Rationale:{' '}
+              <div style={{ fontSize: '0.82rem', marginTop: 8 }}>
+                Feedback samples: {String(learning.sample_size)} ({String(learning.uncertainty)}) · Note:{' '}
                 {((learning.rationale as string[]) || []).join(' ')}
                 {Boolean(learning.enabled) && (
                   <button
@@ -530,7 +537,7 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
                         .applyLearningWeights()
                         .then(async () => {
                           await onRefresh();
-                          setOpsMsg('Applied calibrated weights (hard constraints preserved).');
+                          setOpsMsg('Applied updated match priorities.');
                         })
                         .catch((e) => setOpsErr(String(e)))
                     }
@@ -542,20 +549,62 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
             )}
           </div>
         )}
+
+        <details style={{ marginTop: 14 }}>
+          <summary>Advanced System &amp; Connection Diagnostics</summary>
+          <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+            Local database: <strong>{status.database_dialect}</strong> · External integrations configured:
+          </p>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: 12 }}>
+            {Object.entries(status.capabilities).map(([k, enabled]) => (
+              <span key={k} className={`badge ${enabled ? 'badge-live' : 'badge-neutral'}`}>
+                {k === 'gmail' || k === 'calendar' || k === 'google_oauth'
+                  ? (k === 'google_oauth' ? 'Google Client' : k === 'gmail' ? 'Gmail' : 'Calendar')
+                    + (enabled ? ' · Ready' : ' · Off')
+                  : k + (enabled ? ' · Configured' : ' · Not set')}
+              </span>
+            ))}
+          </div>
+          <details style={{ marginBottom: 8 }}>
+            <summary>7-day auto-search history (IST)</summary>
+            <ul>
+              {((insights.daily_history as DailyRun[]) || []).map((run) => (
+                <li key={run.day}>
+                  <strong>{run.day}</strong> · {run.status}
+                  {run.windows > 1 && <strong> · Check duplicate runs</strong>}
+                  {run.sources_read > 0 && (
+                    <> · {run.sources_successful}/{run.sources_read} sources · {run.new_listings} new</>
+                  )}
+                  {run.briefing && <> · Overview {run.briefing}</>}
+                </li>
+              ))}
+            </ul>
+          </details>
+          <details>
+            <summary>Top job sources · last 7 days</summary>
+            <ol>
+              {((insights.top_yield_sources as { name: string; yield_count: number }[]) || []).map((s) => (
+                <li key={s.name}>
+                  {s.name} · {s.yield_count} jobs
+                </li>
+              ))}
+            </ol>
+          </details>
+        </details>
       </section>
 
       <section className="card">
         <h3 className="card-title" style={{ marginBottom: '10px' }}>
-          Recent Redacted Audit Events
+          Recent Activity &amp; Security Log
         </h3>
         {auditEvents.length === 0 ? (
-          <p style={{ color: 'var(--text-muted)', margin: 0 }}>No audit events recorded yet.</p>
+          <p style={{ color: 'var(--text-muted)', margin: 0 }}>No activity recorded yet.</p>
         ) : (
           <div tabIndex={0} aria-label="Audit events" role="region" style={{ overflowX: 'auto' }}>
             <table
+              className="audit-table"
               style={{
                 width: '100%',
-                minWidth: '520px',
                 borderCollapse: 'collapse',
                 fontSize: '0.85rem',
               }}
@@ -571,10 +620,18 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
               <tbody>
                 {auditEvents.map((ev, idx) => (
                   <tr key={idx} style={{ borderBottom: '1px solid var(--border)' }}>
-                    <td style={{ padding: '6px' }}>{String(ev.event_type || '')}</td>
-                    <td style={{ padding: '6px' }}>{String(ev.actor || '')}</td>
-                    <td style={{ padding: '6px' }}>{String(ev.action || '')}</td>
-                    <td style={{ padding: '6px' }}>{String(ev.outcome || '')}</td>
+                    <td data-label="Event" style={{ padding: '6px', textTransform: 'capitalize' }}>
+                      {String(ev.event_type || '').replaceAll('_', ' ')}
+                    </td>
+                    <td data-label="Actor" style={{ padding: '6px', textTransform: 'capitalize' }}>
+                      {String(ev.actor || '').replaceAll('_', ' ')}
+                    </td>
+                    <td data-label="Action" style={{ padding: '6px', textTransform: 'capitalize' }}>
+                      {String(ev.action || '').replaceAll('_', ' ')}
+                    </td>
+                    <td data-label="Outcome" style={{ padding: '6px', textTransform: 'capitalize' }}>
+                      {String(ev.outcome || '').replaceAll('_', ' ')}
+                    </td>
                   </tr>
                 ))}
               </tbody>

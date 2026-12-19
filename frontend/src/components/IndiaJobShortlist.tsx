@@ -110,12 +110,11 @@ export function IndiaJobShortlist({ onCompleted }: ShortlistProps = {}) {
   return (
     <section className="card" aria-labelledby="india-shortlist-heading">
       <h3 className="card-title" id="india-shortlist-heading">
-        Search 15 India job boards and the public web
+        Web Search Across 15 India Portals
       </h3>
-      <p>
-        Choose one city per search. Usable job links become unverified leads in
-        Opportunity Feed; generic directory pages stay excluded from vacancies.
-        No portals are logged in and no applications are sent.
+      <p style={{ color: "var(--text-muted)", fontSize: "0.86rem" }}>
+        Pick one city to search public job boards (Naukri, LinkedIn, Indeed, and more). Matching
+        links are added to your Jobs list so you can inspect them; nothing is auto-applied.
       </p>
       <form
         onSubmit={(event) => {
@@ -196,7 +195,7 @@ export function IndiaJobShortlist({ onCompleted }: ShortlistProps = {}) {
                 setPreview(null);
               }}
             />
-            Transient preview only (do not persist leads)
+            Preview only (don&apos;t save to Jobs tab)
           </label>
         </div>
         <button className="btn" type="submit" disabled={busy || !role.trim()}>
@@ -244,10 +243,9 @@ export function IndiaJobShortlist({ onCompleted }: ShortlistProps = {}) {
           )}
           {replyMeta?.persisted && !replyMeta.persisted.transient_only && (
             <p className="banner banner-info">
-              Saved {replyMeta.persisted.created_count} new public lead(s) to Feed (deduped{" "}
-              {replyMeta.persisted.deduped_count}; skipped {replyMeta.persisted.skipped_generic_pages}{" "}
-              generic hub page(s)). Attempted {replyMeta.settlement?.attempted_count ?? 0}, skipped{" "}
-              {replyMeta.settlement?.released_requests ?? 0}.
+              Saved {replyMeta.persisted.created_count} new web lead(s) to Jobs (
+              {replyMeta.persisted.deduped_count} already saved ·{" "}
+              {replyMeta.persisted.skipped_generic_pages} generic directory link(s) skipped).
             </p>
           )}
           {result.map((board) => (

@@ -25,10 +25,13 @@ export const DiscoverySources: React.FC<Props> = ({
   const budgets = planPreview?.current_budget;
   const [inventory, setInventory] = useState<Array<Record<string, unknown>>>([]);
   const [sourceFilter, setSourceFilter] = useState("");
+  const [showAllSources, setShowAllSources] = useState(false);
   const visibleSources = sources.filter((source) =>
     [source.name, source.access_method, source.status, source.adapter_key]
       .some((s) => String(s ?? "").toLowerCase().includes(sourceFilter.trim().toLowerCase())),
   );
+  const displayedSources =
+    sourceFilter.trim() || showAllSources ? visibleSources : visibleSources.slice(0, 10);
   const [inspectUrl, setInspectUrl] = useState("");
   const [inspectEmployer, setInspectEmployer] = useState("");
   const [inspectTitle, setInspectTitle] = useState("");
@@ -136,7 +139,7 @@ export const DiscoverySources: React.FC<Props> = ({
       <section className="card">
         <div className="card-header">
           <div>
-            <h2 className="card-title">Live Job Discovery & Source Health</h2>
+            <h2 className="card-title">Find Jobs From Public Boards</h2>
             <p
               style={{
                 margin: "4px 0 0",
@@ -144,13 +147,13 @@ export const DiscoverySources: React.FC<Props> = ({
                 fontSize: "0.86rem",
               }}
             >
-              Queries permitted free public APIs & direct company ATS boards.
-              Partial failures and budget usage are surfaced visibly.
+              Queries approved free job boards and company career pages. Any budget limits or
+              partial errors are shown clearly below.
             </p>
           </div>
-          <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-            <label htmlFor="workflow-scope" className="field" style={{ minWidth: "180px" }}>
-              Workflow Scope
+          <div style={{ display: "flex", gap: "8px", alignItems: "flex-end", flexWrap: "wrap" }}>
+            <label htmlFor="workflow-scope" className="field" style={{ minWidth: "200px" }}>
+              Which Jobs to Search
               <select
                 id="workflow-scope"
                 disabled={running}
@@ -161,10 +164,10 @@ export const DiscoverySources: React.FC<Props> = ({
                   )
                 }
               >
-                <option value="all">India & Remote (Default)</option>
-                <option value="india">India Discovery Workflow</option>
-                <option value="remote_worldwide">Worldwide Remote Queue</option>
-                <option value="international">International Discovery (Disabled Default)</option>
+                <option value="all">India &amp; Global Remote (Default)</option>
+                <option value="india">India Jobs Only</option>
+                <option value="remote_worldwide">Global Remote Only</option>
+                <option value="international">Relocation Abroad (Off by Default)</option>
               </select>
             </label>
             <button
@@ -174,7 +177,7 @@ export const DiscoverySources: React.FC<Props> = ({
               disabled={running || !planPreview?.workflow_enabled || !planPreview.active_sources_planned.length}
             >
               <Play size={16} />
-              {running ? "Running Live Discovery..." : "Run Live Discovery Now"}
+              {running ? "Searching..." : "Find New Jobs Now"}
             </button>
           </div>
         </div>
@@ -194,10 +197,18 @@ export const DiscoverySources: React.FC<Props> = ({
               <p>
                 {planPreview.city_mode === "local_priority"
                   ? `Local priority for this batch · ${planPreview.selected_cities.join(" · ")}`
-                  : planPreview.city_mode === "remote"
-                    ? "Worldwide remote search runs independently of your city choices."
-                    : "All available cities. Choose priorities in Career Profile."}
+                  : planPreview.city_mode === "all_paused"
+                    ? "All saved local cities are paused. Unpause a city in Career Profile or keep remote feeds active."
+                    : planPreview.city_mode === "remote"
+                      ? "Worldwide remote search runs independently of your city choices."
+                      : "All available cities. Choose priorities in Career Profile."}
+                {planPreview.yield_weighted ? " · Yield-weighted rotation active" : ""}
               </p>
+              {Array.isArray(planPreview.paused_cities) && planPreview.paused_cities.length > 0 && (
+                <p style={{ fontSize: "0.82rem", color: "var(--text-muted)" }}>
+                  Paused cities · {planPreview.paused_cities.join(" · ")}
+                </p>
+              )}
               {planPreview.city_mode === "local_priority" && planPreview.next_batch_cities.length > 0 && (
                 <p>Next batch · {planPreview.next_batch_cities.join(" · ")}</p>
               )}
@@ -213,35 +224,33 @@ export const DiscoverySources: React.FC<Props> = ({
           )}
         </section>
         {budgets && (
-          <div
-            style={{
-              marginBottom: "10px",
-              padding: "8px 12px",
-              background: "var(--surface-muted)",
-              borderRadius: "8px",
-              fontSize: "0.84rem",
-              display: "flex",
-              gap: "14px",
-              flexWrap: "wrap",
-            }}
-          >
-            <span>
-              <strong>Daily requests:</strong> {String(budgets.daily_requests_used ?? 0)} /{" "}
-              {String(budgets.daily_request_limit ?? 100)}
-            </span>
-            <span>
-              <strong>Monthly USD:</strong> ${String(budgets.monthly_usd_spent ?? 0)} / $
-              {String(budgets.monthly_usd_limit ?? 0)}
-            </span>
-            {Array.isArray(budgets.providers) &&
-              budgets.providers.map((p: Record<string, unknown>) => (
-                <span key={String(p.scope)}>
-                  <strong>{String(p.scope).replace("provider:", "")}:</strong>{" "}
-                  {String(p.used_calls ?? 0)}/{String(p.limit_calls ?? 0)}{" "}
-                  {String(p.currency ?? "")}
-                </span>
-              ))}
-          </div>
+          <details style={{ marginBottom: "10px", fontSize: "0.84rem" }}>
+            <summary>
+              Daily Search Quota: {String(budgets.daily_requests_used ?? 0)} /{" "}
+              {String(budgets.daily_request_limit ?? 100)} free checks used · $
+              {String(budgets.monthly_usd_spent ?? 0)} spent
+            </summary>
+            <div
+              style={{
+                marginTop: "8px",
+                padding: "8px 12px",
+                background: "var(--surface-muted)",
+                borderRadius: "8px",
+                display: "flex",
+                gap: "14px",
+                flexWrap: "wrap",
+              }}
+            >
+              {Array.isArray(budgets.providers) &&
+                budgets.providers.map((p: Record<string, unknown>) => (
+                  <span key={String(p.scope)}>
+                    <strong>{String(p.scope).replace("provider:", "").replaceAll("_", " ")}:</strong>{" "}
+                    {String(p.used_calls ?? 0)}/{String(p.limit_calls ?? 0)}{" "}
+                    {String(p.currency ?? "")}
+                  </span>
+                ))}
+            </div>
+          </details>
         )}
 
         <button
@@ -282,17 +291,17 @@ export const DiscoverySources: React.FC<Props> = ({
               }}
             >
               <span>
-                <strong>Run Status:</strong> {String(lastRun?.status)}
+                <strong>Status:</strong> {String(lastRun?.status).replaceAll("_", " ")}
               </span>
               <span>
-                <strong>Fetched:</strong> {String(summary.total_fetched ?? 0)}
+                <strong>Checked:</strong> {String(summary.total_fetched ?? 0)}
               </span>
               <span>
-                <strong>New Canonical:</strong>{" "}
+                <strong>New Jobs Saved:</strong>{" "}
                 {String(summary.total_new_canonical ?? 0)}
               </span>
               <span>
-                <strong>Deduplicated:</strong>{" "}
+                <strong>Already Saved:</strong>{" "}
                 {String(summary.total_deduped ?? 0)}
               </span>
             </div>
@@ -319,53 +328,71 @@ export const DiscoverySources: React.FC<Props> = ({
       <IndiaJobShortlist onCompleted={onDiscoveryCompleted} />
 
       {recentRuns.length > 0 && (
-        <section className="card" aria-label="Coverage Funnel and Run Diagnostics">
+        <section className="card" aria-label="Recent Search Results">
           <h3 className="card-title" style={{ marginBottom: "8px" }}>
-            Coverage Funnel & Recent Discovery Runs ({recentRuns.length})
+            Recent Searches ({recentRuns.length})
           </h3>
-          <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "0.84rem" }}>
-            {recentRuns.slice(0, 4).map((run) => (
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "0.85rem" }}>
+            {recentRuns.slice(0, 3).map((run) => {
+              const runSummary = (run.summary as Record<string, unknown>) || {};
+              const rec = (runSummary.reconciliation as Record<string, unknown>) || null;
+              return (
               <div
                 key={String(run.id)}
                 style={{
-                  padding: "8px 10px",
+                  padding: "10px 12px",
                   background: "var(--surface-muted)",
                   borderRadius: "8px",
                 }}
               >
-                <strong>
-                  Run #{String(run.id)} · {String(run.workflow_scope || "all")}
-                </strong>{" "}
-                — status: {String(run.status)}
+                <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "6px" }}>
+                  <strong>
+                    Search #{String(run.id)} · {String(run.workflow_scope || "all").replaceAll("_", " ")}
+                  </strong>
+                  <span className="badge badge-neutral" style={{ textTransform: "capitalize" }}>
+                    {String(run.status).replaceAll("_", " ")}
+                  </span>
+                </div>
+                {rec && (
+                  <div style={{ marginTop: "4px", color: "var(--text-muted)" }}>
+                    Checked <strong>{String(rec.raw_fetched ?? 0)}</strong> listings ·{" "}
+                    <strong>{String(rec.new_created ?? 0)}</strong> new jobs added ·{" "}
+                    <strong>{String(rec.duplicates_merged ?? 0)}</strong> already saved ·{" "}
+                    <strong>{String(rec.eligible ?? 0)}</strong> eligible matches
+                  </div>
+                )}
                 {Array.isArray(run.provider_runs) && run.provider_runs.length > 0 && (
-                  <ul style={{ margin: "6px 0 0", paddingLeft: "18px" }}>
-                    {run.provider_runs.map((pr: Record<string, unknown>) => {
-                      const f = (pr.funnel as Record<string, unknown>) || {};
-                      return (
-                        <li key={String(pr.id)}>
-                          <strong>{String(pr.source_key)}</strong> [{String(f.status_label || pr.status)}]: raw{" "}
-                          {String(f.raw_returned ?? pr.items_fetched ?? 0)} → invalid{" "}
-                          {String(f.invalid_rejected ?? 0)} → dup{" "}
-                          {String(f.duplicates_merged ?? pr.items_deduped ?? 0)} → new{" "}
-                          {String(f.new_created ?? pr.items_new ?? 0)} ({String(pr.duration_ms ?? 0)} ms)
-                          {f.city_hits && typeof f.city_hits === "object" && Object.keys(f.city_hits).length > 0 ? (
-                            <div>Local matches · {Object.entries(f.city_hits).map(([city, count]) => `${city} (${count})`).join(" · ")}</div>
-                          ) : null}
-                        </li>
-                      );
-                    })}
-                  </ul>
+                  <details style={{ marginTop: "6px" }}>
+                    <summary style={{ fontSize: "0.8rem" }}>View board-by-board log</summary>
+                    <ul style={{ margin: "6px 0 0", paddingLeft: "18px", fontSize: "0.8rem" }}>
+                      {run.provider_runs.map((pr: Record<string, unknown>) => {
+                        const f = (pr.funnel as Record<string, unknown>) || {};
+                        return (
+                          <li key={String(pr.id)}>
+                            <strong>{String(pr.source_key)}</strong> ({String(f.status_label || pr.status).replaceAll("_", " ")}):{" "}
+                            checked {String(f.raw_returned ?? pr.items_fetched ?? 0)} · new{" "}
+                            {String(f.new_created ?? pr.items_new ?? 0)} · saved{" "}
+                            {String(f.duplicates_merged ?? pr.items_deduped ?? 0)} ({String(pr.duration_ms ?? 0)} ms)
+                            {f.city_hits && typeof f.city_hits === "object" && Object.keys(f.city_hits).length > 0 ? (
+                              <div>Local matches · {Object.entries(f.city_hits).map(([city, count]) => `${city} (${count})`).join(" · ")}</div>
+                            ) : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </details>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}
       {inventory.length > 0 && (
-        <section className="card" aria-label="Documented Source Inventory and Manual Search Links">
+        <section className="card" aria-label="Supported Job Platforms and Manual Links">
           <details>
             <summary style={{ cursor: "pointer", fontWeight: 700 }}>
-              Full Source Inventory & Manual Portals ({inventory.length} documented targets)
+              Supported Job Websites &amp; Manual Links ({inventory.length})
             </summary>
             <div style={{ marginTop: "10px", display: "flex", flexDirection: "column", gap: "6px", fontSize: "0.83rem" }}>
               {inventory.map((item) => (
@@ -407,17 +434,18 @@ export const DiscoverySources: React.FC<Props> = ({
         </section>
       )}
 
-      <section className="card">
-        <h3 className="card-title" style={{ marginBottom: "10px" }}>
-          Manual URL / Restricted Portal Import
-        </h3>
+      <details className="card">
+        <summary style={{ fontSize: "1rem" }}>+ Import a Single Job Link Manually</summary>
+        <p style={{ margin: "6px 0 12px", color: "var(--text-muted)", fontSize: "0.85rem" }}>
+          Paste any job link or description to check your match score and add it to Jobs.
+        </p>
         <form
           onSubmit={handleInspectUrl}
           style={{ display: "flex", flexDirection: "column", gap: "10px" }}
         >
           <div className="grid-3">
             <div className="field">
-              <label htmlFor="inspect-url">Job URL</label>
+              <label htmlFor="inspect-url">Job Link (URL)</label>
               <input
                 id="inspect-url"
                 required
@@ -427,7 +455,7 @@ export const DiscoverySources: React.FC<Props> = ({
               />
             </div>
             <div className="field">
-              <label htmlFor="inspect-title">Title (optional override)</label>
+              <label htmlFor="inspect-title">Job Title (optional)</label>
               <input
                 id="inspect-title"
                 value={inspectTitle}
@@ -447,7 +475,7 @@ export const DiscoverySources: React.FC<Props> = ({
           </div>
           <div className="field">
             <label htmlFor="inspect-employer">
-              Employer (helps match and deduplicate)
+              Company Name (helps match and avoid duplicates)
             </label>
             <input
               id="inspect-employer"
@@ -458,7 +486,7 @@ export const DiscoverySources: React.FC<Props> = ({
           </div>
           <div className="field">
             <label htmlFor="inspect-jd">
-              Paste job description (required outside supported ATS APIs)
+              Paste job description (helpful if the site blocks automated reading)
             </label>
             <textarea
               id="inspect-jd"
@@ -469,11 +497,11 @@ export const DiscoverySources: React.FC<Props> = ({
           </div>
           <div>
             <button type="submit" className="btn">
-              <PlusCircle size={15} /> Inspect & Add Posting
+              <PlusCircle size={15} /> Check &amp; Add Job
             </button>
           </div>
         </form>
-      </section>
+      </details>
 
       <section className="card">
         <form
@@ -487,14 +515,14 @@ export const DiscoverySources: React.FC<Props> = ({
               await api.proposeBoard(String(new FormData(form).get("url")));
               form.reset();
               await onDiscoveryCompleted();
-              setInspectMsg("Board queued for review in the registry below.");
+              setInspectMsg("Company career board queued for review below.");
             } catch (err) {
               setError(String(err));
             }
           }}
         >
           <label className="field" style={{ flex: "1 1 260px" }}>
-            Employer board URL · Greenhouse, Lever, Ashby, SmartRecruiters, Workable or Workday
+            Track a Company Career Page (Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Workday)
             <input
               required
               name="url"
@@ -506,7 +534,7 @@ export const DiscoverySources: React.FC<Props> = ({
         </form>
         <div className="target-heading" style={{ marginBottom: "12px" }}>
           <h3 className="card-title" aria-live="polite">
-            Source registry ({visibleSources.length} of {sources.length})
+            Job Boards Directory ({visibleSources.length} of {sources.length})
           </h3>
           <label className="field">
             Filter sources
@@ -536,17 +564,17 @@ export const DiscoverySources: React.FC<Props> = ({
                   borderBottom: "1px solid var(--border)",
                 }}
               >
-                <th style={{ padding: "8px" }}>Source</th>
-                <th style={{ padding: "8px" }}>Access</th>
+                <th style={{ padding: "8px" }}>Job Board</th>
+                <th style={{ padding: "8px" }}>Method</th>
                 <th style={{ padding: "8px" }}>Status</th>
-                <th style={{ padding: "8px" }}>Yield</th>
-                <th style={{ padding: "8px" }}>Latency</th>
+                <th style={{ padding: "8px" }}>Jobs Found</th>
+                <th style={{ padding: "8px" }}>Speed</th>
                 <th style={{ padding: "8px" }}>Notes</th>
                 <th style={{ padding: "8px" }}>Action</th>
               </tr>
             </thead>
             <tbody>
-              {visibleSources.map((s) => (
+              {displayedSources.map((s) => (
                 <tr
                   key={String(s.id)}
                   style={{ borderBottom: "1px solid var(--border)" }}
@@ -657,6 +685,19 @@ export const DiscoverySources: React.FC<Props> = ({
             </tbody>
           </table>
         </div>
+        {!sourceFilter.trim() && visibleSources.length > 10 && (
+          <div style={{ marginTop: "12px", textAlign: "center" }}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setShowAllSources((v) => !v)}
+            >
+              {showAllSources
+                ? "Show fewer boards"
+                : `Show all ${visibleSources.length} job boards`}
+            </button>
+          </div>
+        )}
       </section>
       <ConfirmDialog
         open={Boolean(sourceApprovalConfirm)}

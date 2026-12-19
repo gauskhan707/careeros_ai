@@ -143,8 +143,18 @@ export const api = {
       workflow_enabled: boolean;
       selected_cities: string[];
       next_batch_cities: string[];
-      city_mode: 'local_priority' | 'suggestions' | 'remote';
+      city_mode: 'local_priority' | 'suggestions' | 'remote' | 'all_paused';
+      paused_cities?: string[];
+      yield_weighted?: boolean;
+      city_yield_scores?: Record<string, number>;
+      city_aliases?: Record<string, string[]>;
       active_sources_planned: string[];
+      source_yield_metrics?: Array<{
+        adapter_key: string;
+        yield_count: number;
+        health_score: number;
+        avg_latency_ms: number;
+      }>;
       skipped_sources: Array<{ adapter_key: string; reason: string }>;
       estimated_free_api_calls: number;
       current_budget: Record<string, unknown>;

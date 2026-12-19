@@ -42,6 +42,15 @@ No cloud resources were created. For budgeting, an [AWS Lightsail Linux instance
 
 The Compose path is a deployment proposal. Docker, PostgreSQL and the hosted scheduler were not executed in this Windows environment.
 
+## Render Cloud (Free Tier · No Credit Card)
+
+The repository includes [render.yaml](../render.yaml) and [Dockerfile](../Dockerfile) configured for Render's free Docker web service (`512 MB RAM`, `0.1 CPU`, spins down after 15 minutes of inactivity) plus Render's free PostgreSQL database (`expires after 30 days` — download an encrypted `.zip` backup before expiry or point `CAREEROS_DATABASE_URL` to another PostgreSQL provider).
+
+1. **Push clean code to GitHub or GitLab** (`git status` / `.gitignore` and `.dockerignore` keep `.env`, `data/`, `*.db`, real resumes, and OAuth tokens off GitHub and out of the image).
+2. In the **Render Dashboard**, choose **New → Blueprint**, connect your repository, and apply `render.yaml`.
+3. Open your deployed `https://<service>.onrender.com` URL and enter the auto-generated `CAREEROS_AUTH_TOKEN` from Render's **Environment** settings in the Unlock prompt so strangers cannot access the API.
+4. Keep **Practice Mode (`CAREEROS_DRY_RUN_DEFAULT=true`)** and **`$0.00` monthly spend cap** enabled. If connecting Google Gmail/Calendar later, set `GOOGLE_REDIRECT_URI` to `https://<service>.onrender.com/api/integrations/google/callback` in Google Auth Platform.
+
 ## India shortlist search
 
 In Sources & Discovery, choose a role and one city. Review Search shows the provider, cost ceiling, retention and effective limit, up to 20 results per query. Approve & Search sends up to 16 queries, one per board plus the wider public web. Only public search terms and board identifiers are used. The output consists of unverified leads. Brave results are transient. Only Brave supports the page selector. With Tavily use page one. Saving Tavily leads keeps titles and links without the returned summaries. No job application is submitted.

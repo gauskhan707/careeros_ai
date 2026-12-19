@@ -75,25 +75,55 @@ def _matches_role_keywords(text: str, query: DiscoveryQuery) -> bool:
     )
 
 
-def matches_search_city(row: RawJobCandidate, target: str) -> bool:
+def matches_search_city(
+    row: RawJobCandidate,
+    target: str,
+    *,
+    custom_aliases: dict[str, tuple[str, ...] | list[str]] | None = None,
+) -> bool:
     """Match only location evidence. This is a retrieval hint, never a legal finding."""
-    city, _, market = target.rpartition(", ")
-    preset = MARKET_CITY_PRESETS.get(market)
-    if not preset or city not in preset["cities"]:
+    city, sep, market = target.rpartition(", ")
+    if not sep or not city.strip() or not market.strip():
         return False
-    names = [city, *(k for k, v in preset["aliases"].items() if v == city)]
+    city = city.strip()
+    market = market.strip()
+    preset = MARKET_CITY_PRESETS.get(market)
+    extra_aliases: list[str] = []
+    if custom_aliases:
+        for key in (target, city):
+            vals = custom_aliases.get(key)
+            if vals:
+                extra_aliases.extend(str(v) for v in vals if str(v).strip())
+    if preset and city in preset["cities"]:
+        names = [city, *(k for k, v in preset["aliases"].items() if v == city), *extra_aliases]
+    else:
+        names = [city, *extra_aliases]
     location = row.location_raw.casefold()
     if city == "Mumbai":
         location = re.sub(r"\bnavi\s+mumbai\b", "", location)
     if not any(re.search(r"\b" + re.escape(name.casefold()) + r"\b", location) for name in names):
         return False
-    regions = {market.casefold(), preset["country_code"]}
+    regions = {market.casefold()}
+    if preset:
+        regions.add(preset["country_code"])
+    else:
+        regions.update({
+            "UK": {"united kingdom", "gb", "england", "scotland"},
+            "USA": {"united states", "united states of america", "us"},
+            "UAE": {"united arab emirates", "ae"},
+            "Japan": {"jp"},
+            "South Korea": {"kr", "korea"},
+            "Spain": {"es"},
+            "Italy": {"it"},
+            "Poland": {"pl"},
+            "Brazil": {"br"},
+        }.get(market, set()))
     regions.update({"UK": {"united kingdom", "england", "scotland"},
                     "USA": {"united states", "united states of america"},
                     "UAE": {"united arab emirates"}}.get(market, set()))
     if row.countries:
         return bool(regions.intersection(c.casefold() for c in row.countries))
-    if market == "India":
+    if preset and market == "India":
         return True
     # Avoid matching London, Ontario or Cambridge, MA to the UK on name alone.
     return any(part.strip() in regions for part in re.split(r"[,|/()]", location))
@@ -158,7 +188,10 @@ def _select(rows: list[RawJobCandidate], query: DiscoveryQuery) -> list[RawJobCa
             not title_hit,
             bool(query.employment_types) and employment == "unknown",
             bool(query.search_cities) and scope not in {"india_remote", "global_remote_india_eligible"},
-            bool(query.search_cities) and not any(matches_search_city(row, t) for t in query.search_cities),
+            bool(query.search_cities) and not any(
+                matches_search_city(row, t, custom_aliases=query.city_aliases)
+                for t in query.search_cities
+            ),
             not junior,
             -stamp,
             tier,

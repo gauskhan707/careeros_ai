@@ -68,11 +68,60 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
   const [error, setError] = useState<string>('');
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [selectedMarketCities, setSelectedMarketCities] = useState(profile.preferences.search_cities ?? []);
+  const [pausedCities, setPausedCities] = useState<string[]>(
+    profile.preferences.paused_search_cities ?? [],
+  );
+  const [cityAliases, setCityAliases] = useState<Record<string, string[]>>(
+    profile.preferences.city_aliases ?? {},
+  );
+  const [customCityInput, setCustomCityInput] = useState('');
+  const [aliasTarget, setAliasTarget] = useState(
+    (profile.preferences.search_cities ?? [])[0] || '',
+  );
+  const [aliasInput, setAliasInput] = useState('');
 
   const toggleCity = (target: string) => {
     setSelectedMarketCities((prev) =>
       prev.includes(target) ? prev.filter((c) => c !== target) : [...prev, target],
     );
+    setPausedCities((prev) => prev.filter((c) => c !== target));
+  };
+
+  const togglePauseCity = (target: string) => {
+    setPausedCities((prev) =>
+      prev.includes(target) ? prev.filter((c) => c !== target) : [...prev, target],
+    );
+  };
+
+  const addCustomCity = () => {
+    const parts = customCityInput.split(',');
+    if (parts.length !== 2) {
+      setError("Enter a custom city using 'City, Country' format (e.g. Tokyo, Japan).");
+      return;
+    }
+    const cityPart = parts[0].trim().replace(/\s+/g, ' ');
+    const countryPart = parts[1].trim().replace(/\s+/g, ' ');
+    if (cityPart.length < 2 || countryPart.length < 2) {
+      setError("Enter both city and country using 'City, Country' format.");
+      return;
+    }
+    const target = `${cityPart}, ${countryPart}`;
+    setError('');
+    setSelectedMarketCities((prev) => (prev.includes(target) ? prev : [...prev, target]));
+    if (!aliasTarget) setAliasTarget(target);
+    setCustomCityInput('');
+  };
+
+  const addCityAlias = () => {
+    const target = aliasTarget || selectedMarketCities[0] || '';
+    const alias = aliasInput.trim().replace(/\s+/g, ' ');
+    if (!target || alias.length < 2) return;
+    setCityAliases((prev) => {
+      const existing = prev[target] || [];
+      if (existing.includes(alias)) return prev;
+      return { ...prev, [target]: [...existing, alias] };
+    });
+    setAliasInput('');
   };
 
   const syncFromProfile = (p: ProfileData) => {
@@ -103,6 +152,8 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
     setExcludedKeywordsCsv((p.preferences.excluded_title_keywords || []).join(', '));
     setTiers(p.preferences.geo_priority_tiers);
     setSelectedMarketCities(p.preferences.search_cities ?? []);
+    setPausedCities(p.preferences.paused_search_cities ?? []);
+    setCityAliases(p.preferences.city_aliases ?? {});
     setSynonyms(p.preferences.role_synonyms.join(', '));
     setAvailable(p.available_from || '');
     setExtra({
@@ -268,6 +319,8 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
         scoring_preset: scoringPreset,
         geo_priority_tiers: tiers,
         search_cities: selectedMarketCities,
+        paused_search_cities: pausedCities,
+        city_aliases: cityAliases,
         weights,
         salary_period: extra.period,
         employment_types: csv(extra.types),
@@ -451,12 +504,25 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
 
       <section className="card" aria-labelledby="facts-heading">
         <div className="card-header">
-          <h2 id="facts-heading" className="card-title">
-            2. Structured Profile Facts (v{profile.version})
-          </h2>
-          <span className={`badge ${profile.confirmed_by_user_at ? 'badge-live' : 'badge-warn'}`}>
-            {profile.confirmed_by_user_at ? 'Confirmed' : 'Needs Confirmation'}
-          </span>
+          <div>
+            <h2 id="facts-heading" className="card-title">
+              2. Personal Details &amp; Job Goals
+            </h2>
+            <small>Update your contact info, target roles, or preferred cities, then save.</small>
+          </div>
+          <div className="actions">
+            <span className={`badge ${profile.confirmed_by_user_at ? 'badge-live' : 'badge-warn'}`}>
+              {profile.confirmed_by_user_at ? 'Verified' : 'Needs Confirmation'}
+            </span>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => handleSave(true)}
+              disabled={busy}
+            >
+              <CheckCircle2 size={15} /> Quick Save Changes
+            </button>
+          </div>
         </div>
         <div className="grid-3">
           <div className="field">
@@ -673,13 +739,100 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
           </p>
           <div className="target-chips" aria-live="polite">
             {selectedMarketCities.length === 0 && <span>All available cities</span>}
-            {selectedMarketCities.map((target) => (
-              <button key={target} type="button" className="chip-btn selected"
-                aria-label={`Remove ${target}`} onClick={() => toggleCity(target)}>
-                {target} ×
-              </button>
-            ))}
+            {selectedMarketCities.map((target) => {
+              const isPaused = pausedCities.includes(target);
+              return (
+                <span key={target} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                  <button
+                    type="button"
+                    className={`chip-btn ${isPaused ? '' : 'selected'}`}
+                    aria-label={`Remove ${target}`}
+                    onClick={() => toggleCity(target)}
+                  >
+                    {target} ×
+                  </button>
+                  <button
+                    type="button"
+                    className="chip-btn"
+                    aria-pressed={isPaused}
+                    aria-label={`${isPaused ? 'Resume' : 'Pause'} ${target}`}
+                    onClick={() => togglePauseCity(target)}
+                  >
+                    {isPaused ? 'Paused · Resume' : 'Pause'}
+                  </button>
+                </span>
+              );
+            })}
           </div>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px', alignItems: 'flex-end' }}>
+            <label className="field" style={{ minWidth: '220px', flex: '1 1 220px' }}>
+              Add custom city & market
+              <input
+                aria-label="Custom city and country"
+                placeholder="Tokyo, Japan"
+                value={customCityInput}
+                onChange={(e) => setCustomCityInput(e.target.value)}
+              />
+            </label>
+            <button type="button" className="btn" onClick={addCustomCity}>
+              Add Custom City
+            </button>
+          </div>
+          {selectedMarketCities.length > 0 && (
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px', alignItems: 'flex-end' }}>
+              <label className="field" style={{ minWidth: '180px' }}>
+                Alias target city
+                <select
+                  aria-label="Alias target city"
+                  value={aliasTarget || selectedMarketCities[0] || ''}
+                  onChange={(e) => setAliasTarget(e.target.value)}
+                >
+                  {selectedMarketCities.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field" style={{ minWidth: '180px', flex: '1 1 180px' }}>
+                City alias
+                <input
+                  aria-label="City alias"
+                  placeholder="e.g. Electronic City"
+                  value={aliasInput}
+                  onChange={(e) => setAliasInput(e.target.value)}
+                />
+              </label>
+              <button type="button" className="btn" onClick={addCityAlias}>
+                Add Alias
+              </button>
+            </div>
+          )}
+          {Object.keys(cityAliases).length > 0 && (
+            <div className="target-chips" style={{ marginTop: '6px' }}>
+              {Object.entries(cityAliases).flatMap(([cityKey, list]) =>
+                list.map((al) => (
+                  <button
+                    key={`${cityKey}:${al}`}
+                    type="button"
+                    className="chip-btn"
+                    aria-label={`Remove alias ${al} for ${cityKey}`}
+                    onClick={() =>
+                      setCityAliases((prev) => {
+                        const rem = (prev[cityKey] || []).filter((x) => x !== al);
+                        const next = { ...prev };
+                        if (rem.length) next[cityKey] = rem;
+                        else delete next[cityKey];
+                        return next;
+                      })
+                    }
+                  >
+                    {cityKey}: {al} ×
+                  </button>
+                )),
+              )}
+            </div>
+          )}
           {geoPresets && (
             <div className="grid-3 market-list">
               {Object.entries(geoPresets.markets).map(([market, preset]) => (
@@ -759,36 +912,44 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
             ))}
           </div>
         </details>
-        <div className="grid-3 extended">
-          {(['headline', 'state', 'portfolio', 'visa_notes', 'salary_currency'] as const).map((k) => (
-            <label className="field" key={k}>
-              {k.replaceAll('_', ' ')}
-              <input value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
+        <details style={{ marginTop: '14px' }}>
+          <summary>More details: bio, links, work authorization &amp; salary settings</summary>
+          <div className="grid-3 extended">
+            {([
+              ['headline', 'Headline / Bio'],
+              ['state', 'State / Province'],
+              ['portfolio', 'Portfolio Link'],
+              ['visa_notes', 'Work Authorization / Visa Notes'],
+              ['salary_currency', 'Salary Currency'],
+            ] as const).map(([k, lbl]) => (
+              <label className="field" key={k}>
+                {lbl}
+                <input value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
+              </label>
+            ))}
+            <label className="field">
+              Profile Summary
+              <textarea
+                rows={3}
+                value={form.summary}
+                onChange={(e) => setForm({ ...form, summary: e.target.value })}
+              />
             </label>
-          ))}
-          <label className="field">
-            Summary
-            <textarea
-              rows={3}
-              value={form.summary}
-              onChange={(e) => setForm({ ...form, summary: e.target.value })}
-            />
-          </label>
-          {(['auth', 'types', 'modes', 'period'] as const).map((k) => (
-            <label className="field" key={k}>
-              {
+            {(['auth', 'types', 'modes', 'period'] as const).map((k) => (
+              <label className="field" key={k}>
                 {
-                  auth: 'Authorized countries',
-                  types: 'Job types',
-                  modes: 'Work modes',
-                  period: 'Salary period',
-                }[k]
-              }
-              <input value={extra[k]} onChange={(e) => setExtra({ ...extra, [k]: e.target.value })} />
-            </label>
-          ))}
-          <label className="field">
-            Target experience ceiling (years)
+                  {
+                    auth: 'Authorized Countries',
+                    types: 'Job Types',
+                    modes: 'Work Modes',
+                    period: 'Salary Period',
+                  }[k]
+                }
+                <input value={extra[k]} onChange={(e) => setExtra({ ...extra, [k]: e.target.value })} />
+              </label>
+            ))}
+            <label className="field">
+              Target Experience Ceiling (Years)
             <input
               type="number"
               min="0"
@@ -803,7 +964,7 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
               checked={form.needs_sponsorship}
               onChange={(e) => setForm({ ...form, needs_sponsorship: e.target.checked })}
             />
-            Needs visa sponsorship
+            Needs Visa Sponsorship Abroad
           </label>
           <label className="check">
             <input
@@ -811,9 +972,10 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
               checked={extra.stretch}
               onChange={(e) => setExtra({ ...extra, stretch: e.target.checked })}
             />
-            Include stretch roles
+            Include Stretch Roles
           </label>
         </div>
+        </details>
         {form.github && profile.source_mode !== 'sample_fixture' && (
           <>
             <button
@@ -883,7 +1045,7 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
           </div>
           <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
             {(['education', 'skill', 'certification'] as const).map((cat) => (
-              <button key={cat} className="btn" onClick={() => addEvidenceRow(cat)}>
+              <button key={cat} className="btn" onClick={() => addEvidenceRow(cat)} style={{ textTransform: 'capitalize' }}>
                 <Plus size={14} />
                 {cat}
               </button>
@@ -979,35 +1141,43 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
                 >
                   <Trash2 size={14} />
                 </button>
-                <div className="grid-3 evidence-detail">
-                  {(['start_date', 'end_date', 'evidence_url', 'description'] as const).map((k) => (
-                    <label className="field" key={k}>
-                      {k.replaceAll('_', ' ')}
-                      <textarea
-                        rows={k === 'description' ? 3 : 1}
-                        value={ev[k]}
+                <details className="evidence-detail" style={{ width: '100%', gridColumn: '1 / -1' }}>
+                  <summary style={{ fontSize: '0.84rem' }}>Edit dates, skills &amp; description</summary>
+                  <div className="grid-3" style={{ marginTop: '10px' }}>
+                    {([
+                      ['start_date', 'Start Date'],
+                      ['end_date', 'End Date'],
+                      ['evidence_url', 'Proof / Link URL'],
+                      ['description', 'Description'],
+                    ] as const).map(([k, lbl]) => (
+                      <label className="field" key={k}>
+                        {lbl}
+                        <textarea
+                          rows={k === 'description' ? 3 : 1}
+                          value={ev[k]}
+                          onChange={(e) =>
+                            setEvidence((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, [k]: e.target.value } : r)),
+                            )
+                          }
+                        />
+                      </label>
+                    ))}
+                    <label className="field">
+                      Skills (comma separated)
+                      <input
+                        value={ev.skills.join(',')}
                         onChange={(e) =>
                           setEvidence((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, [k]: e.target.value } : r)),
+                            prev.map((r, i) =>
+                              i === idx ? { ...r, skills: e.target.value.split(',') } : r,
+                            ),
                           )
                         }
                       />
                     </label>
-                  ))}
-                  <label className="field">
-                    Skills (comma separated)
-                    <input
-                      value={ev.skills.join(',')}
-                      onChange={(e) =>
-                        setEvidence((prev) =>
-                          prev.map((r, i) =>
-                            i === idx ? { ...r, skills: e.target.value.split(',') } : r,
-                          ),
-                        )
-                      }
-                    />
-                  </label>
-                </div>
+                  </div>
+                </details>
               </div>
             ))}
           </div>

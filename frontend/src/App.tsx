@@ -63,7 +63,7 @@ export function App() {
   const menu = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!mobileOpen) return;
-    document.querySelector<HTMLButtonElement>('.sidebar .btn')?.focus();
+    document.querySelector<HTMLButtonElement>('.primary-nav .drawer-header .btn')?.focus();
     const close = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setMobileOpen(false);
@@ -156,25 +156,84 @@ export function App() {
     void loadAll();
   }, [loadAll]);
 
-  const navItems: Array<{ id: Tab; label: string; icon: typeof Briefcase; count?: number }> = [
-    { id: 'briefing', label: 'Daily Briefing', icon: Sparkles },
+  const hasActiveFeedFilter = Boolean(
+    searchQuery || eligibilityFilter || geoTierFilter || workModeFilter || Object.values(filters).some(Boolean),
+  );
+  const jobCountBadge =
+    tab === 'feed' && hasActiveFeedFilter
+      ? total
+      : ((includeDemo ? status?.counts?.jobs_canonical : status?.counts?.jobs_live) ??
+        status?.counts?.jobs_canonical ??
+        total);
+
+  const navItems: Array<{
+    id: Tab;
+    label: string;
+    heading: string;
+    subtitle: string;
+    icon: typeof Briefcase;
+    count?: number;
+  }> = [
+    {
+      id: 'briefing',
+      label: 'Today',
+      heading: "Today's Overview",
+      subtitle: 'See your setup progress, quick picks, and top matching jobs.',
+      icon: Sparkles,
+    },
     {
       id: 'feed',
-      label: 'Opportunity Feed',
+      label: 'Jobs',
+      heading: 'Matched Jobs',
+      subtitle: 'Browse personalized job matches, check requirements, and save roles to apply.',
       icon: Compass,
-      count: tab === 'feed' ? total : status?.counts.jobs_canonical,
+      count: jobCountBadge,
     },
     {
       id: 'applications',
-      label: 'Applications & Approvals',
+      label: 'Applications',
+      heading: 'My Applications',
+      subtitle: 'Prepare your tailored resume, answer questions, and track every submission.',
       icon: FileCheck2,
       count: applications.length,
     },
-    { id: 'comms', label: 'Interviews & Comms', icon: MessageSquareMore, count: communications.length },
-    { id: 'discovery', label: 'Sources & Discovery', icon: Radar, count: sources.length },
-    { id: 'profile', label: 'Career Profile', icon: UserCheck },
-    { id: 'settings', label: 'Security & Ops', icon: Settings },
+    {
+      id: 'comms',
+      label: 'Inbox & Interviews',
+      heading: 'Inbox & Interviews',
+      subtitle: 'Sync read-only Gmail & Calendar updates, log replies, and prepare for interviews.',
+      icon: MessageSquareMore,
+      count: communications.length,
+    },
+    {
+      id: 'discovery',
+      label: 'Job Sources',
+      heading: 'Job Sources',
+      subtitle: 'Find fresh roles from verified job boards or import a specific job link.',
+      icon: Radar,
+      count: sources.length,
+    },
+    {
+      id: 'profile',
+      label: 'My Profile',
+      heading: 'My Profile',
+      subtitle: 'Upload your resume, choose target roles and cities, and verify your experience.',
+      icon: UserCheck,
+    },
+    {
+      id: 'settings',
+      label: 'Settings',
+      heading: 'Settings & Safety',
+      subtitle: 'Control your daily auto-search schedule, encrypted backups, and privacy limits.',
+      icon: Settings,
+    },
   ];
+  const activeNav = navItems.find((n) => n.id === tab) ?? navItems[0];
+  const switchTab = (next: Tab) => {
+    setTab(next);
+    window.scrollTo?.(0, 0);
+    setMobileOpen(false);
+  };
 
   return (
     <div className="app-shell">
@@ -184,65 +243,9 @@ export function App() {
       {mobileOpen && (
         <button aria-label="Dismiss menu" className="scrim" onClick={() => setMobileOpen(false)} />
       )}
-      <aside className={`sidebar ${mobileOpen ? 'open' : ''}`} aria-label="Primary navigation">
-        <div className="brand">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span className="brand-title">
-              <Briefcase size={20} /> CareerOS AI
-            </span>
-            {mobileOpen && (
-              <button
-                type="button"
-                className="btn"
-                aria-label="Close navigation"
-                onClick={() => setMobileOpen(false)}
-              >
-                <X size={16} />
-              </button>
-            )}
-          </div>
-          <span className="brand-sub">India-First Career Intelligence</span>
-        </div>
-
-        <nav className="nav-list">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                aria-current={tab === item.id ? 'page' : undefined}
-                type="button"
-                className={`nav-btn ${tab === item.id ? 'active' : ''}`}
-                onClick={() => {
-                  setTab(item.id);
-                  window.scrollTo?.(0, 0);
-                  setMobileOpen(false);
-                }}
-              >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '9px' }}>
-                  <Icon size={17} />
-                  {item.label}
-                </span>
-                {item.count !== undefined && <span className="nav-count">{item.count}</span>}
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="sidebar-footer">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 600 }}>
-            <Shield size={15} /> Application safety
-          </div>
-          <div>Dry-run default: {status?.dry_run_default ? 'Enabled' : 'Disabled'}</div>
-          <div>
-            Live jobs: {status?.counts?.jobs_live ?? 0} · Demo: {status?.counts?.jobs_demo ?? 0}
-          </div>
-        </div>
-      </aside>
-
-      <div className="main-area" inert={mobileOpen}>
-        <header className="topbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+      <header className={`upper-bar ${mobileOpen ? 'menu-open' : ''}`}>
+        <div className="upper-bar-inner">
+          <div className="upper-left">
             <button
               type="button"
               className="btn mobile-menu-btn"
@@ -253,23 +256,91 @@ export function App() {
             >
               <Menu size={18} />
             </button>
-            <h1 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 700 }}>
-              {navItems.find((n) => n.id === tab)?.label}
-            </h1>
+            <button
+              type="button"
+              className="brand-btn"
+              onClick={() => switchTab('briefing')}
+            >
+              <span className="brand-mark">
+                <Briefcase size={18} />
+              </span>
+              <span>
+                <strong className="brand-name">CareerOS AI</strong>
+                <span className="brand-tag">Career Hub</span>
+              </span>
+            </button>
+            <span className="mobile-active-tab">{activeNav.label}</span>
           </div>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+
+          <nav className={`primary-nav ${mobileOpen ? 'open' : ''}`} aria-label="Primary navigation">
+            <div className="drawer-header">
+              <div>
+                <div className="brand-name" style={{ color: '#fff' }}>Menu</div>
+                <div className="brand-sub">India Career Hub</div>
+              </div>
+              <button
+                type="button"
+                className="btn"
+                aria-label="Close navigation"
+                onClick={() => setMobileOpen(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="nav-list">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    aria-current={tab === item.id ? 'page' : undefined}
+                    type="button"
+                    className={`nav-btn ${tab === item.id ? 'active' : ''}`}
+                    onClick={() => switchTab(item.id)}
+                  >
+                    <span className="nav-btn-label">
+                      <Icon size={16} />
+                      <span>{item.label}</span>
+                    </span>
+                    {item.count !== undefined && <span className="nav-count">{item.count}</span>}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="drawer-footer">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 600 }}>
+                <Shield size={15} /> Practice Mode: {status?.dry_run_default ? 'ON' : 'OFF'}
+              </div>
+              <div>Never auto-applies without your approval.</div>
+              <div>
+                Live jobs: {status?.counts?.jobs_live ?? 0} · Sample: {status?.counts?.jobs_demo ?? 0}
+              </div>
+            </div>
+          </nav>
+
+          <div className="header-status">
             {profile?.source_mode === 'sample_fixture' ? (
               <span className="badge badge-demo">Sample 6M Fixture</span>
             ) : (
-              <span className="badge badge-live">
-                {profile?.confirmed_by_user_at ? 'Confirmed profile' : 'Profile incomplete'}
+              <span className={`badge ${profile?.confirmed_by_user_at ? 'badge-live' : 'badge-warn'}`}>
+                {profile?.confirmed_by_user_at ? 'Profile Ready' : 'Setup Needed'}
               </span>
             )}
-            <span className="badge badge-neutral">India · IST</span>
+            <span className="badge badge-neutral hide-xs" title="Practice mode prevents external auto-submitting">
+              <Shield size={12} /> {status?.dry_run_default ? 'Safe Mode ON' : 'IST'}
+            </span>
           </div>
-        </header>
+        </div>
+      </header>
 
+      <div className="main-area" inert={mobileOpen}>
         <main id="workspace" className="content" tabIndex={-1}>
+          <div className="page-intro-bar">
+            <div>
+              <h1 className="page-title">{activeNav.heading}</h1>
+              <p className="page-subtitle">{activeNav.subtitle}</p>
+            </div>
+          </div>
           {loading && !profile && (
             <div className="loading" role="status">
               Loading your workspace…
@@ -360,6 +431,7 @@ export function App() {
               }}
               onRefresh={loadAll}
               onShortlisted={loadAll}
+              shortlistedJobIds={applications.map((a) => a.job_canonical_id)}
             />
           )}
 
@@ -391,6 +463,40 @@ export function App() {
           )}
         </main>
       </div>
+      <nav className="mobile-bottom-nav" aria-label="Quick mobile navigation" inert={mobileOpen}>
+        {(
+          [
+            { id: 'briefing', label: 'Today', icon: Sparkles },
+            { id: 'feed', label: 'Jobs', icon: Compass },
+            { id: 'applications', label: 'Apps', icon: FileCheck2 },
+            { id: 'comms', label: 'Inbox', icon: MessageSquareMore },
+          ] as const
+        ).map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className={`bottom-nav-btn ${active ? 'active' : ''}`}
+              aria-current={active ? 'page' : undefined}
+              onClick={() => switchTab(item.id)}
+            >
+              <Icon size={18} />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          className={`bottom-nav-btn ${['discovery', 'profile', 'settings'].includes(tab) ? 'active' : ''}`}
+          aria-expanded={mobileOpen}
+          onClick={() => setMobileOpen(true)}
+        >
+          <Menu size={18} />
+          <span>More</span>
+        </button>
+      </nav>
     </div>
   );
 }

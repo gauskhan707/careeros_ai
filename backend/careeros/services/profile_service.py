@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -43,6 +44,45 @@ from careeros.services.audit_service import log_audit_event
 from careeros.services.resume_parser import extract_text_from_resume, parse_resume_facts
 
 
+def _geo_overrides_path(profile_id: int) -> Path:
+    return get_settings().data_dir / f".geo_overrides_p{profile_id}.json"
+
+
+def get_geo_overrides(profile_id: int) -> dict[str, Any]:
+    """Load per-profile custom city pause and alias settings from data_dir without altering DB schema."""
+    path = _geo_overrides_path(profile_id)
+    if path.is_file():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raw = {}
+        if isinstance(raw, dict):
+            paused = [str(x) for x in raw.get("paused_search_cities", []) if isinstance(x, str)]
+            aliases = {
+                str(k): [str(v) for v in vals if isinstance(v, str)]
+                for k, vals in (raw.get("city_aliases") or {}).items()
+                if isinstance(vals, list)
+            }
+            return {"paused_search_cities": paused, "city_aliases": aliases}
+    return {"paused_search_cities": [], "city_aliases": {}}
+
+
+def save_geo_overrides(
+    profile_id: int,
+    *,
+    paused_search_cities: list[str],
+    city_aliases: dict[str, list[str]],
+) -> None:
+    """Persist per-profile paused search cities and city aliases inside local data_dir."""
+    settings = get_settings()
+    settings.ensure_directories()
+    payload = {
+        "paused_search_cities": list(dict.fromkeys(paused_search_cities)),
+        "city_aliases": {k: list(dict.fromkeys(v)) for k, v in city_aliases.items() if v},
+    }
+    _geo_overrides_path(profile_id).write_text(json.dumps(payload), encoding="utf-8")
+
+
 def _serialize_profile(db: Session, profile: Profile) -> ProfileOut:
     pref = profile.preferences
     if pref is None:
@@ -50,6 +90,7 @@ def _serialize_profile(db: Session, profile: Profile) -> ProfileOut:
         db.add(pref)
         db.commit()
         db.refresh(pref)
+    geo_ovr = get_geo_overrides(profile.id)
 
     evidences = (
         db.query(SkillEvidence)
@@ -102,6 +143,8 @@ def _serialize_profile(db: Session, profile: Profile) -> ProfileOut:
             "work_modes": pref.work_modes_json,
             "geo_priority_tiers": pref.geo_priority_tiers_json,
             "search_cities": pref.search_cities_json,
+            "paused_search_cities": geo_ovr["paused_search_cities"],
+            "city_aliases": geo_ovr["city_aliases"],
             "mumbai_radius_km": pref.mumbai_radius_km,
             "salary_min": pref.salary_min,
             "salary_max": pref.salary_max,
@@ -217,6 +260,22 @@ def _apply_preference_update(pref: Preference, upd: PreferenceUpdateIn) -> None:
         pref.geo_priority_tiers_json = [g.model_dump() for g in upd.geo_priority_tiers]
     if upd.search_cities is not None:
         pref.search_cities_json = upd.search_cities
+    if upd.paused_search_cities is not None or upd.city_aliases is not None or upd.search_cities is not None:
+        current_ovr = get_geo_overrides(pref.profile_id)
+        paused = (
+            list(upd.paused_search_cities)
+            if upd.paused_search_cities is not None
+            else current_ovr["paused_search_cities"]
+        )
+        if upd.search_cities is not None:
+            active_set = set(pref.search_cities_json or [])
+            paused = [c for c in paused if c in active_set]
+        aliases = (
+            dict(upd.city_aliases)
+            if upd.city_aliases is not None
+            else current_ovr["city_aliases"]
+        )
+        save_geo_overrides(pref.profile_id, paused_search_cities=paused, city_aliases=aliases)
     if upd.mumbai_radius_km is not None:
         pref.mumbai_radius_km = upd.mumbai_radius_km
     if "salary_min" in upd.model_fields_set:
@@ -955,6 +1014,7 @@ def delete_profile_completely(db: Session, *, delete_demo_jobs: bool = False) ->
         synchronize_session=False
     )
     db.delete(profile)
+    _geo_overrides_path(profile_id).unlink(missing_ok=True)
     if delete_demo_jobs:
         db.query(JobCanonical).filter(JobCanonical.is_demo.is_(True)).delete()
     db.commit()
