@@ -38,6 +38,7 @@ def list_jobs(
     verified_only: bool = False,
     target_only: bool = False,
     include_closed: bool = False,
+    queue: str = Query(default="all", pattern="^(all|india|remote_worldwide|international|leads)$"),
     sort_by: str = Query(default="geo_priority"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
@@ -57,21 +58,60 @@ def list_jobs(
     )
     if not include_closed:
         query = query.filter(JobCanonical.verification_status.notin_(["expired", "withdrawn"]))
-    if target_only and profile.preferences.target_roles_json:
-        from sqlalchemy import or_
+    if target_only and profile.preferences:
+        from sqlalchemy import not_, or_
         from careeros.agents.discovery.normalizer import target_families
 
-        roles = profile.preferences.target_roles_json
-        query = query.filter(
-            or_(
-                JobCanonical.normalized_role_family.in_(target_families(roles)),
-                *(
-                    JobCanonical.canonical_title.icontains(role.strip(), autoescape=True)
-                    for role in roles
-                    if role.strip()
-                ),
-            )
+        roles = list(profile.preferences.target_roles_json or []) + list(
+            profile.preferences.related_roles_json or []
         )
+        active_low = " ".join(r.lower() for r in roles)
+        allowed_types = {t.lower() for t in (profile.preferences.employment_types_json or [])}
+        if roles:
+            query = query.filter(
+                or_(
+                    JobCanonical.normalized_role_family.in_(target_families(roles)),
+                    *(
+                        JobCanonical.canonical_title.icontains(role.strip(), autoescape=True)
+                        for role in roles
+                        if role.strip()
+                    ),
+                )
+            )
+        if allowed_types:
+            query = query.filter(
+                (JobCanonical.employment_type == "unknown")
+                | (JobCanonical.employment_type.in_(allowed_types))
+            )
+        for kw in profile.preferences.excluded_title_keywords_json or []:
+            k = kw.strip().lower()
+            if not k or k in active_low:
+                continue
+            if k in {"intern", "internship"} and "internship" in allowed_types:
+                continue
+            if k in {"contract", "freelance", "part-time"} and k.replace("-", "_") in allowed_types:
+                continue
+            if len(k) <= 4:
+                query = query.filter(
+                    not_(
+                        JobCanonical.canonical_title.ilike(f"{k} %")
+                        | JobCanonical.canonical_title.ilike(f"% {k} %")
+                        | JobCanonical.canonical_title.ilike(f"% {k}")
+                        | JobCanonical.canonical_title.ilike(f"%({k})%")
+                        | JobCanonical.canonical_title.ilike(f"{k}/%")
+                        | JobCanonical.canonical_title.ilike(f"%/{k}%")
+                    )
+                )
+            else:
+                query = query.filter(not_(JobCanonical.canonical_title.icontains(k, autoescape=True)))
+    if queue == "india":
+        query = query.filter(JobCanonical.geo_tier.in_([1, 3, 4, 5, 6, 7, 8]), JobCanonical.is_lead.is_(False))
+    elif queue == "remote_worldwide":
+        query = query.filter(JobCanonical.work_mode == "remote", JobCanonical.geo_tier.in_([1, 2]))
+    elif queue == "international":
+        query = query.filter(JobCanonical.geo_tier == 9)
+    elif queue == "leads":
+        query = query.filter(JobCanonical.is_lead.is_(True))
     if eligibility:
         query = query.filter(EligibilityAssessment.status == eligibility)
     if employment_type:
@@ -158,6 +198,9 @@ def list_jobs(
                 "last_seen_at": job.last_seen_at,
                 "verified_at": job.verified_at,
                 "is_demo": job.is_demo,
+                "is_lead": job.is_lead,
+                "retention_mode": job.retention_mode,
+                "legal_eligibility": job.legal_eligibility_json,
                 "sources": [
                     {
                         "source_name": source_names.get(ev.source_id, "Unknown"),
@@ -189,6 +232,9 @@ def list_jobs(
                         "location_score": match.location_score,
                         "portfolio_score": match.portfolio_score,
                         "alignment_score": match.alignment_score,
+                        "freshness_employer_score": match.freshness_employer_score,
+                        "strongest_evidence": match.strongest_evidence,
+                        "biggest_blocker": match.biggest_blocker,
                         "matched_skills": match.matched_skills_json,
                         "skill_gaps": match.skill_gaps_json,
                         "evidence_citations": match.evidence_citations_json,

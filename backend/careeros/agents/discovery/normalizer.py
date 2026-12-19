@@ -219,6 +219,14 @@ _TECH_SKILLS = [
     "mlops",
     "data analysis",
     "etl",
+    "rust",
+    "cuda",
+    "c++",
+    "golang",
+    "spacy",
+    "opencv",
+    "vllm",
+    "bert",
 ]
 
 _ROLE_FAMILY_RULES: list[tuple[str, tuple[str, ...]]] = [
@@ -234,7 +242,9 @@ _ROLE_FAMILY_RULES: list[tuple[str, tuple[str, ...]]] = [
             "mlops",
             "deep learning",
             "computer vision",
-            "nlp engineer",
+            "nlp",
+            "applied ml",
+            "python ml",
         ),
     ),
     ("ai_engineer", ("ai engineer", "applied ai", "artificial intelligence", "ai developer")),
@@ -242,7 +252,7 @@ _ROLE_FAMILY_RULES: list[tuple[str, tuple[str, ...]]] = [
         "data_scientist",
         ("data scientist", "data science", "applied scientist", "decision scientist"),
     ),
-    ("data_analyst", ("data analyst", "analytics engineer", "business analyst", "bi analyst")),
+    ("data_analyst", ("data analyst", "analytics engineer", "business analyst", "bi analyst", "mis analyst", "reporting analyst")),
 ]
 
 _EXP_RANGE_RE = re.compile(
@@ -289,6 +299,8 @@ class RawJobCandidate:
     expires_at: datetime | None = None
     is_closed: bool = False
     is_direct_ats: bool = False
+    is_lead: bool = False
+    retention_mode: str = "full"
     attribution_text: str = ""
     raw_payload: dict[str, Any] = field(default_factory=dict)
 
@@ -330,6 +342,9 @@ class NormalizedJob:
     posted_at: datetime | None
     expires_at: datetime | None
     dedup_fingerprint: str
+    is_lead: bool = False
+    retention_mode: str = "full"
+    legal_eligibility: dict[str, Any] = field(default_factory=dict)
 
 
 def canonicalize_url(url: str) -> str:
@@ -339,12 +354,12 @@ def canonicalize_url(url: str) -> str:
     parsed = urlparse(url.strip())
     if parsed.scheme.lower() not in {"http", "https"}:
         return url.strip()
-    drop_prefixes = ("utm_", "gh_src", "lever-source", "src", "ref", "fbclid", "gclid")
-    kept = [
+    drop_prefixes = ("utm_", "gh_src", "lever-source", "src", "ref", "fbclid", "gclid", "mc_cid", "mc_eid")
+    kept = sorted(
         (k, v)
         for k, v in parse_qsl(parsed.query, keep_blank_values=False)
         if not any(k.lower().startswith(p) for p in drop_prefixes)
-    ]
+    )
     clean_path = parsed.path.rstrip("/") or "/"
     return urlunparse(
         (parsed.scheme.lower(), parsed.netloc.lower(), clean_path, "", urlencode(kept), "")
@@ -371,12 +386,108 @@ def target_families(roles: list[str]) -> set[str]:
     return {classify_role_family(role) for role in roles} - {"other"}
 
 
-def is_target_role(title: str, family: str, roles: list[str]) -> bool:
-    return (
-        not roles
-        or family in target_families(roles)
-        or any(role.strip().lower() in title.lower() for role in roles if role.strip())
-    )
+def is_target_role(
+    title: str,
+    family: str,
+    roles: list[str],
+    *,
+    related_roles: list[str] | None = None,
+    description: str = "",
+    skills: list[str] | None = None,
+) -> bool:
+    """Match configured core + related roles across titles and ML duties/skills."""
+    active_roles = [r.strip() for r in (roles or []) + (related_roles or []) if r and r.strip()]
+    if not active_roles:
+        return True
+    families = target_families(active_roles)
+    if family in families:
+        return True
+    title_low = title.lower()
+    if any(role.lower() in title_low for role in active_roles):
+        return True
+    # Match duties & skills for Python+ML / NLP / CV / Applied ML roles even when title is generic
+    if description or skills:
+        duty_blob = f"{title_low} {' '.join(skills or []).lower()} {description[:1200].lower()}"
+        ml_signals = (
+            "machine learning",
+            "deep learning",
+            "scikit-learn",
+            "pytorch",
+            "tensorflow",
+            "rag",
+            "llm",
+            "nlp",
+            "computer vision",
+            "mlops",
+        )
+        if family in {"ml_engineer", "data_scientist", "ai_engineer", "genai_engineer"}:
+            return True
+        if "python ml" in " ".join(r.lower() for r in active_roles) and (
+            "python" in duty_blob and any(sig in duty_blob for sig in ml_signals)
+        ):
+            return True
+        if any(
+            kw in duty_blob
+            for kw in ("data science", "machine learning model", "train model", "ml pipeline")
+        ) and not re.search(r"\b(?:sales|hr|recruiter|video|marketing)\b", title_low):
+            return True
+    return False
+
+
+def matches_preset_filters(
+    *,
+    title: str,
+    family: str,
+    employment_type: str,
+    target_roles: list[str],
+    related_roles: list[str] | None = None,
+    allowed_employment_types: list[str] | None = None,
+    excluded_keywords: list[str] | None = None,
+    description: str = "",
+    skills: list[str] | None = None,
+) -> tuple[bool, str]:
+    """Single shared filter used consistently across retrieval, matching, feed, and briefings."""
+    active_roles = [r.strip() for r in (target_roles or []) + (related_roles or []) if r and r.strip()]
+    active_low = " ".join(r.lower() for r in active_roles)
+    title_low = (title or "").lower()
+    allowed_types = {t.lower() for t in (allowed_employment_types or [])}
+
+    for kw in excluded_keywords or []:
+        k = kw.strip().lower()
+        if not k:
+            continue
+        # Respect explicit user opt-ins (e.g., if user explicitly adds Data Analyst or Senior or internship)
+        if k in active_low:
+            continue
+        if k in {"intern", "internship"} and "internship" in allowed_types:
+            continue
+        if k in {"contract", "freelance", "part-time"} and k.replace("-", "_") in allowed_types:
+            continue
+        if k in {"senior", "sr", "lead", "staff", "principal", "director"} and re.search(
+            r"\b(?:junior|entry[- ]level|associate|fresher|intern)\b", title_low
+        ):
+            continue
+        if re.search(r"(?<!\w)" + re.escape(k) + r"(?!\w)", title_low):
+            return False, f"Title excluded by user keyword '{kw}'"
+
+    if (
+        allowed_types
+        and employment_type != "unknown"
+        and employment_type.lower() not in allowed_types
+    ):
+        return False, f"Employment type '{employment_type}' excluded"
+
+    if not is_target_role(
+        title,
+        family,
+        target_roles,
+        related_roles=related_roles,
+        description=description,
+        skills=skills,
+    ):
+        return False, "Role outside target/related DS & ML selection"
+
+    return True, "matches"
 
 
 def classify_geo_and_remote(
@@ -604,36 +715,248 @@ def extract_experience_bounds(
     return None, None, False
 
 
-def extract_job_skills(text: str, hint_skills: list[str] | None = None) -> list[str]:
-    found: list[str] = []
-    seen: set[str] = set()
+def extract_job_skills_split(
+    text: str, hint_skills: list[str] | None = None
+) -> tuple[list[str], list[str], list[str]]:
+    """Return (required_skills, preferred_skills, strictly_mandatory_skills)."""
+    mandatory: list[str] = []
+    preferred: list[str] = []
+    neutral: list[str] = []
+    seen_all: set[str] = set()
+
     for s in hint_skills or []:
         cleaned = s.strip()
-        if cleaned and cleaned.lower() not in seen:
-            seen.add(cleaned.lower())
-            found.append(cleaned)
-    low = text.lower()
-    for skill in _TECH_SKILLS:
-        pat = r"(?<!\w)" + re.escape(skill) + r"(?!\w)"
-        if re.search(pat, low) and skill.lower() not in seen:
-            seen.add(skill.lower())
-            found.append(skill.upper() if len(skill) <= 3 else skill.title())
-    return found
+        if cleaned and cleaned.lower() not in seen_all:
+            seen_all.add(cleaned.lower())
+            neutral.append(cleaned)
+
+    def _find_in_clause(clause: str) -> list[str]:
+        low_c = clause.lower()
+        hits: list[str] = []
+        for skill in _TECH_SKILLS:
+            pat = r"(?<!\w)" + re.escape(skill) + r"(?!\w)"
+            if re.search(pat, low_c):
+                hits.append(skill.upper() if len(skill) <= 3 else skill.title())
+        return hits
+
+    for clause in re.split(r"[;\n]|\.\s+", text or ""):
+        low_c = clause.lower()
+        if not low_c.strip():
+            continue
+        pref_flag = bool(
+            re.search(
+                r"\b(?:preferred|nice[- ]to[- ]have|good[- ]to[- ]have|bonus|a\s+plus|optional|advantageous)\b",
+                low_c,
+            )
+        )
+        mand_flag = bool(
+            re.search(
+                r"\b(?:must\s+have|required|mandatory|non[- ]negotiable|essential)\b",
+                low_c,
+            )
+        )
+        for sk in _find_in_clause(clause):
+            if mand_flag and not pref_flag:
+                if sk.lower() not in {x.lower() for x in mandatory}:
+                    mandatory.append(sk)
+            elif pref_flag and not mand_flag:
+                if sk.lower() not in {x.lower() for x in preferred}:
+                    preferred.append(sk)
+            else:
+                if sk.lower() not in {x.lower() for x in neutral}:
+                    neutral.append(sk)
+
+    req_list: list[str] = []
+    seen_req: set[str] = set()
+    for sk in mandatory + neutral:
+        if sk.lower() not in seen_req:
+            seen_req.add(sk.lower())
+            req_list.append(sk)
+
+    # Do not demote skills already proved mandatory or generally required to preferred-only
+    pref_only = [sk for sk in preferred if sk.lower() not in seen_req]
+    return req_list, pref_only, mandatory
+
+
+def extract_job_skills(text: str, hint_skills: list[str] | None = None) -> list[str]:
+    req_list, _, _ = extract_job_skills_split(text, hint_skills)
+    return req_list
+
+
+def classify_employment_type_detailed(title: str, hint: str, text: str) -> tuple[str, str]:
+    """Return (employment_type, conflict_note) honoring description full-time when hint is blank."""
+    title_low = (title or "").lower()
+    hint_low = (hint or "").lower().strip()
+    desc_low = (text or "")[:2000].lower()
+
+    has_grad_perm = bool(
+        re.search(r"\b(?:graduate\s+(?:engineer|data\s+scientist|ml\s+engineer|role)|permanent)\b", title_low + " " + desc_low)
+    )
+    has_unpaid_or_intern = bool(
+        re.search(r"\b(?:intern(?:ship)?|unpaid\s+training|stipend|training[- ]to[- ]hire)\b", title_low + " " + hint_low)
+    ) or (not has_grad_perm and bool(re.search(r"\b(?:internship|summer intern|unpaid training)\b", desc_low[:600])))
+    has_contract = bool(
+        re.search(r"\b(?:contract(?:or)?|contract[- ]only|contract[- ]to[- ]hire|6[- ]month contract)\b", title_low + " " + hint_low + " " + desc_low[:800])
+    )
+    has_freelance = "freelance" in (title_low + " " + hint_low + " " + desc_low[:600])
+    has_part_time = bool(re.search(r"\bpart[- ]time\b", title_low + " " + hint_low + " " + desc_low[:600]))
+    has_full_time = bool(
+        re.search(r"\b(?:full[- ]time|full_time|permanent(?:\s+role|\s+position|\s+employment)?)\b", f"{title_low} {hint_low} {desc_low}")
+    )
+
+    signals = []
+    if has_unpaid_or_intern:
+        signals.append("internship")
+    if has_contract:
+        signals.append("contract")
+    if has_freelance:
+        signals.append("freelance")
+    if has_part_time:
+        signals.append("part_time")
+    if has_full_time:
+        signals.append("full_time")
+
+    if len(set(signals)) > 1:
+        # Conflicting metadata/text must never blindly pass full-time or be guessed
+        if has_unpaid_or_intern:
+            return "internship", f"Conflicting employment signals ({', '.join(signals)}); internship/training marker present."
+        if has_contract:
+            return "contract", f"Conflicting employment signals ({', '.join(signals)}); contract marker present."
+        return "unknown", f"Conflicting employment signals ({', '.join(signals)}); verify with employer."
+
+    if has_unpaid_or_intern:
+        return "internship", ""
+    if has_freelance:
+        return "freelance", ""
+    if has_contract:
+        return "contract", ""
+    if has_part_time:
+        return "part_time", ""
+    if has_full_time or hint_low in {"full_time", "full-time", "full time", "permanent"}:
+        return "full_time", ""
+    return "unknown", ""
 
 
 def classify_employment_type(title: str, hint: str, text: str) -> str:
-    combined = f"{title} {hint}".lower()
-    if re.search(r"\bintern(?:ship)?\b", combined):
-        return "internship"
-    if "contract" in combined or "contractor" in combined:
-        return "contract"
-    if "freelance" in combined:
-        return "freelance"
-    if any(k in combined for k in ("full-time", "full time", "permanent", "full_time")):
-        return "full_time"
-    if "internship" in text[:400].lower():
-        return "internship"
-    return "unknown"
+    emp_type, _ = classify_employment_type_detailed(title, hint, text)
+    return emp_type
+
+
+_VISA_NEG_RE = re.compile(
+    r"(?:\b(?:do\s+not|does\s+not|don't|doesn't|cannot|can't|unable\s+to|will\s+not|won't|not\s+able\s+to|never|without|no)\b[^.;\n]{0,45}\b(?:visa\s+sponsorship|sponsorship|sponsor\b)|"
+    r"\b(?:visa\s+sponsorship|sponsorship)\b[^.;\n]{0,30}\b(?:not\s+available|not\s+provided|not\s+offered|unavailable)\b|"
+    r"\bmust\s+already\s+(?:be\s+)?(?:authorized|hold\s+(?:valid\s+)?work\s+authorization)|"
+    r"\bcitizens?\s+only\b|\bus\s+citizens?\s+required\b)",
+    re.I,
+)
+_VISA_POS_RE = re.compile(
+    r"\b(?:visa\s+sponsorship\s+(?:provided|offered|available|supported)|will\s+sponsor|offer\s+(?:work\s+)?visa\s+sponsorship|sponsors?\s+(?:work\s+)?visas?)\b",
+    re.I,
+)
+_VISA_COND_RE = re.compile(
+    r"\b(?:conditional|case[- ]by[- ]case|may\s+sponsor|select\s+(?:candidates|roles))\b[^.;\n]{0,45}\b(?:visa|sponsor)\b",
+    re.I,
+)
+_RELOC_POS_RE = re.compile(
+    r"\b(?:relocation\s+(?:package|assistance|support|provided|offered)|relocate)\b",
+    re.I,
+)
+_RELOC_NEG_RE = re.compile(
+    r"\bno\s+relocation\b|\brelocation\s+(?:not\s+available|not\s+offered|not\s+provided)\b",
+    re.I,
+)
+
+
+def analyze_legal_and_visa_axes(
+    *,
+    geo_tier: int,
+    work_mode: str,
+    remote_scope: str,
+    restrictions_text: str,
+    description_text: str,
+    location_raw: str,
+) -> dict[str, Any]:
+    """Build structured M02 eligibility axes separated from geographic location."""
+    text = f"{location_raw}\n{description_text}"
+    india_axis = {"status": "unknown", "evidence": restrictions_text or location_raw}
+    if remote_scope in {"india_remote", "global_remote_india_eligible"} or (
+        3 <= geo_tier <= 8
+    ):
+        india_axis = {
+            "status": "confirmed",
+            "evidence": restrictions_text or f"India geo tier {geo_tier} ({location_raw})",
+        }
+    elif remote_scope == "country_restricted":
+        india_axis = {
+            "status": "ruled_out",
+            "evidence": restrictions_text or location_raw,
+        }
+
+    payroll = {"status": "unknown", "evidence": ""}
+    if "eor" in text.lower() or "employer of record" in text.lower() or (3 <= geo_tier <= 8):
+        payroll = {"status": "confirmed", "evidence": "Local payroll / EOR signal"}
+    elif remote_scope == "country_restricted":
+        payroll = {"status": "ruled_out", "evidence": restrictions_text or location_raw}
+
+    residency = {"status": "unknown", "evidence": ""}
+    if remote_scope == "country_restricted":
+        residency = {"status": "ruled_out", "evidence": restrictions_text or location_raw}
+    elif 3 <= geo_tier <= 8 or remote_scope in {"india_remote", "global_remote_india_eligible"}:
+        residency = {"status": "confirmed", "evidence": "India residency compatible"}
+
+    tz = {"status": "unknown", "evidence": ""}
+    if remote_scope == "timezone_restricted":
+        tz = {"status": "conflicting", "evidence": restrictions_text}
+    elif remote_scope == "india_remote" or "ist" in text.lower():
+        tz = {"status": "confirmed", "evidence": "IST / India time compatible"}
+
+    reloc = {"status": "unknown", "evidence": ""}
+    if _RELOC_NEG_RE.search(text):
+        reloc = {"status": "ruled_out", "evidence": _RELOC_NEG_RE.search(text).group()}  # type: ignore[union-attr]
+    elif _RELOC_POS_RE.search(text):
+        reloc = {"status": "confirmed", "evidence": _RELOC_POS_RE.search(text).group()}  # type: ignore[union-attr]
+
+    # Parse clause-by-clause so negation NEVER ALSO matches a positive pattern inside the same clause
+    has_neg = None
+    has_pos = None
+    has_cond = None
+    for clause in re.split(r"[.;\n]+", text):
+        c = clause.strip()
+        if not c:
+            continue
+        if _VISA_NEG_RE.search(c):
+            has_neg = has_neg or _VISA_NEG_RE.search(c)
+        elif _VISA_COND_RE.search(c):
+            has_cond = has_cond or _VISA_COND_RE.search(c)
+        elif _VISA_POS_RE.search(c):
+            has_pos = has_pos or _VISA_POS_RE.search(c)
+    if has_neg and (has_pos or has_cond):
+        visa = {
+            "status": "conflicting",
+            "evidence": f"Conflicting visa clauses: '{has_neg.group()}' vs '{(has_pos or has_cond).group()}'",  # type: ignore[union-attr]
+        }
+    elif has_neg:
+        visa = {"status": "ruled_out", "evidence": has_neg.group()}
+    elif has_cond:
+        visa = {"status": "unknown", "evidence": f"Conditional visa policy: {has_cond.group()}"}
+    elif has_pos:
+        visa = {"status": "confirmed", "evidence": has_pos.group()}
+    else:
+        visa = {
+            "status": "unknown",
+            "evidence": "Relocation mentioned without explicit visa sponsorship"
+            if reloc["status"] == "confirmed"
+            else "Visa sponsorship policy not stated",
+        }
+
+    return {
+        "india_eligible": india_axis,
+        "payroll": payroll,
+        "residency": residency,
+        "timezone": tz,
+        "relocation": reloc,
+        "visa_sponsorship": visa,
+    }
 
 
 def compute_dedup_fingerprint(
@@ -683,13 +1006,17 @@ def normalize_candidate(cand: RawJobCandidate) -> NormalizedJob:
     exp_min, exp_max, exp_strict = extract_experience_bounds(
         f"{cand.title}\n{sanitized.clean_text}", title=cand.title
     )
-    skills = extract_job_skills(f"{cand.title}\n{sanitized.clean_text}", cand.skills_hint)
-    emp_type = classify_employment_type(cand.title, cand.employment_type_hint, sanitized.clean_text)
+    skills, pref_skills, mandatory_skills = extract_job_skills_split(
+        f"{cand.title}\n{sanitized.clean_text}", cand.skills_hint
+    )
+    emp_type, emp_type_conflict = classify_employment_type_detailed(
+        cand.title, cand.employment_type_hint, sanitized.clean_text
+    )
 
     canon_url = canonicalize_url(cand.source_url)
     apply_url = canonicalize_url(cand.apply_url or cand.source_url)
 
-    # Verification status honesty: never mark expired/closed as open; never blindly upgrade aggregators
+    # Verification status honesty: never mark expired/closed/leads as verified_open
     now_utc = datetime.now(timezone.utc)
     if cand.is_closed or (
         cand.expires_at and cand.expires_at.replace(tzinfo=timezone.utc) < now_utc
@@ -706,12 +1033,24 @@ def normalize_candidate(cand: RawJobCandidate) -> NormalizedJob:
         ver_status = "expired"
     elif "job withdrawn" in sanitized.clean_text.lower():
         ver_status = "withdrawn"
-    elif cand.source_key == "hn_hiring":
+    elif cand.is_lead or cand.source_key in {"hn_hiring", "india_shortlist"}:
         ver_status = "unknown"
     elif cand.is_direct_ats:
         ver_status = "verified_open"
     else:
         ver_status = "probably_open"
+
+    legal_axes = analyze_legal_and_visa_axes(
+        geo_tier=geo_tier,
+        work_mode=work_mode,
+        remote_scope=remote_scope,
+        restrictions_text=restrictions_text,
+        description_text=sanitized.clean_text,
+        location_raw=cand.location_raw,
+    )
+    legal_axes["mandatory_skills"] = mandatory_skills
+    if emp_type_conflict:
+        legal_axes["employment_type_conflict"] = emp_type_conflict
 
     req_degree = ""
     degree_strict = False
@@ -763,7 +1102,7 @@ def normalize_candidate(cand: RawJobCandidate) -> NormalizedJob:
         salary_period=cand.salary_period[:24],
         salary_known=salary_known,
         required_skills=skills,
-        preferred_skills=[],
+        preferred_skills=pref_skills,
         required_degree=req_degree[:160],
         degree_strict=degree_strict,
         description_text=cand.description_html_or_text[:45000],
@@ -773,4 +1112,7 @@ def normalize_candidate(cand: RawJobCandidate) -> NormalizedJob:
         posted_at=cand.posted_at,
         expires_at=cand.expires_at,
         dedup_fingerprint=fp,
+        is_lead=bool(cand.is_lead or cand.source_key in {"hn_hiring", "india_shortlist"}),
+        retention_mode=cand.retention_mode,
+        legal_eligibility=legal_axes,
     )

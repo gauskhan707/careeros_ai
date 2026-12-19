@@ -1,31 +1,55 @@
-import React, { useState } from 'react';
-import { Globe, Play, PlusCircle, AlertTriangle } from 'lucide-react';
-import { api } from '../api';
+import React, { useState } from "react";
+import { Globe, Play, PlusCircle, AlertTriangle } from "lucide-react";
+import { api } from "../api";
+import { IndiaJobShortlist } from "./IndiaJobShortlist";
 
 interface Props {
   sources: Array<Record<string, unknown>>;
   onDiscoveryCompleted: () => Promise<void>;
 }
 
-export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryCompleted }) => {
+export const DiscoverySources: React.FC<Props> = ({
+  sources,
+  onDiscoveryCompleted,
+}) => {
   const [running, setRunning] = useState(false);
+  const [workflowScope, setWorkflowScope] = useState<
+    "all" | "india" | "remote_worldwide" | "international"
+  >("all");
   const [lastRun, setLastRun] = useState<Record<string, unknown> | null>(null);
-  const [inspectUrl, setInspectUrl] = useState('');
-  const [inspectTitle, setInspectTitle] = useState('');
-  const [inspectLoc, setInspectLoc] = useState('');
-  const [inspectJd, setInspectJd] = useState('');
-  const [inspectMsg, setInspectMsg] = useState('');
-  const [error, setError] = useState('');
+  const [budgets, setBudgets] = useState<Record<string, unknown> | null>(null);
+  const [recentRuns, setRecentRuns] = useState<Array<Record<string, unknown>>>([]);
+  const [inspectUrl, setInspectUrl] = useState("");
+  const [inspectEmployer, setInspectEmployer] = useState("");
+  const [inspectTitle, setInspectTitle] = useState("");
+  const [inspectLoc, setInspectLoc] = useState("");
+  const [inspectJd, setInspectJd] = useState("");
+  const [inspectMsg, setInspectMsg] = useState("");
+  const [error, setError] = useState("");
+
+  React.useEffect(() => {
+    void api
+      .getDiscoveryBudgets()
+      .then(setBudgets)
+      .catch(() => {});
+    void api
+      .listDiscoveryRuns()
+      .then(setRecentRuns)
+      .catch(() => {});
+  }, [sources.length, lastRun]);
 
   const handleRunLive = async () => {
     setRunning(true);
-    setError('');
+    setError("");
     try {
-      const res = await api.runDiscovery(undefined, 10);
+      const res = await api.runDiscovery(undefined, 10, workflowScope);
       setLastRun(res);
+      if (res.status === "disabled") {
+        setInspectMsg(String(res.summary?.reason || "Selected workflow is currently disabled."));
+      }
       await onDiscoveryCompleted();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Discovery run failed');
+      setError(err instanceof Error ? err.message : "Discovery run failed");
     } finally {
       setRunning(false);
     }
@@ -33,12 +57,13 @@ export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryComplete
 
   const handleInspectUrl = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
-    setInspectMsg('');
+    setError("");
+    setInspectMsg("");
     try {
       const res = await api.inspectUrl({
         url: inspectUrl,
         title_override: inspectTitle,
+        employer_override: inspectEmployer,
         location_override: inspectLoc,
         manual_description: inspectJd,
       });
@@ -46,24 +71,31 @@ export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryComplete
         setInspectMsg(
           `Imported job #${String(res.job_id)} (${String(res.canonical_title)}) — status: ${String(res.verification_status)}`,
         );
-        setInspectUrl('');
-        setInspectTitle('');
-        setInspectLoc('');
-        setInspectJd('');
+        setInspectUrl("");
+        setInspectTitle("");
+        setInspectEmployer("");
+        setInspectLoc("");
+        setInspectJd("");
         await onDiscoveryCompleted();
       } else {
-        setError(String(res.error || 'Could not inspect URL; paste job description manually below.'));
+        setError(
+          String(
+            res.error ||
+              "Could not inspect URL; paste job description manually below.",
+          ),
+        );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'URL inspection failed');
+      setError(err instanceof Error ? err.message : "URL inspection failed");
     }
   };
 
   const summary = (lastRun?.summary as Record<string, unknown>) || null;
-  const failures = (summary?.partial_failures as Array<Record<string, string>>) || [];
+  const failures =
+    (summary?.partial_failures as Array<Record<string, string>>) || [];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
       {error && (
         <div className="banner banner-error" role="alert">
           <span>{error}</span>
@@ -79,26 +111,91 @@ export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryComplete
         <div className="card-header">
           <div>
             <h2 className="card-title">Live Job Discovery & Source Health</h2>
-            <p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: '0.86rem' }}>
-              Queries permitted free public APIs & direct company ATS boards. Partial failures are
-              surfaced visibly.
+            <p
+              style={{
+                margin: "4px 0 0",
+                color: "var(--text-muted)",
+                fontSize: "0.86rem",
+              }}
+            >
+              Queries permitted free public APIs & direct company ATS boards.
+              Partial failures and budget usage are surfaced visibly.
             </p>
           </div>
-          <button type="button" className="btn btn-primary" onClick={handleRunLive} disabled={running}>
-            <Play size={16} />
-            {running ? 'Running Live Discovery...' : 'Run Live Discovery Now'}
-          </button>
+          <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+            <label htmlFor="workflow-scope" className="field" style={{ minWidth: "180px" }}>
+              Workflow Scope
+              <select
+                id="workflow-scope"
+                value={workflowScope}
+                onChange={(e) =>
+                  setWorkflowScope(
+                    e.target.value as "all" | "india" | "remote_worldwide" | "international",
+                  )
+                }
+              >
+                <option value="all">India & Remote (Default)</option>
+                <option value="india">India Discovery Workflow</option>
+                <option value="remote_worldwide">Worldwide Remote Queue</option>
+                <option value="international">International Discovery (Disabled Default)</option>
+              </select>
+            </label>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleRunLive}
+              disabled={running}
+            >
+              <Play size={16} />
+              {running ? "Running Live Discovery..." : "Run Live Discovery Now"}
+            </button>
+          </div>
         </div>
+        {budgets && (
+          <div
+            style={{
+              marginBottom: "10px",
+              padding: "8px 12px",
+              background: "var(--surface-muted)",
+              borderRadius: "8px",
+              fontSize: "0.84rem",
+              display: "flex",
+              gap: "14px",
+              flexWrap: "wrap",
+            }}
+          >
+            <span>
+              <strong>Daily requests:</strong> {String(budgets.daily_requests_used ?? 0)} /{" "}
+              {String(budgets.daily_request_limit ?? 100)}
+            </span>
+            <span>
+              <strong>Monthly USD:</strong> ${String(budgets.monthly_usd_spent ?? 0)} / $
+              {String(budgets.monthly_usd_limit ?? 0)}
+            </span>
+            {Array.isArray(budgets.providers) &&
+              budgets.providers.map((p: Record<string, unknown>) => (
+                <span key={String(p.scope)}>
+                  <strong>{String(p.scope).replace("provider:", "")}:</strong>{" "}
+                  {String(p.used_calls ?? 0)}/{String(p.limit_calls ?? 0)}{" "}
+                  {String(p.currency ?? "")}
+                </span>
+              ))}
+          </div>
+        )}
 
         <button
           className="btn"
           onClick={async () => {
             try {
-              const run = (await api.listDiscoveryRuns()).find((r) => r.status === 'running');
+              const run = (await api.listDiscoveryRuns()).find(
+                (r) => r.status === "running",
+              );
               if (run) {
                 await api.cancelRun(Number(run.id));
-                setInspectMsg('Cancellation requested. The current provider may finish first.');
-              } else setInspectMsg('No running search found.');
+                setInspectMsg(
+                  "Cancellation requested. The current provider may finish first.",
+                );
+              } else setInspectMsg("No running search found.");
             } catch (e) {
               setError(String(e));
             }
@@ -109,13 +206,20 @@ export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryComplete
         {summary && (
           <div
             style={{
-              marginTop: '12px',
-              padding: '12px',
-              background: 'var(--surface-muted)',
-              borderRadius: '10px',
+              marginTop: "12px",
+              padding: "12px",
+              background: "var(--surface-muted)",
+              borderRadius: "10px",
             }}
           >
-            <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', fontSize: '0.9rem' }}>
+            <div
+              style={{
+                display: "flex",
+                gap: "16px",
+                flexWrap: "wrap",
+                fontSize: "0.9rem",
+              }}
+            >
               <span>
                 <strong>Run Status:</strong> {String(lastRun?.status)}
               </span>
@@ -123,38 +227,79 @@ export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryComplete
                 <strong>Fetched:</strong> {String(summary.total_fetched ?? 0)}
               </span>
               <span>
-                <strong>New Canonical:</strong> {String(summary.total_new_canonical ?? 0)}
+                <strong>New Canonical:</strong>{" "}
+                {String(summary.total_new_canonical ?? 0)}
               </span>
               <span>
-                <strong>Deduplicated:</strong> {String(summary.total_deduped ?? 0)}
+                <strong>Deduplicated:</strong>{" "}
+                {String(summary.total_deduped ?? 0)}
               </span>
             </div>
             {failures.length > 0 && (
               <div
                 style={{
-                  marginTop: '8px',
-                  color: 'var(--warn)',
-                  fontSize: '0.85rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
+                  marginTop: "8px",
+                  color: "var(--warn)",
+                  fontSize: "0.85rem",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "6px",
                 }}
               >
                 <AlertTriangle size={15} />
-                Partial coverage warnings: {failures.map((f) => `${f.source} (${f.reason})`).join('; ')}
+                Partial coverage warnings:{" "}
+                {failures.map((f) => `${f.source} (${f.reason})`).join("; ")}
               </div>
             )}
           </div>
         )}
       </section>
 
+      <IndiaJobShortlist onCompleted={onDiscoveryCompleted} />
+
+      {recentRuns.length > 0 && (
+        <section className="card" aria-label="Recent discovery runs and funnel">
+          <h3 className="card-title" style={{ marginBottom: "8px" }}>
+            Recent Discovery Runs ({recentRuns.length})
+          </h3>
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "0.84rem" }}>
+            {recentRuns.slice(0, 4).map((run) => (
+              <div
+                key={String(run.id)}
+                style={{
+                  padding: "8px 10px",
+                  background: "var(--surface-muted)",
+                  borderRadius: "8px",
+                }}
+              >
+                <strong>
+                  Run #{String(run.id)} · {String(run.workflow_scope || "all")}
+                </strong>{" "}
+                — status: {String(run.status)}
+                {Array.isArray(run.provider_runs) && run.provider_runs.length > 0 && (
+                  <span>
+                    {" · "}
+                    {run.provider_runs
+                      .map(
+                        (pr: Record<string, unknown>) =>
+                          `${String(pr.source_key)} [${String(pr.status)}: ${String(pr.items_new ?? 0)} new / ${String(pr.items_deduped ?? 0)} dup]`,
+                      )
+                      .join(", ")}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       <section className="card">
-        <h3 className="card-title" style={{ marginBottom: '10px' }}>
+        <h3 className="card-title" style={{ marginBottom: "10px" }}>
           Manual URL / Restricted Portal Import
         </h3>
         <form
           onSubmit={handleInspectUrl}
-          style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}
+          style={{ display: "flex", flexDirection: "column", gap: "10px" }}
         >
           <div className="grid-3">
             <div className="field">
@@ -187,6 +332,17 @@ export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryComplete
             </div>
           </div>
           <div className="field">
+            <label htmlFor="inspect-employer">
+              Employer (helps match and deduplicate)
+            </label>
+            <input
+              id="inspect-employer"
+              maxLength={240}
+              value={inspectEmployer}
+              onChange={(e) => setInspectEmployer(e.target.value)}
+            />
+          </div>
+          <div className="field">
             <label htmlFor="inspect-jd">
               Paste job description (required outside supported ATS APIs)
             </label>
@@ -212,86 +368,129 @@ export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryComplete
           onSubmit={async (e) => {
             e.preventDefault();
             const form = e.currentTarget;
-            setError('');
+            setError("");
             try {
-              await api.proposeBoard(String(new FormData(form).get('url')));
+              await api.proposeBoard(String(new FormData(form).get("url")));
               form.reset();
               await onDiscoveryCompleted();
-              setInspectMsg('Board queued for review in the registry below.');
+              setInspectMsg("Board queued for review in the registry below.");
             } catch (err) {
               setError(String(err));
             }
           }}
         >
-          <label className="field" style={{ flex: '1 1 260px' }}>
+          <label className="field" style={{ flex: "1 1 260px" }}>
             Employer board URL · Greenhouse, Lever, Ashby or SmartRecruiters
-            <input required name="url" type="url" placeholder="https://jobs.lever.co/company" />
+            <input
+              required
+              name="url"
+              type="url"
+              placeholder="https://jobs.lever.co/company"
+            />
           </label>
           <button className="btn">Add for review</button>
         </form>
-        <h3 className="card-title" style={{ marginBottom: '10px' }}>
+        <h3 className="card-title" style={{ marginBottom: "10px" }}>
           Source Registry ({sources.length})
         </h3>
         <div
           tabIndex={0}
           role="region"
           aria-label="Provider performance and controls"
-          style={{ overflowX: 'auto' }}
+          style={{ overflowX: "auto" }}
         >
           <table
-            style={{ width: '100%', minWidth: '680px', borderCollapse: 'collapse', fontSize: '0.85rem' }}
+            style={{
+              width: "100%",
+              minWidth: "680px",
+              borderCollapse: "collapse",
+              fontSize: "0.85rem",
+            }}
           >
             <thead>
-              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border)' }}>
-                <th style={{ padding: '8px' }}>Source</th>
-                <th style={{ padding: '8px' }}>Access</th>
-                <th style={{ padding: '8px' }}>Status</th>
-                <th style={{ padding: '8px' }}>Yield</th>
-                <th style={{ padding: '8px' }}>Latency</th>
-                <th style={{ padding: '8px' }}>Notes</th>
-                <th style={{ padding: '8px' }}>Action</th>
+              <tr
+                style={{
+                  textAlign: "left",
+                  borderBottom: "1px solid var(--border)",
+                }}
+              >
+                <th style={{ padding: "8px" }}>Source</th>
+                <th style={{ padding: "8px" }}>Access</th>
+                <th style={{ padding: "8px" }}>Status</th>
+                <th style={{ padding: "8px" }}>Yield</th>
+                <th style={{ padding: "8px" }}>Latency</th>
+                <th style={{ padding: "8px" }}>Notes</th>
+                <th style={{ padding: "8px" }}>Action</th>
               </tr>
             </thead>
             <tbody>
               {sources.map((s) => (
-                <tr key={String(s.id)} style={{ borderBottom: '1px solid var(--border)' }}>
-                  <td style={{ padding: '8px', fontWeight: 600 }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <tr
+                  key={String(s.id)}
+                  style={{ borderBottom: "1px solid var(--border)" }}
+                >
+                  <td style={{ padding: "8px", fontWeight: 600 }}>
+                    <span
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "6px",
+                      }}
+                    >
                       <Globe size={14} /> {String(s.name)}
                     </span>
                   </td>
-                  <td style={{ padding: '8px' }}>{String(s.access_method)}</td>
-                  <td style={{ padding: '8px' }}>
+                  <td style={{ padding: "8px" }}>{String(s.access_method)}</td>
+                  <td style={{ padding: "8px" }}>
                     <span
-                      className={`badge ${s.status === 'active' ? 'badge-live' : s.status === 'quarantined' ? 'badge-warn' : 'badge-neutral'}`}
+                      className={`badge ${s.status === "active" ? "badge-live" : s.status === "quarantined" ? "badge-warn" : "badge-neutral"}`}
                     >
-                      {s.status === 'active' && s.access_method === 'quarantined'
-                        ? 'Reviewed only'
+                      {s.status === "active" &&
+                      s.access_method === "quarantined"
+                        ? "Reviewed only"
                         : String(s.status)}
                     </span>
                   </td>
-                  <td style={{ padding: '8px' }}>{String(s.yield_count ?? 0)}</td>
-                  <td style={{ padding: '8px' }}>
-                    {s.last_successful_run_at ? String(s.avg_latency_ms) + ' ms' : '—'}
+                  <td style={{ padding: "8px" }}>
+                    {String(s.yield_count ?? 0)}
                   </td>
-                  <td style={{ padding: '8px', color: 'var(--text-muted)', maxWidth: '300px' }}>
-                    {String(s.terms_notes || '')}
-                    {!!s.last_error && <p style={{ color: 'var(--danger)' }}>{String(s.last_error)}</p>}
+                  <td style={{ padding: "8px" }}>
+                    {s.last_successful_run_at
+                      ? String(s.avg_latency_ms) + " ms"
+                      : "—"}
                   </td>
-                  <td style={{ padding: '8px' }}>
-                    {['active', 'disabled'].includes(String(s.status)) &&
+                  <td
+                    style={{
+                      padding: "8px",
+                      color: "var(--text-muted)",
+                      maxWidth: "300px",
+                    }}
+                  >
+                    {String(s.terms_notes || "")}
+                    {!!s.last_error && (
+                      <p style={{ color: "var(--danger)" }}>
+                        {String(s.last_error)}
+                      </p>
+                    )}
+                  </td>
+                  <td style={{ padding: "8px" }}>
+                    {["active", "disabled"].includes(String(s.status)) &&
                       !s.requires_credentials &&
                       !s.cost_per_call_usd &&
-                      ['board', 'public_api', 'rss', 'public_rss', 'official_api'].includes(
-                        String(s.access_method),
-                      ) && (
+                      [
+                        "board",
+                        "public_api",
+                        "rss",
+                        "public_rss",
+                        "official_api",
+                      ].includes(String(s.access_method)) && (
                         <button
                           className="btn"
                           onClick={async () => {
                             try {
                               await api.updateSourceStatus(
                                 Number(s.id),
-                                s.status === 'active' ? 'disable' : 'enable',
+                                s.status === "active" ? "disable" : "enable",
                               );
                               await onDiscoveryCompleted();
                             } catch (e) {
@@ -299,10 +498,10 @@ export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryComplete
                             }
                           }}
                         >
-                          {s.status === 'active' ? 'Disable' : 'Enable'}
+                          {s.status === "active" ? "Disable" : "Enable"}
                         </button>
                       )}
-                    {s.status === 'quarantined' && (
+                    {s.status === "quarantined" && (
                       <button
                         type="button"
                         className="btn"
@@ -310,17 +509,21 @@ export const DiscoverySources: React.FC<Props> = ({ sources, onDiscoveryComplete
                           try {
                             const req = await api.updateSourceStatus(
                               Number(s.id),
-                              'approve_quarantined',
+                              "approve_quarantined",
                             );
                             const apId = Number(req.approval_id);
                             if (
                               apId &&
                               window.confirm(
-                                `Approve ${String(s.name)} in the registry? ${s.access_method === 'board' ? 'Include this board in future direct searches.' : 'Review only. No connector installed.'}`,
+                                `Approve ${String(s.name)} in the registry? ${s.access_method === "board" ? "Include this board in future direct searches." : "Review only. No connector installed."}`,
                               )
                             ) {
                               await api.decideSourceApproval(apId, true);
-                              await api.updateSourceStatus(Number(s.id), 'approve_quarantined', apId);
+                              await api.updateSourceStatus(
+                                Number(s.id),
+                                "approve_quarantined",
+                                apId,
+                              );
                               await onDiscoveryCompleted();
                             }
                           } catch (err) {

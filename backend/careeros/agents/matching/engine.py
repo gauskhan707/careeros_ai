@@ -7,9 +7,14 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from careeros.agents.discovery.normalizer import (
+    analyze_legal_and_visa_axes,
+    matches_preset_filters,
+)
 from careeros.agents.matching.semantic import compute_corpus_semantic_scores
 from careeros.db.models import (
     DEFAULT_MATCH_WEIGHTS,
+    DS_ML_MATCH_WEIGHTS,
     EligibilityAssessment,
     Feedback,
     JobCanonical,
@@ -22,7 +27,8 @@ from careeros.db.models import (
 from careeros.services.audit_service import log_audit_event
 from careeros.services.profile_service import get_or_create_active_profile
 
-SCORE_VERSION = "heuristic-v2.0"
+SCORE_VERSION_DSML = "dsml-v3.0"
+SCORE_VERSION_LEGACY = "heuristic-v2.0"
 
 
 def _collect_profile_skills(
@@ -150,41 +156,55 @@ def _evaluate_eligibility(
                 }
             )
     elif job.geo_tier == 9:
-        desc_low = job.description_sanitized.lower()
-        if any(
-            p in desc_low
-            for p in (
-                "no sponsorship",
-                "without sponsorship",
-                "must already be authorized",
-                "citizens only",
-            )
-        ):
+        legal_axes = job.legal_eligibility_json or analyze_legal_and_visa_axes(
+            geo_tier=job.geo_tier,
+            work_mode=job.work_mode,
+            remote_scope=job.remote_scope,
+            restrictions_text=job.remote_restrictions_text,
+            description_text=job.description_sanitized,
+            location_raw=job.location_raw,
+        )
+        visa_axis = legal_axes.get("visa_sponsorship", {})
+        v_status = visa_axis.get("status", "unknown")
+        v_ev = visa_axis.get("evidence", job.location_raw)
+        if v_status == "ruled_out":
             checks.append(
                 {
                     "constraint": "international_visa_sponsorship",
                     "outcome": "fail",
                     "strictness": "mandatory",
-                    "evidence_quote": "Posting restricts candidates requiring visa sponsorship.",
+                    "evidence_quote": v_ev,
                     "source_url": job.canonical_url,
                     "timestamp": now_iso,
                 }
             )
             if profile.needs_sponsorship:
-                ineligible_reasons.append("International role does not sponsor visas")
-        elif any(p in desc_low for p in ("visa sponsorship", "relocation", "sponsor")):
+                ineligible_reasons.append(f"International role does not sponsor visas ({v_ev})")
+        elif v_status == "conflicting":
+            checks.append(
+                {
+                    "constraint": "international_visa_sponsorship",
+                    "outcome": "unknown",
+                    "strictness": "mandatory",
+                    "evidence_quote": v_ev,
+                    "source_url": job.canonical_url,
+                    "timestamp": now_iso,
+                }
+            )
+            uncertain.append(f"Conflicting visa sponsorship policy: {v_ev}")
+        elif v_status == "confirmed":
             checks.append(
                 {
                     "constraint": "international_visa_sponsorship",
                     "outcome": "pass_conditional",
                     "strictness": "mandatory",
-                    "evidence_quote": f"Mentions relocation/visa support ({job.location_raw}).",
+                    "evidence_quote": v_ev,
                     "source_url": job.canonical_url,
                     "timestamp": now_iso,
                 }
             )
             potential_reasons.append(
-                "International relocation role requires visa sponsorship confirmation."
+                f"International relocation role mentions visa sponsorship ({v_ev}); verify level/quota."
             )
         else:
             checks.append(
@@ -192,14 +212,12 @@ def _evaluate_eligibility(
                     "constraint": "international_visa_sponsorship",
                     "outcome": "unknown",
                     "strictness": "mandatory",
-                    "evidence_quote": job.location_raw,
+                    "evidence_quote": v_ev,
                     "source_url": job.canonical_url,
                     "timestamp": now_iso,
                 }
             )
-            uncertain.append(
-                "International location: visa sponsorship policy not explicitly stated."
-            )
+            uncertain.append(v_ev or "International location: visa sponsorship policy not explicitly stated.")
     else:
         # India Tier 3-8
         checks.append(
@@ -323,20 +341,90 @@ def _evaluate_eligibility(
                 }
             )
 
-    # 5. User hard preferences (work mode & employment type)
-    allowed_types = {t.lower() for t in (pref.employment_types_json or [])}
-    if (
-        allowed_types
-        and job.employment_type != "unknown"
-        and job.employment_type.lower() not in allowed_types
-    ):
-        ineligible_reasons.append(
-            f"Employment type '{job.employment_type}' excluded by user preferences"
+    # 5. User hard preferences (DS/ML preset exclusions, employment types, work modes, mandatory skills)
+    preset_ok, preset_reason = matches_preset_filters(
+        title=job.canonical_title,
+        family=job.normalized_role_family,
+        employment_type=job.employment_type,
+        target_roles=pref.target_roles_json or [],
+        related_roles=pref.related_roles_json or [],
+        allowed_employment_types=pref.employment_types_json or [],
+        excluded_keywords=pref.excluded_title_keywords_json or [],
+        description=job.description_sanitized,
+        skills=job.required_skills_json or [],
+    )
+    if not preset_ok and not job.is_demo:
+        checks.append(
+            {
+                "constraint": "role_and_type_preset",
+                "outcome": "fail",
+                "strictness": "mandatory",
+                "evidence_quote": f"{job.canonical_title} ({job.employment_type})",
+                "explanation": preset_reason,
+                "source_url": job.canonical_url,
+                "timestamp": now_iso,
+            }
         )
+        ineligible_reasons.append(preset_reason)
+    elif not preset_ok and job.is_demo and (
+        "excluded" in preset_reason.lower() and job.employment_type != "unknown"
+    ):
+        # Even demo analyst/intern roles must stay excluded under strict DS/ML full-time preset
+        checks.append(
+            {
+                "constraint": "role_and_type_preset",
+                "outcome": "fail",
+                "strictness": "mandatory",
+                "evidence_quote": f"{job.canonical_title} ({job.employment_type})",
+                "explanation": preset_reason,
+                "source_url": job.canonical_url,
+                "timestamp": now_iso,
+            }
+        )
+        ineligible_reasons.append(preset_reason)
+
+    allowed_types = {t.lower() for t in (pref.employment_types_json or [])}
+    if allowed_types and job.employment_type == "unknown":
+        checks.append(
+            {
+                "constraint": "employment_type",
+                "outcome": "unknown",
+                "strictness": "mandatory",
+                "evidence_quote": (job.legal_eligibility_json or {}).get(
+                    "employment_type_conflict", "Employment type not stated (unknown)"
+                ),
+                "source_url": job.canonical_url,
+                "timestamp": now_iso,
+            }
+        )
+        uncertain.append("Employment type is unknown or conflicted; stays in review out of full-time recommendations.")
 
     allowed_modes = {m.lower() for m in (pref.work_modes_json or [])}
     if allowed_modes and job.work_mode != "unknown" and job.work_mode.lower() not in allowed_modes:
         ineligible_reasons.append(f"Work mode '{job.work_mode}' excluded by user preferences")
+
+    # Mandatory skills gate (preferred skills never fail eligibility)
+    mandatory_skills = list((job.legal_eligibility_json or {}).get("mandatory_skills") or [])
+    if mandatory_skills:
+        skill_prov_keys = {sk.strip().lower() for ev in evidences for sk in (ev.skills_json or []) if sk.strip()}
+        missing_mand = [ms for ms in mandatory_skills if ms.strip().lower() not in skill_prov_keys]
+        if missing_mand:
+            checks.append(
+                {
+                    "constraint": "mandatory_skills",
+                    "outcome": "fail" if profile.confirmed_by_user_at else "unknown",
+                    "strictness": "mandatory",
+                    "evidence_quote": f"Mandatory skills required: {', '.join(missing_mand)}",
+                    "source_url": job.canonical_url,
+                    "timestamp": now_iso,
+                }
+            )
+            if profile.confirmed_by_user_at:
+                ineligible_reasons.append(
+                    f"Missing mandatory required skill(s): {', '.join(missing_mand)}"
+                )
+            else:
+                uncertain.append(f"Confirm mandatory skills: {', '.join(missing_mand)}")
 
     strict_cert = re.search(
         r"\b(?:must (?:hold|have)|required|mandatory)\b[^.;\n]{0,55}\b(?:certified|certification)\b|\b(?:certification|certified)\b[^.;\n]{0,55}\b(?:required|mandatory)\b",
@@ -385,7 +473,9 @@ def _evaluate_eligibility(
         )
     if not job.description_sanitized.strip() and job.experience_min_years is None:
         uncertain.append("Posting has no description. Check the requirements with the employer.")
-    if job.verification_status == "unknown":
+    if job.is_lead:
+        uncertain.append("Public index lead only; verify actual open status on the employer posting.")
+    elif job.verification_status == "unknown":
         uncertain.append("Open status has not been verified.")
     if job.injection_flags_json:
         uncertain.append("Flagged posting text requires manual verification.")
@@ -479,15 +569,28 @@ def run_matching_for_active_profile(db: Session) -> dict[str, Any]:
             elif fb.signal in {"thumbs_down", "dismiss", "false_positive_eligibility"}:
                 family_bias[fam] = max(-8.0, family_bias.get(fam, 0.0) - 3.0)
 
-    weights = dict(DEFAULT_MATCH_WEIGHTS)
+    scoring_preset = getattr(pref, "scoring_preset", "ds_ml_preset") or "ds_ml_preset"
+    base_weights = (
+        dict(DS_ML_MATCH_WEIGHTS)
+        if scoring_preset == "ds_ml_preset"
+        else dict(DEFAULT_MATCH_WEIGHTS)
+    )
     if pref.weights_json:
-        weights.update({k: float(v) for k, v in pref.weights_json.items() if k in weights})
-    weight_sum = sum(weights.values()) or 1.0
-    weights = {k: v / weight_sum for k, v in weights.items()}
+        preset_keys = set(base_weights.keys())
+        overrides = {k: float(v) for k, v in pref.weights_json.items() if k in preset_keys}
+        if overrides:
+            base_weights = overrides
+    weight_sum = sum(base_weights.values()) or 1.0
+    weights = {k: round(v / weight_sum, 4) for k, v in base_weights.items()}
+    score_version = SCORE_VERSION_DSML if scoring_preset == "ds_ml_preset" else SCORE_VERSION_LEGACY
 
     target_role_tokens = {
         r.lower().strip()
-        for r in ((pref.target_roles_json or []) + (pref.role_synonyms_json or []))
+        for r in (
+            (pref.target_roles_json or [])
+            + (pref.related_roles_json or [])
+            + (pref.role_synonyms_json or [])
+        )
         if r.strip()
     }
     enabled_tiers = {
@@ -621,13 +724,65 @@ def run_matching_for_active_profile(db: Session) -> dict[str, Any]:
         bias = family_bias.get(job.normalized_role_family, 0.0)
         alignment_score = max(0.0, min(100.0, base_align + bias))
 
-        overall = round(
-            skills_score * weights["skills"]
-            + exp_score * weights["experience"]
-            + loc_score * weights["location"]
-            + portfolio_score * weights["portfolio"]
-            + alignment_score * weights["alignment"],
-            1,
+        # Subscore 6: Freshness & Employer Evidence (used by DS/ML preset; never double-counts geo tier)
+        if job.posted_at:
+            posted_utc = (
+                job.posted_at.replace(tzinfo=now.tzinfo)
+                if job.posted_at.tzinfo is None
+                else job.posted_at
+            )
+            age_days = max(0.0, (now - posted_utc).total_seconds() / 86400.0)
+            fresh_pts = 55.0 if age_days <= 7 else (40.0 if age_days <= 30 else 20.0)
+        else:
+            fresh_pts = 25.0
+        if job.verification_status == "verified_open" and not job.is_lead:
+            emp_pts = 45.0
+        elif job.verification_status == "probably_open" and "confidential" not in job.employer_name.lower() and not job.is_lead:
+            emp_pts = 30.0
+        else:
+            emp_pts = 10.0
+        freshness_employer_score = round(min(100.0, fresh_pts + emp_pts), 1)
+
+        if scoring_preset == "ds_ml_preset":
+            overall = round(
+                skills_score * weights.get("skills", 0.30)
+                + exp_score * weights.get("experience", 0.25)
+                + portfolio_score * weights.get("portfolio", 0.20)
+                + alignment_score * weights.get("alignment", 0.15)
+                + freshness_employer_score * weights.get("freshness_employer", 0.10),
+                1,
+            )
+        else:
+            overall = round(
+                skills_score * weights.get("skills", 0.30)
+                + exp_score * weights.get("experience", 0.25)
+                + loc_score * weights.get("location", 0.20)
+                + portfolio_score * weights.get("portfolio", 0.15)
+                + alignment_score * weights.get("alignment", 0.10),
+                1,
+            )
+
+        strongest_ev = (
+            f"{citations[0]['claim']} ({citations[0]['source']})"
+            if citations
+            else (
+                f"Verified employment: {employment[0].title}"
+                if employment
+                else "Profile skills alignment only — add verified employment/project citations."
+            )
+        )
+        biggest_blocker = (
+            missing[0]
+            if missing
+            else (
+                uncertain[0]
+                if uncertain
+                else (
+                    f"Preferred/optional skill gap: {', '.join(skill_gaps[:3])}"
+                    if skill_gaps
+                    else "None identified"
+                )
+            )
         )
 
         # Actionable recommendations & interview prep without changing credentials
@@ -675,17 +830,20 @@ def run_matching_for_active_profile(db: Session) -> dict[str, Any]:
             db.add(match)
         match.profile_version = profile.version
         match.eligibility_id = elig.id
-        match.score_version = SCORE_VERSION
+        match.score_version = score_version
         match.overall_score = overall
         match.skills_score = skills_score
         match.experience_score = exp_score
         match.location_score = loc_score
         match.portfolio_score = portfolio_score
         match.alignment_score = alignment_score
+        match.freshness_employer_score = freshness_employer_score
         match.weights_json = weights
         match.matched_skills_json = matched_skills
         match.skill_gaps_json = skill_gaps
         match.evidence_citations_json = citations
+        match.strongest_evidence = strongest_ev[:300]
+        match.biggest_blocker = biggest_blocker[:300]
         match.salary_uncertainty_note = salary_note
         match.employer_summary = (
             f"{job.employer_name} — {job.location_raw or 'Location unspecified'}"
@@ -706,4 +864,4 @@ def run_matching_for_active_profile(db: Session) -> dict[str, Any]:
         entity_id=str(profile.id),
         details={"evaluated": len(jobs), "counts": counts},
     )
-    return {"evaluated": len(jobs), "counts": counts, "score_version": SCORE_VERSION}
+    return {"evaluated": len(jobs), "counts": counts, "score_version": score_version}

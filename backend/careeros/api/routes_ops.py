@@ -36,6 +36,9 @@ class RestoreIn(BaseModel):
 
 @router.get("/briefings")
 def list_briefings(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    from careeros.agents.discovery.persistence import refresh_expiry
+
+    refresh_expiry(db)
     profile = get_or_create_active_profile(db)
     rows = (
         db.query(DailyBriefing)

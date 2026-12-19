@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from careeros.api.deps import verify_api_access
@@ -14,6 +15,7 @@ from careeros.services.profile_service import (
     delete_profile_completely,
     export_profile_bundle,
     get_active_profile_out,
+    preview_preset_changes,
     seed_sample_profile_and_demo_jobs,
     update_profile,
     upload_and_parse_resume,
@@ -101,6 +103,18 @@ def seed_demo(db: Session = Depends(get_db)) -> dict:
 @router.get("/export")
 def export_profile(db: Session = Depends(get_db)) -> dict:
     return export_profile_bundle(db)
+
+
+class PresetPreviewIn(BaseModel):
+    scoring_preset: str = "ds_ml_preset"
+    related_roles: list[str] | None = None
+
+
+@router.post("/preset/preview")
+def preview_preset(payload: PresetPreviewIn, db: Session = Depends(get_db)) -> dict:
+    return preview_preset_changes(
+        db, preset_name=payload.scoring_preset, related_roles=payload.related_roles
+    )
 
 
 @router.delete("")

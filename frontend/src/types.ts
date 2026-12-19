@@ -25,11 +25,14 @@ export interface PreferencesData {
   id: number;
   profile_id: number;
   target_roles: string[];
+  related_roles?: string[];
+  available_related_roles?: string[];
   role_synonyms: string[];
   experience_min_years: number;
   experience_max_years: number;
   include_stretch_roles: boolean;
   employment_types: string[];
+  excluded_title_keywords?: string[];
   work_modes: string[];
   geo_priority_tiers: GeoTierConfig[];
   mumbai_radius_km: number;
@@ -37,6 +40,7 @@ export interface PreferencesData {
   salary_max: number | null;
   salary_currency: string;
   salary_period: string;
+  scoring_preset?: 'ds_ml_preset' | 'legacy_baseline';
   weights: Record<string, number>;
   cron_discovery: string;
   cron_briefing: string;
@@ -115,6 +119,9 @@ export interface MatchData {
   location_score: number;
   portfolio_score: number;
   alignment_score: number;
+  freshness_employer_score?: number;
+  strongest_evidence?: string;
+  biggest_blocker?: string;
   matched_skills: string[];
   skill_gaps: string[];
   evidence_citations: Array<{ claim: string; source: string }>;
@@ -156,6 +163,9 @@ export interface JobItem {
   posted_at: string | null;
   verified_at: string | null;
   is_demo: boolean;
+  is_lead?: boolean;
+  retention_mode?: string;
+  legal_eligibility?: Record<string, { status?: string; evidence?: string }>;
   sources: JobSourceCitation[];
   eligibility: EligibilityData | null;
   match: MatchData | null;

@@ -107,15 +107,60 @@ export const api = {
   },
   listSources: () => request<Array<Record<string, unknown>>>('/api/discovery/sources'),
   listDiscoveryRuns: () => request<Array<Record<string, unknown>>>('/api/discovery/runs?limit=10'),
-  runDiscovery: (sourceKeys?: string[], maxPerSource = 12) =>
-    request<{ task_run_id: number; status: string; summary: Record<string, unknown> }>(
+  getDiscoveryBudgets: () => request<Record<string, unknown>>('/api/discovery/budgets'),
+  runDiscovery: (
+    sourceKeys?: string[],
+    maxPerSource = 12,
+    workflowScope: 'all' | 'india' | 'international' | 'remote_worldwide' = 'all',
+  ) =>
+    request<{ task_run_id: number | null; status: string; workflow_scope?: string; summary: Record<string, unknown> }>(
       '/api/discovery/run',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ source_keys: sourceKeys || null, max_per_source: maxPerSource }),
+        body: JSON.stringify({
+          source_keys: sourceKeys || null,
+          max_per_source: maxPerSource,
+          workflow_scope: workflowScope,
+        }),
       },
     ),
+  searchIndiaShortlist: (
+    role: string,
+    location: string,
+    approvalId?: number,
+    options?: { maxResults?: number; page?: number; transientOnly?: boolean },
+  ) =>
+    post<{
+      approval_id?: number;
+      request_count?: number;
+      maximum_usd?: number;
+      provider?: string;
+      credits?: number | null;
+      max_results_per_query?: number;
+      boards?: Array<{
+        name: string;
+        status: string;
+        diagnostics?: Record<string, number>;
+        leads: Array<{ title: string; url: string; canonical_url?: string; summary: string; is_generic_page?: boolean }>;
+      }>;
+      settlement?: Record<string, number>;
+      funnel?: Record<string, unknown>;
+      persisted?: { created_count: number; deduped_count: number; skipped_generic_pages: number; persisted_lead_ids: number[] };
+      budget?: Record<string, unknown>;
+    }>('/api/discovery/india-shortlist/search', {
+      role,
+      location,
+      approval_id: approvalId,
+      ...(options?.maxResults ? { max_results: options.maxResults } : {}),
+      ...(options?.page && options.page > 1 ? { page: options.page } : {}),
+      ...(options?.transientOnly ? { transient_only: true } : {}),
+    }),
+  previewPreset: (scoringPreset: string, relatedRoles?: string[]) =>
+    post<Record<string, unknown>>('/api/profile/preset/preview', {
+      scoring_preset: scoringPreset,
+      related_roles: relatedRoles,
+    }),
   inspectUrl: (payload: Record<string, string>) =>
     request<Record<string, unknown>>('/api/discovery/inspect-url', {
       method: 'POST',

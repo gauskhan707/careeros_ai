@@ -12,8 +12,11 @@ from sqlalchemy.orm import Session
 
 from careeros.config import get_settings
 from careeros.db.models import (
+    DEFAULT_EXCLUDED_TITLE_KEYWORDS,
     DEFAULT_GEO_PRIORITY_TIERS,
     DEFAULT_MATCH_WEIGHTS,
+    DS_ML_MATCH_WEIGHTS,
+    RELATED_ROLE_OPTIONS,
     Artifact,
     Approval,
     Employer,
@@ -87,11 +90,14 @@ def _serialize_profile(db: Session, profile: Profile) -> ProfileOut:
             "id": pref.id,
             "profile_id": pref.profile_id,
             "target_roles": pref.target_roles_json,
+            "related_roles": pref.related_roles_json,
+            "available_related_roles": list(RELATED_ROLE_OPTIONS),
             "role_synonyms": pref.role_synonyms_json,
             "experience_min_years": pref.experience_min_years,
             "experience_max_years": pref.experience_max_years,
             "include_stretch_roles": pref.include_stretch_roles,
             "employment_types": pref.employment_types_json,
+            "excluded_title_keywords": pref.excluded_title_keywords_json,
             "work_modes": pref.work_modes_json,
             "geo_priority_tiers": pref.geo_priority_tiers_json,
             "mumbai_radius_km": pref.mumbai_radius_km,
@@ -99,6 +105,7 @@ def _serialize_profile(db: Session, profile: Profile) -> ProfileOut:
             "salary_max": pref.salary_max,
             "salary_currency": pref.salary_currency,
             "salary_period": pref.salary_period,
+            "scoring_preset": pref.scoring_preset,
             "weights": pref.weights_json,
             "cron_discovery": pref.cron_discovery,
             "cron_briefing": pref.cron_briefing,
@@ -171,7 +178,8 @@ def get_or_create_active_profile(db: Session) -> Profile:
         cron_discovery=get_settings().careeros_discovery_cron,
         cron_briefing=get_settings().careeros_briefing_cron,
         geo_priority_tiers_json=list(DEFAULT_GEO_PRIORITY_TIERS),
-        weights_json=dict(DEFAULT_MATCH_WEIGHTS),
+        scoring_preset="ds_ml_preset",
+        weights_json=dict(DS_ML_MATCH_WEIGHTS),
     )
     db.add(pref)
     db.commit()
@@ -187,6 +195,8 @@ def get_active_profile_out(db: Session) -> ProfileOut:
 def _apply_preference_update(pref: Preference, upd: PreferenceUpdateIn) -> None:
     if upd.target_roles is not None:
         pref.target_roles_json = upd.target_roles
+    if upd.related_roles is not None:
+        pref.related_roles_json = upd.related_roles
     if upd.role_synonyms is not None:
         pref.role_synonyms_json = upd.role_synonyms
     if upd.experience_min_years is not None:
@@ -197,6 +207,8 @@ def _apply_preference_update(pref: Preference, upd: PreferenceUpdateIn) -> None:
         pref.include_stretch_roles = upd.include_stretch_roles
     if upd.employment_types is not None:
         pref.employment_types_json = upd.employment_types
+    if upd.excluded_title_keywords is not None:
+        pref.excluded_title_keywords_json = upd.excluded_title_keywords
     if upd.work_modes is not None:
         pref.work_modes_json = upd.work_modes
     if upd.geo_priority_tiers is not None:
@@ -211,6 +223,14 @@ def _apply_preference_update(pref: Preference, upd: PreferenceUpdateIn) -> None:
         pref.salary_currency = upd.salary_currency
     if upd.salary_period is not None:
         pref.salary_period = upd.salary_period
+    if upd.scoring_preset is not None:
+        pref.scoring_preset = upd.scoring_preset
+        if upd.weights is None:
+            pref.weights_json = dict(
+                DS_ML_MATCH_WEIGHTS
+                if upd.scoring_preset == "ds_ml_preset"
+                else DEFAULT_MATCH_WEIGHTS
+            )
     if upd.weights is not None:
         pref.weights_json = upd.weights
     if upd.cron_discovery is not None:
@@ -483,6 +503,15 @@ def seed_sample_profile_and_demo_jobs(db: Session) -> dict[str, Any]:
     profile.preferences.salary_period = "annual"
     profile.preferences.experience_min_years = 0.0
     profile.preferences.experience_max_years = 2.0
+    profile.preferences.target_roles_json = ["Data Scientist", "ML Engineer"]
+    profile.preferences.related_roles_json = [
+        "AI Engineer",
+        "Generative AI / LLM / RAG Engineer",
+    ]
+    profile.preferences.employment_types_json = ["full_time"]
+    profile.preferences.excluded_title_keywords_json = list(DEFAULT_EXCLUDED_TITLE_KEYWORDS)
+    profile.preferences.scoring_preset = "ds_ml_preset"
+    profile.preferences.weights_json = dict(DS_ML_MATCH_WEIGHTS)
 
     # Strictly separate employment (6m), internship (3m), projects, education
     sample_evidence = [
@@ -913,3 +942,71 @@ def delete_profile_completely(db: Session, *, delete_demo_jobs: bool = False) ->
         details={"removed_files": removed_files, "new_blank_profile_id": fresh.id},
     )
     return {"deleted": True, "deleted_profile_id": profile_id, "removed_files": removed_files}
+
+
+def preview_preset_changes(
+    db: Session,
+    *,
+    preset_name: str = "ds_ml_preset",
+    related_roles: list[str] | None = None,
+) -> dict[str, Any]:
+    """Preview impact of switching to the junior full-time DS/ML preset without mutating saved choices."""
+    from careeros.agents.discovery.normalizer import matches_preset_filters
+
+    profile = get_or_create_active_profile(db)
+    pref = profile.preferences
+    proposed_targets = ["Data Scientist", "ML Engineer"]
+    proposed_related = list(related_roles) if related_roles is not None else list(pref.related_roles_json or [])
+    proposed_emp_types = ["full_time"]
+    proposed_exclusions = list(DEFAULT_EXCLUDED_TITLE_KEYWORDS)
+    proposed_weights = dict(
+        DS_ML_MATCH_WEIGHTS if preset_name == "ds_ml_preset" else DEFAULT_MATCH_WEIGHTS
+    )
+    jobs = db.query(JobCanonical).all()
+    currently_included = sum(
+        1
+        for j in jobs
+        if matches_preset_filters(
+            title=j.canonical_title,
+            family=j.normalized_role_family,
+            employment_type=j.employment_type,
+            target_roles=pref.target_roles_json or [],
+            related_roles=pref.related_roles_json or [],
+            allowed_employment_types=pref.employment_types_json or [],
+            excluded_keywords=pref.excluded_title_keywords_json or [],
+        )[0]
+    )
+    proposed_included = sum(
+        1
+        for j in jobs
+        if matches_preset_filters(
+            title=j.canonical_title,
+            family=j.normalized_role_family,
+            employment_type=j.employment_type,
+            target_roles=proposed_targets,
+            related_roles=proposed_related,
+            allowed_employment_types=proposed_emp_types,
+            excluded_keywords=proposed_exclusions,
+        )[0]
+    )
+    return {
+        "current": {
+            "target_roles": pref.target_roles_json,
+            "related_roles": pref.related_roles_json,
+            "employment_types": pref.employment_types_json,
+            "excluded_title_keywords": pref.excluded_title_keywords_json,
+            "scoring_preset": pref.scoring_preset,
+            "weights": pref.weights_json,
+            "matching_job_count": currently_included,
+        },
+        "proposed": {
+            "target_roles": proposed_targets,
+            "related_roles": proposed_related,
+            "employment_types": proposed_emp_types,
+            "excluded_title_keywords": proposed_exclusions,
+            "scoring_preset": preset_name,
+            "weights": proposed_weights,
+            "matching_job_count": proposed_included,
+        },
+        "total_jobs_evaluated": len(jobs),
+    }

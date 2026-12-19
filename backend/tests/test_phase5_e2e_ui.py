@@ -25,6 +25,25 @@ def _find_free_port() -> int:
         return int(s.getsockname()[1])
 
 
+_PROVIDER_SECRET_KEYS = (
+    "TAVILY_API_KEY",
+    "BRAVE_SEARCH_API_KEY",
+    "EXA_API_KEY",
+    "ADZUNA_APP_ID",
+    "ADZUNA_APP_KEY",
+    "JSEARCH_API_KEY",
+    "THEIRSTACK_API_KEY",
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "GEMINI_API_KEY",
+    "GMAIL_READONLY_TOKEN",
+    "CALENDAR_READONLY_TOKEN",
+    "GOOGLE_CLIENT_ID",
+    "GOOGLE_CLIENT_SECRET",
+)
+
+
+@pytest.mark.e2e
 def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
     dist_dir = ROOT_DIR / "frontend" / "dist"
     if not dist_dir.exists():
@@ -33,11 +52,15 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
     port = _find_free_port()
     db_path = tmp_path / "e2e_careeros.db"
     env = os.environ.copy()
+    for secret_key in _PROVIDER_SECRET_KEYS:
+        env.pop(secret_key, None)
+    env["CAREEROS_DISABLE_DOTENV"] = "1"
     env["CAREEROS_DATABASE_URL"] = f"sqlite:///{db_path.as_posix()}"
     env["DATA_DIR"] = str(tmp_path / "private")
     env["CAREEROS_AUTH_TOKEN"] = ""
     env["CAREEROS_SCHEDULER_ENABLED"] = "false"
     env["CAREEROS_DRY_RUN_DEFAULT"] = "true"
+    env["CAREEROS_MAX_MONTHLY_USD_BUDGET"] = "0.0"
     env["PYTHONPATH"] = str(ROOT_DIR / "backend")
 
     log_file = open(tmp_path / "uvicorn.log", "w", encoding="utf-8")

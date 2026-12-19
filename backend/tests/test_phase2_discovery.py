@@ -253,6 +253,7 @@ def test_quarantined_source_cannot_be_enabled_without_approval(client: TestClien
     assert promote.json()["status"] == "active"
 
 
+@pytest.mark.live
 async def test_live_discovery_smoke_freehire_himalayas_and_ashby(isolated_env: Path) -> None:
     """Live smoke test hitting permitted public APIs (Freehire India, Himalayas, Ashby Sarvam AI)."""
     factory = get_session_factory()

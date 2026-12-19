@@ -29,3 +29,11 @@ No cloud resources were created. For budgeting, an [AWS Lightsail Linux instance
 3. Unlock the dashboard, confirm health, upload and download synthetic data, verify persistence across a restart, check an isolated restore and inspect logs. Enable one scheduler only after that. Preserve named volumes. Use `docker compose stop` to pause.
 
 The Compose path is a deployment proposal. Docker, PostgreSQL and the hosted scheduler were not executed in this Windows environment.
+
+## India shortlist search
+
+In Sources & Discovery, choose a role and one city (Mumbai, Pune, Hyderabad, Bengaluru, or Noida). Review Search prepares a cost preview. Approve & Search sends up to 16 queries to Brave Search: one per shortlist board and one for the wider public web. Only the role and city are sent, never your CV. Results are public leads, not verified vacancies. No portal is logged in and no job application is submitted.
+
+Configure BRAVE_SEARCH_API_KEY privately in the server environment or ignored .env, plus CAREEROS_BRAVE_MAX_COST_PER_REQUEST_USD (the upper unit cost for your Brave account) and CAREEROS_MAX_MONTHLY_USD_BUDGET (your chosen cap). A zero unit cost is only appropriate if your provider account enforces no billing. Keep the key out of Git and chat. Restart CareerOS after changing settings. The search is disabled without setup, requires approval for each run, and conservatively reserves the reviewed amount and all calls before sending requests. Failed or skipped requests do not refund the reserved amount automatically. No live search was used in automated tests.
+
+For Tavily, set only `TAVILY_API_KEY` in the ignored local `.env` and keep pay-as-you-go disabled in Tavily. Restart CareerOS. Tavily takes priority when configured; CareerOS will not fall back to Brave on a Tavily error. One city uses up to 16 basic credits, with a conservative local monthly ceiling. The provider dashboard is authoritative for usage across other apps.

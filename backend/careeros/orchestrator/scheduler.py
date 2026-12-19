@@ -94,11 +94,20 @@ async def generate_daily_briefing(
             or job.verification_status in {"expired", "withdrawn", "unknown"}
         ):
             continue
-        from careeros.agents.discovery.normalizer import is_target_role
+        from careeros.agents.discovery.normalizer import matches_preset_filters
 
-        if not job.is_demo and not is_target_role(
-            job.canonical_title, job.normalized_role_family, profile.preferences.target_roles_json
-        ):
+        ok, _ = matches_preset_filters(
+            title=job.canonical_title,
+            family=job.normalized_role_family,
+            employment_type=job.employment_type,
+            target_roles=profile.preferences.target_roles_json,
+            related_roles=profile.preferences.related_roles_json,
+            allowed_employment_types=profile.preferences.employment_types_json,
+            excluded_keywords=profile.preferences.excluded_title_keywords_json,
+            description=job.description_sanitized,
+            skills=job.required_skills_json,
+        )
+        if not job.is_demo and not ok:
             continue
         m = matches.get(jid)
         fresh_job_ids.append(jid)

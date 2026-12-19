@@ -49,7 +49,8 @@ class _SingleJobAdapter:
                     location_raw="Remote (India)",
                     countries=["in"],
                     work_mode_hint="remote",
-                    description_html_or_text="0-2 years Python RAG FastAPI SQL remote from India.",
+                    employment_type_hint="full_time",
+                    description_html_or_text="Full-time role, 0-2 years Python RAG FastAPI SQL remote from India.",
                     is_direct_ats=True,
                 )
             ],

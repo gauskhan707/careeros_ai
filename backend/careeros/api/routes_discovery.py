@@ -16,6 +16,7 @@ from careeros.db.models import ProviderRun, Source, TaskRun
 from careeros.orchestrator.engine import request_task_cancel, run_discovery_orchestration
 from careeros.security.approval_gate import (
     ApprovalError,
+    compute_payload_hash,
     create_approval_request,
     decide_approval,
     verify_and_consume_approval,
@@ -27,6 +28,9 @@ router = APIRouter(
 
 
 class DiscoveryRunRequest(BaseModel):
+    workflow_scope: str = Field(
+        default="all", pattern="^(all|india|international|remote_worldwide)$"
+    )
     source_keys: list[str] | None = None
     max_per_source: int = Field(default=12, ge=1, le=50)
 
@@ -182,15 +186,229 @@ async def trigger_discovery(
 ) -> dict[str, Any]:
     res = await run_discovery_orchestration(
         db,
+        workflow_scope=payload.workflow_scope,
         source_keys=payload.source_keys,
         max_per_source=payload.max_per_source,
         trigger="manual",
     )
-    if res["status"] in {"busy", "cancelled"}:
+    if res["status"] in {"busy", "cancelled", "disabled"}:
         return res
     match_res = run_matching_for_active_profile(db)
     res["matching"] = match_res
     return res
+
+
+@router.get("/budgets")
+def read_budgets(db: Session = Depends(get_db)) -> dict[str, Any]:
+    from careeros.orchestrator.ledger import get_budget_snapshot
+
+    return get_budget_snapshot(db)
+
+
+@router.get("/runs")
+def list_discovery_runs(limit: int = 10, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    runs = (
+        db.query(TaskRun)
+        .filter(TaskRun.task_type == "discovery_run")
+        .order_by(TaskRun.id.desc())
+        .limit(max(1, min(25, limit)))
+        .all()
+    )
+    source_map = {s.id: s for s in db.query(Source).all()}
+    out: list[dict[str, Any]] = []
+    for r in runs:
+        prs = (
+            db.query(ProviderRun)
+            .filter(ProviderRun.task_run_id == r.id)
+            .order_by(ProviderRun.id.asc())
+            .all()
+        )
+        out.append(
+            {
+                "id": r.id,
+                "task_type": r.task_type,
+                "workflow_scope": r.workflow_scope,
+                "trigger": r.trigger,
+                "window_key": r.window_key,
+                "status": r.status,
+                "started_at": r.started_at,
+                "finished_at": r.finished_at,
+                "summary": r.summary_json,
+                "provider_runs_count": len(prs),
+                "provider_runs": [
+                    {
+                        "id": pr.id,
+                        "source_key": source_map[pr.source_id].adapter_key
+                        if pr.source_id in source_map
+                        else str(pr.source_id),
+                        "source_name": source_map[pr.source_id].name
+                        if pr.source_id in source_map
+                        else "Unknown",
+                        "status": pr.status,
+                        "items_fetched": pr.items_fetched,
+                        "items_new": pr.items_new,
+                        "items_deduped": pr.items_deduped,
+                        "cost_usd": pr.cost_usd,
+                        "duration_ms": pr.duration_ms,
+                        "funnel": pr.funnel_json,
+                        "error_message": pr.error_message,
+                    }
+                    for pr in prs
+                ],
+            }
+        )
+    return out
+
+
+class IndiaSearchRequest(BaseModel):
+    role: str = Field(min_length=1, max_length=80, pattern=r"^[\w .#+/-]+$")
+    location: str = Field(min_length=1, max_length=80, pattern=r"^[\w .,+/-]+$")
+    approval_id: int | None = None
+    max_results: int | None = Field(default=None, ge=1, le=50)
+    page: int = Field(default=1, ge=1, le=5)
+    transient_only: bool = False
+
+
+@router.post("/india-shortlist/search")
+async def run_india_shortlist(payload: IndiaSearchRequest, db: Session = Depends(get_db)):
+    from careeros.agents.discovery.india_shortlist import (
+        ACTION,
+        BOARDS,
+        SEARCH_URL,
+        TAVILY_URL,
+        search_shortlist,
+        search_tavily,
+    )
+    from careeros.config import get_settings
+    from careeros.db.models import Approval, utcnow
+    from careeros.orchestrator.engine import run_india_shortlist_orchestration
+    from careeros.orchestrator.ledger import (
+        get_budget_snapshot,
+        reserve_batch_budget,
+        settle_batch_budget,
+    )
+    from careeros.services.profile_service import get_or_create_active_profile
+
+    settings = get_settings()
+    use_tavily = bool(settings.tavily_api_key.strip())
+    if use_tavily:
+        provider, destination, key, unit_cost = "Tavily", TAVILY_URL, settings.tavily_api_key, 0.0
+    else:
+        provider, destination, key = "Brave Search", SEARCH_URL, settings.brave_search_api_key
+        unit_cost = settings.careeros_brave_max_cost_per_request_usd
+        if not key.strip() or unit_cost is None:
+            raise HTTPException(
+                503, "Set TAVILY_API_KEY for free-plan search, or configure Brave Search."
+            )
+    count = len(BOARDS) + 1
+    maximum = round(unit_cost * count, 8)
+    if maximum > settings.careeros_max_monthly_usd_budget:
+        raise HTTPException(403, "The monthly search budget is below this run's maximum cost.")
+    role, location = payload.role.strip(), payload.location.strip()
+    if not role or not location:
+        raise HTTPException(422, "Enter both a role and location.")
+    max_results = payload.max_results or settings.careeros_india_shortlist_max_results
+    profile = get_or_create_active_profile(db)
+    extra = {
+        "role": role,
+        "location": location,
+        "domains": [domain for _, domain in BOARDS] + ["public_web"],
+        "maximum_usd": maximum,
+        "max_results": max_results,
+        "page": payload.page,
+        "transient_only": payload.transient_only,
+    }
+    if payload.approval_id is None:
+        approval = create_approval_request(
+            db,
+            profile_id=profile.id,
+            application_id=None,
+            action_type=ACTION,
+            target_destination=destination,
+            dry_run=False,
+            extra=extra,
+            ttl_hours=1,
+        )
+        return {
+            "approval_id": approval.id,
+            "request_count": count,
+            "maximum_usd": maximum,
+            "provider": provider,
+            "credits": count if use_tavily else None,
+            "max_results_per_query": max_results,
+            "page": payload.page,
+        }
+
+    # Verify approval matches reviewed payload & isn't expired BEFORE consuming; reserve funding FIRST (D04)
+    approval = db.get(Approval, payload.approval_id)
+    if not approval or approval.profile_id != profile.id or approval.action_type != ACTION:
+        raise HTTPException(403, "This search approval is unavailable.")
+    expected_hash = compute_payload_hash(
+        action_type=ACTION, target_destination=destination, dry_run=False, extra=extra
+    )
+    if approval.payload_hash != expected_hash:
+        raise HTTPException(403, "Search no longer matches the reviewed role, city, or cost.")
+    if approval.status not in {"pending", "approved"}:
+        raise HTTPException(403, f"Approval cannot be used in state '{approval.status}'.")
+    exp_at = approval.expires_at
+    if exp_at.tzinfo is None:
+        from datetime import timezone
+
+        exp_at = exp_at.replace(tzinfo=timezone.utc)
+    if exp_at <= utcnow():
+        approval.status = "expired"
+        db.commit()
+        raise HTTPException(403, "Approval has expired.")
+
+    provider_key = "tavily" if use_tavily else "brave_search"
+    reservation = reserve_batch_budget(
+        db,
+        provider=provider_key,
+        planned_requests=count,
+        unit_cost_usd=unit_cost,
+        credits_per_request=1.0 if use_tavily else 0.0,
+        unit_kind="free_credits" if use_tavily else "usd",
+        currency="CREDITS" if use_tavily else "USD",
+        provider_call_limit=settings.tavily_monthly_free_credits if use_tavily else 10000,
+    )
+    if not reservation.ok:
+        raise HTTPException(
+            429,
+            "Not enough search budget remains for the 15 boards and the public web. Approval was not consumed.",
+        )
+
+    try:
+        if approval.status == "pending":
+            decide_approval(db, approval_id=approval.id, approve=True)
+        verify_and_consume_approval(
+            db,
+            approval_id=approval.id,
+            expected_action_type=ACTION,
+            expected_destination=destination,
+            expected_dry_run=False,
+            extra=extra,
+        )
+    except ApprovalError as exc:
+        settle_batch_budget(db, reservation=reservation, attempted_count=0, uncertain_count=0)
+        raise HTTPException(403, str(exc)) from exc
+
+    search_fn = search_tavily if use_tavily else search_shortlist
+    orch = await run_india_shortlist_orchestration(
+        db,
+        provider=provider,
+        search_fn=search_fn,
+        key=key,
+        role=role,
+        location=location,
+        max_results=max_results,
+        page=payload.page,
+        reservation=reservation,
+        transient_only=payload.transient_only,
+    )
+    if (orch.get("persisted") or {}).get("persisted_lead_ids"):
+        run_matching_for_active_profile(db)
+    orch["budget"] = get_budget_snapshot(db)
+    return orch
 
 
 @router.post("/inspect-url")
@@ -208,28 +426,6 @@ async def inspect_job_url(
     if result["ok"]:
         run_matching_for_active_profile(db)
     return result
-
-
-@router.get("/runs")
-def list_discovery_runs(limit: int = 20, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
-    runs = db.query(TaskRun).order_by(TaskRun.id.desc()).limit(min(limit, 100)).all()
-    out: list[dict[str, Any]] = []
-    for r in runs:
-        pruns = db.query(ProviderRun).filter(ProviderRun.task_run_id == r.id).all()
-        out.append(
-            {
-                "id": r.id,
-                "task_type": r.task_type,
-                "trigger": r.trigger,
-                "window_key": r.window_key,
-                "status": r.status,
-                "started_at": r.started_at,
-                "finished_at": r.finished_at,
-                "summary": r.summary_json,
-                "provider_runs_count": len(pruns),
-            }
-        )
-    return out
 
 
 @router.post("/runs/{run_id}/cancel")

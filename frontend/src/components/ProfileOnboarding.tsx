@@ -11,6 +11,14 @@ interface Props {
 
 export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloadAll }) => {
   const [weights, setWeights] = useState(profile.preferences.weights);
+  const [scoringPreset, setScoringPreset] = useState<'ds_ml_preset' | 'legacy_baseline'>(
+    profile.preferences.scoring_preset || 'ds_ml_preset',
+  );
+  const [relatedRoles, setRelatedRoles] = useState<string[]>(profile.preferences.related_roles || []);
+  const [excludedKeywordsCsv, setExcludedKeywordsCsv] = useState<string>(
+    (profile.preferences.excluded_title_keywords || []).join(', '),
+  );
+  const [presetPreview, setPresetPreview] = useState<Record<string, unknown> | null>(null);
   const [tiers, setTiers] = useState(profile.preferences.geo_priority_tiers);
   const [synonyms, setSynonyms] = useState(profile.preferences.role_synonyms?.join(', ') || '');
   const [available, setAvailable] = useState(profile.available_from || '');
@@ -77,6 +85,9 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
     });
     setRepos([]);
     setWeights(p.preferences.weights);
+    setScoringPreset(p.preferences.scoring_preset || 'ds_ml_preset');
+    setRelatedRoles(p.preferences.related_roles || []);
+    setExcludedKeywordsCsv((p.preferences.excluded_title_keywords || []).join(', '));
     setTiers(p.preferences.geo_priority_tiers);
     setSynonyms(p.preferences.role_synonyms.join(', '));
     setAvailable(p.available_from || '');
@@ -237,6 +248,9 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
       };
       const preferencesPayload = {
         role_synonyms: csv(synonyms),
+        related_roles: relatedRoles,
+        excluded_title_keywords: csv(excludedKeywordsCsv),
+        scoring_preset: scoringPreset,
         geo_priority_tiers: tiers,
         weights,
         salary_period: extra.period,
@@ -512,7 +526,88 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
               onChange={(e) => setForm({ ...form, mumbai_radius_km: Number(e.target.value) })}
             />
           </div>
+          <div className="field">
+            <label htmlFor="scoring-preset">Scoring Preset</label>
+            <select
+              id="scoring-preset"
+              value={scoringPreset}
+              onChange={(e) => {
+                const next = e.target.value as 'ds_ml_preset' | 'legacy_baseline';
+                setScoringPreset(next);
+                setWeights(
+                  next === 'ds_ml_preset'
+                    ? { skills: 0.3, experience: 0.25, portfolio: 0.2, alignment: 0.15, freshness_employer: 0.1 }
+                    : { skills: 0.3, experience: 0.25, location: 0.2, portfolio: 0.15, alignment: 0.1 },
+                );
+              }}
+            >
+              <option value="ds_ml_preset">DS/ML Full-Time Preset (30/25/20/15/10)</option>
+              <option value="legacy_baseline">Legacy Location-Weighted Baseline</option>
+            </select>
+          </div>
         </div>
+        <div style={{ marginTop: 12 }}>
+          <strong style={{ fontSize: '0.86rem' }}>Separately Selectable Related Roles (optional)</strong>
+          <div className="grid-3" style={{ marginTop: 6 }}>
+            {(
+              profile.preferences.available_related_roles || [
+                'Applied ML Engineer',
+                'AI Engineer',
+                'Generative AI / LLM / RAG Engineer',
+                'NLP Engineer',
+                'Computer Vision Engineer',
+                'Python ML Engineer',
+                'Junior MLOps Engineer',
+              ]
+            ).map((roleName) => (
+              <label className="check" key={roleName}>
+                <input
+                  type="checkbox"
+                  checked={relatedRoles.includes(roleName)}
+                  onChange={(e) =>
+                    setRelatedRoles((prev) =>
+                      e.target.checked
+                        ? [...prev, roleName]
+                        : prev.filter((x) => x !== roleName),
+                    )
+                  }
+                />
+                {roleName}
+              </label>
+            ))}
+          </div>
+        </div>
+        <div className="grid-2" style={{ marginTop: 10 }}>
+          <label className="field">
+            Excluded title / role keywords (comma separated)
+            <input
+              value={excludedKeywordsCsv}
+              onChange={(e) => setExcludedKeywordsCsv(e.target.value)}
+            />
+          </label>
+          <div className="field" style={{ justifyContent: 'flex-end' }}>
+            <button
+              type="button"
+              className="btn"
+              onClick={async () => {
+                try {
+                  setPresetPreview(await api.previewPreset(scoringPreset, relatedRoles));
+                } catch (err) {
+                  setError(String(err));
+                }
+              }}
+            >
+              Preview Preset Impact
+            </button>
+          </div>
+        </div>
+        {presetPreview && (
+          <p className="banner banner-info" style={{ marginTop: 8 }}>
+            Current matching jobs: {String((presetPreview.current as Record<string, unknown>)?.matching_job_count ?? 0)}{' '}
+            → Proposed ({scoringPreset}): {String((presetPreview.proposed as Record<string, unknown>)?.matching_job_count ?? 0)}{' '}
+            out of {String(presetPreview.total_jobs_evaluated ?? 0)} indexed jobs.
+          </p>
+        )}
         <details style={{ marginTop: 14 }}>
           <summary>Search terms, location tiers & score weights</summary>
           <div className="grid-2 extended">

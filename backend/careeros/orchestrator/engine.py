@@ -5,11 +5,10 @@ from __future__ import annotations
 import asyncio
 import secrets
 from time import perf_counter
-from zoneinfo import ZoneInfo
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from careeros.db.models import RequestLog, RunLease
 from careeros.security.url_guard import before_request
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -25,52 +24,51 @@ from careeros.agents.discovery.workers import (
 )
 from careeros.config import get_settings
 from careeros.db.models import Budget, ProviderRun, Source, TaskRun, utcnow
+from careeros.orchestrator.ledger import (
+    BudgetReservation,
+    ensure_ledger_scopes,
+    record_request_attempt,
+    settle_batch_budget,
+)
 from careeros.services.audit_service import log_audit_event
 from careeros.services.profile_service import get_or_create_active_profile
 
+WORKFLOW_SOURCE_PLANS: dict[str, list[str]] = {
+    "india": [
+        "freehire",
+        "jobsforce_india",
+        "greenhouse_direct",
+        "lever_direct",
+        "ashby_direct",
+        "smartrecruiters_direct",
+    ],
+    "remote_worldwide": [
+        "himalayas",
+        "freehire_remote",
+        "weworkremotely",
+        "hn_hiring",
+    ],
+    "international": [
+        "arbeitnow",
+        "adzuna",
+        "jooble",
+        "usajobs",
+        "reed_uk",
+        "sweden_jobsearch",
+        "norway_nav",
+        "workable_direct",
+    ],
+    "india_shortlist": [
+        "tavily_india_shortlist",
+        "brave_india_shortlist",
+    ],
+}
+
 
 def get_or_create_budgets(db: Session) -> tuple[Budget, Budget]:
-    """Return (monthly_usd_budget, daily_calls_budget) rows."""
-    settings = get_settings()
-    now = datetime.now(ZoneInfo("Asia/Kolkata"))
-    month_key = now.strftime("%Y-%m")
-    day_key = now.strftime("%Y-%m-%d")
-
-    monthly = (
-        db.query(Budget)
-        .filter(Budget.period_key == month_key, Budget.scope == "global_monthly")
-        .first()
-    )
-    if monthly is None:
-        monthly = Budget(
-            period_key=month_key,
-            scope="global_monthly",
-            limit_usd=settings.careeros_max_monthly_usd_budget,
-            spent_usd=0.0,
-            limit_calls=10000,
-            used_calls=0,
-        )
-        db.add(monthly)
-
-    daily = (
-        db.query(Budget)
-        .filter(Budget.period_key == day_key, Budget.scope == "daily_provider_calls")
-        .first()
-    )
-    if daily is None:
-        daily = Budget(
-            period_key=day_key,
-            scope="daily_provider_calls",
-            limit_usd=settings.careeros_max_monthly_usd_budget,
-            spent_usd=0.0,
-            limit_calls=settings.careeros_max_daily_provider_calls,
-            used_calls=0,
-        )
-        db.add(daily)
-    daily.limit_calls = settings.careeros_max_daily_provider_calls
-    monthly.limit_usd = settings.careeros_max_monthly_usd_budget
-    db.commit()
-    return monthly, daily
+    """Return (monthly_usd_budget, daily_calls_budget) rows via shared ledger."""
+    scopes = ensure_ledger_scopes(db)
+    return scopes["global_monthly"], scopes["daily_provider_calls"]
 
 
 def request_task_cancel(db: Session, task_run_id: int) -> TaskRun | None:
@@ -125,6 +123,7 @@ async def run_discovery_orchestration(db: Session, **kwargs) -> dict[str, Any]:
 async def _discover(
     db: Session,
     *,
+    workflow_scope: str = "all",
     source_keys: list[str] | None = None,
     max_per_source: int = 15,
     trigger: str = "manual",
@@ -133,6 +132,33 @@ async def _discover(
     max_requests: int | None = None,
 ) -> dict[str, Any]:
     """Run Agent 1 discovery across permitted active sources with partial-failure visibility and budgets."""
+    settings = get_settings()
+    if (
+        workflow_scope == "international"
+        and not settings.international_discovery_enabled
+        and adapters_override is None
+    ):
+        return {
+            "task_run_id": None,
+            "status": "disabled",
+            "workflow_scope": "international",
+            "summary": {
+                "coverage_complete": False,
+                "reason": "International Discovery starts disabled until its sources pass verification checks (D05).",
+                "sources_attempted": 0,
+                "total_fetched": 0,
+                "total_new_canonical": 0,
+                "total_deduped": 0,
+                "providers": [],
+                "partial_failures": [
+                    {
+                        "source": "international",
+                        "reason": "International Discovery disabled until verified",
+                    }
+                ],
+            },
+        }
+
     sources = ensure_default_sources(db)
     profile = get_or_create_active_profile(db)
     pref = profile.preferences
@@ -146,6 +172,7 @@ async def _discover(
             "task_run_id": task_run.id,
             "status": "skipped_duplicate_window",
             "window_key": window_key,
+            "workflow_scope": task_run.workflow_scope,
             "summary": task_run.summary_json,
         }
     if not task_run:
@@ -153,7 +180,8 @@ async def _discover(
             task_type="discovery_run",
             trigger=trigger,
             window_key=window_key,
-            checkpoint_json={"completed_sources": []},
+            workflow_scope=workflow_scope,
+            checkpoint_json={"completed_sources": [], "workflow_scope": workflow_scope},
             started_at=now,
         )
         db.add(task_run)
@@ -164,9 +192,24 @@ async def _discover(
     db.refresh(task_run)
     completed_keys = task_run.checkpoint_json.get("completed_sources", [])
     registry = adapters_override or build_adapter_registry()
+    scope_keys = set(WORKFLOW_SOURCE_PLANS.get(workflow_scope, [])) if workflow_scope != "all" else None
+    effective_keys = set(source_keys) if source_keys else scope_keys
+    if (
+        workflow_scope == "all"
+        and effective_keys is None
+        and not settings.international_discovery_enabled
+        and adapters_override is None
+    ):
+        # Keep unverified international sources excluded from default all-runs unless explicitly enabled
+        intl_only = set(WORKFLOW_SOURCE_PLANS["international"])
+    else:
+        intl_only = set()
+
     selected_sources: list[Source] = []
     for src in sources:
-        if source_keys and src.adapter_key not in source_keys:
+        if effective_keys is not None and src.adapter_key not in effective_keys:
+            continue
+        if src.adapter_key in intl_only:
             continue
         if src.adapter_key in completed_keys or src.requires_credentials or src.cost_per_call_usd:
             continue
@@ -178,9 +221,12 @@ async def _discover(
 
     from careeros.agents.discovery.workers import active_boards
 
+    active_roles = list(pref.target_roles_json if pref else ["Data Scientist", "ML Engineer"]) + list(
+        (pref.related_roles_json if pref else []) or []
+    )
     query = DiscoveryQuery(
         watchlist=active_boards(sources),
-        target_roles=pref.target_roles_json if pref else ["Data Scientist", "AI Engineer"],
+        target_roles=active_roles,
         role_synonyms=pref.role_synonyms_json if pref else [],
         max_per_source=max_per_source,
     )
@@ -238,7 +284,15 @@ async def _discover(
                 if refusal:
                     db.rollback()
                     raise ValueError(refusal)
-                db.add(RequestLog(provider=key, requested_at=t))
+                record_request_attempt(
+                    db,
+                    provider=key,
+                    status="attempted",
+                    cost_usd=0.0,
+                    credits_used=0.0,
+                    workflow_scope=workflow_scope,
+                    task_run_id=task_run.id,
+                )
                 daily_budget.used_calls += 1
                 monthly_budget.used_calls += 1
                 counter += 1
@@ -311,6 +365,7 @@ async def _discover(
 
         new_count = 0
         dedup_count = 0
+        invalid_count = 0
         if res.status in {"success", "partial"}:
             for cand in res.candidates:
                 try:
@@ -322,6 +377,7 @@ async def _discover(
                 except (ValueError, TypeError, AttributeError, SQLAlchemyError, OverflowError):
                     res.status = "partial"
                     res.error_message = "Invalid listing rejected"
+                    invalid_count += 1
                     continue
                 all_raw_candidates.append(cand)
                 if created:
@@ -329,6 +385,22 @@ async def _discover(
                 else:
                     dedup_count += 1
         pr.status, pr.error_message = res.status, res.error_message[:1000]
+        status_label = (
+            "completed_with_jobs"
+            if res.status == "success" and (new_count + dedup_count) > 0
+            else ("completed_empty" if res.status == "success" else res.status)
+        )
+        pr.funnel_json = {
+            "source_key": src.adapter_key,
+            "workflow_scope": workflow_scope,
+            "status_label": status_label,
+            "requests": counter,
+            "raw_returned": len(res.candidates),
+            "invalid_rejected": invalid_count,
+            "duplicates_merged": dedup_count,
+            "new_created": new_count,
+            "existing_updated": dedup_count,
+        }
         if res.status == "success":
             src.last_successful_run_at = utcnow()
             src.last_error = ""
@@ -358,10 +430,13 @@ async def _discover(
             {
                 "source": src.adapter_key,
                 "status": res.status,
+                "status_label": (pr.funnel_json or {}).get("status_label", res.status),
                 "requests": counter,
                 "fetched": new_count + dedup_count,
+                "invalid": invalid_count,
                 "new": new_count,
                 "deduped": dedup_count,
+                "funnel": pr.funnel_json,
                 "duration_ms": res.duration_ms,
                 "error": res.error_message,
             }
@@ -419,5 +494,186 @@ async def _discover(
     return {
         "task_run_id": task_run.id,
         "status": final_status,
+        "workflow_scope": workflow_scope,
         "summary": summary,
+    }
+
+
+async def run_india_shortlist_orchestration(
+    db: Session,
+    *,
+    provider: str,
+    search_fn: Any,
+    key: str,
+    role: str,
+    location: str,
+    max_results: int,
+    page: int,
+    reservation: BudgetReservation,
+    transient_only: bool = False,
+) -> dict[str, Any]:
+    """Run the 15-board + public web shortlist through TaskRun, ProviderRun, RequestLog, and lead persistence."""
+    from careeros.agents.discovery.india_shortlist import (
+        ensure_shortlist_source,
+        persist_shortlist_leads,
+    )
+
+    now = utcnow()
+    src = ensure_shortlist_source(db, provider)
+    task_run = TaskRun(
+        task_type="discovery_run",
+        trigger="manual",
+        workflow_scope="india_shortlist",
+        checkpoint_json={"provider": provider, "role": role, "location": location},
+        started_at=now,
+        status="running",
+        lease_owner="local-orchestrator",
+        lease_expires_at=now + timedelta(minutes=15),
+    )
+    db.add(task_run)
+    db.flush()
+
+    pr = ProviderRun(
+        task_run_id=task_run.id,
+        source_id=src.id,
+        query_json={
+            "role": role,
+            "location": location,
+            "max_results": max_results,
+            "page": page,
+            "provider": provider,
+        },
+        status="running",
+        started_at=now,
+    )
+    db.add(pr)
+    db.flush()
+
+    started = perf_counter()
+    boards: list[dict[str, Any]] = []
+    search_error = ""
+    try:
+        async with httpx.AsyncClient(timeout=7, follow_redirects=False, trust_env=False) as client:
+            try:
+                boards = await search_fn(
+                    client, key, role, location, max_results=max_results, page=page
+                )
+            except TypeError:
+                # Preserve compatibility with pre-existing mocked search functions in tests
+                boards = await search_fn(client, key, role, location)
+    except Exception as exc:
+        search_error = type(exc).__name__
+
+    duration_ms = int((perf_counter() - started) * 1000)
+
+    # Compute honest attempted vs uncertain vs skipped counts for settlement
+    if search_error:
+        attempted_count = 0
+        uncertain_count = reservation.planned_requests
+    elif boards:
+        has_attempt_flags = any("attempted" in b for b in boards)
+        if has_attempt_flags:
+            attempted_count = sum(
+                1 for b in boards if b.get("attempted", True) and not b.get("uncertain", False)
+            )
+            uncertain_count = sum(1 for b in boards if b.get("uncertain", False))
+        else:
+            attempted_count = len(boards)
+            uncertain_count = 0
+    else:
+        attempted_count = reservation.planned_requests
+        uncertain_count = 0
+
+    provider_key = "tavily" if provider.lower() == "tavily" else "brave_search"
+    for _ in range(attempted_count):
+        record_request_attempt(
+            db,
+            provider=provider_key,
+            status="attempted",
+            cost_usd=reservation.unit_cost_usd,
+            credits_used=reservation.credits_per_request,
+            workflow_scope="india_shortlist",
+            task_run_id=task_run.id,
+        )
+    for _ in range(uncertain_count):
+        record_request_attempt(
+            db,
+            provider=provider_key,
+            status="uncertain",
+            cost_usd=reservation.unit_cost_usd,
+            credits_used=reservation.credits_per_request,
+            workflow_scope="india_shortlist",
+            task_run_id=task_run.id,
+        )
+
+    settlement = settle_batch_budget(
+        db,
+        reservation=reservation,
+        attempted_count=attempted_count,
+        uncertain_count=uncertain_count,
+    )
+
+    persist_summary = persist_shortlist_leads(
+        db,
+        provider=provider,
+        role=role,
+        location=location,
+        boards=boards,
+        provider_run_id=pr.id,
+        transient_only=transient_only,
+    )
+
+    total_leads = sum(len(b.get("leads", [])) for b in boards)
+    diag_agg = {
+        "raw_returned": sum(int((b.get("diagnostics") or {}).get("raw_count", len(b.get("leads", [])))) for b in boards),
+        "rejected_host_count": sum(int((b.get("diagnostics") or {}).get("rejected_host_count", 0)) for b in boards),
+        "invalid_url_count": sum(int((b.get("diagnostics") or {}).get("invalid_url_count", 0)) for b in boards),
+        "duplicate_crosspost_count": sum(int((b.get("diagnostics") or {}).get("duplicate_crosspost_count", 0)) for b in boards),
+        "generic_page_count": sum(int((b.get("diagnostics") or {}).get("generic_page_count", 0)) for b in boards),
+        "leads_returned": total_leads,
+        "persisted_created": persist_summary["created_count"],
+        "persisted_deduped": persist_summary["deduped_count"],
+        "skipped_generic_pages": persist_summary["skipped_generic_pages"],
+        "attempted_queries": attempted_count,
+        "uncertain_queries": uncertain_count,
+        "skipped_queries": settlement["released_requests"],
+        "board_statuses": [
+            {"name": b.get("name"), "status": b.get("status"), "kept": len(b.get("leads", []))}
+            for b in boards
+        ],
+    }
+    if search_error:
+        pr.status = "failed"
+        pr.error_message = search_error
+    elif settlement["released_requests"] > 0 or uncertain_count > 0:
+        pr.status = "partial"
+    else:
+        pr.status = "success"
+    pr.finished_at = utcnow()
+    pr.duration_ms = duration_ms
+    pr.items_fetched = total_leads
+    pr.items_new = persist_summary["created_count"]
+    pr.items_deduped = persist_summary["deduped_count"]
+    pr.cost_usd = settlement["charged_usd"]
+    pr.funnel_json = diag_agg
+
+    task_run.status = "completed" if pr.status == "success" else ("partial" if total_leads > 0 else pr.status)
+    task_run.finished_at = utcnow()
+    task_run.summary_json = {
+        "workflow_scope": "india_shortlist",
+        "provider": provider,
+        "funnel": diag_agg,
+        "settlement": settlement,
+        "persisted_lead_ids": persist_summary["persisted_lead_ids"],
+    }
+    db.commit()
+
+    return {
+        "task_run_id": task_run.id,
+        "provider_run_id": pr.id,
+        "boards": boards,
+        "reserved_usd": settlement["charged_usd"],
+        "settlement": settlement,
+        "funnel": diag_agg,
+        "persisted": persist_summary,
     }

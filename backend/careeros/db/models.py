@@ -61,6 +61,46 @@ DEFAULT_MATCH_WEIGHTS = {
     "alignment": 0.10,
 }
 
+DS_ML_MATCH_WEIGHTS = {
+    "skills": 0.30,
+    "experience": 0.25,
+    "portfolio": 0.20,
+    "alignment": 0.15,
+    "freshness_employer": 0.10,
+}
+
+RELATED_ROLE_OPTIONS = [
+    "Applied ML Engineer",
+    "AI Engineer",
+    "Generative AI / LLM / RAG Engineer",
+    "NLP Engineer",
+    "Computer Vision Engineer",
+    "Python ML Engineer",
+    "Junior MLOps Engineer",
+]
+
+DEFAULT_EXCLUDED_TITLE_KEYWORDS = [
+    "analyst",
+    "bi",
+    "business intelligence",
+    "mis",
+    "reporting",
+    "intern",
+    "internship",
+    "unpaid",
+    "freelance",
+    "contract",
+    "part-time",
+    "senior",
+    "sr",
+    "lead",
+    "staff",
+    "principal",
+    "director",
+    "architect",
+    "manager",
+]
+
 
 class Profile(Base):
     __tablename__ = "profiles"
@@ -126,23 +166,25 @@ class Preference(Base):
         JSON,
         default=lambda: [
             "Data Scientist",
-            "Data Analyst",
             "ML Engineer",
-            "AI Engineer",
-            "Generative AI / LLM / RAG Engineer",
         ],
+        nullable=False,
+    )
+    related_roles_json: Mapped[list[str]] = mapped_column(
+        JSON,
+        default=list,
         nullable=False,
     )
     role_synonyms_json: Mapped[list[str]] = mapped_column(
         JSON,
         default=lambda: [
             "Junior Data Scientist",
+            "Data Scientist I",
+            "Graduate Data Scientist",
+            "Fresher Data Scientist",
+            "Junior ML Engineer",
             "Associate ML Engineer",
-            "Applied AI Engineer",
-            "LLM Engineer",
-            "RAG Engineer",
-            "Data Science Intern",
-            "Machine Learning Intern",
+            "Machine Learning Engineer",
         ],
         nullable=False,
     )
@@ -151,7 +193,12 @@ class Preference(Base):
     include_stretch_roles: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     employment_types_json: Mapped[list[str]] = mapped_column(
         JSON,
-        default=lambda: ["full_time", "internship", "contract"],
+        default=lambda: ["full_time"],
+        nullable=False,
+    )
+    excluded_title_keywords_json: Mapped[list[str]] = mapped_column(
+        JSON,
+        default=lambda: list(DEFAULT_EXCLUDED_TITLE_KEYWORDS),
         nullable=False,
     )
     work_modes_json: Mapped[list[str]] = mapped_column(
@@ -167,8 +214,11 @@ class Preference(Base):
     salary_max: Mapped[int | None] = mapped_column(Integer, nullable=True)
     salary_currency: Mapped[str] = mapped_column(String(16), default="INR", nullable=False)
     salary_period: Mapped[str] = mapped_column(String(24), default="annual", nullable=False)
+    scoring_preset: Mapped[str] = mapped_column(
+        String(32), default="ds_ml_preset", nullable=False
+    )
     weights_json: Mapped[dict[str, float]] = mapped_column(
-        JSON, default=lambda: dict(DEFAULT_MATCH_WEIGHTS), nullable=False
+        JSON, default=lambda: dict(DS_ML_MATCH_WEIGHTS), nullable=False
     )
     cron_discovery: Mapped[str] = mapped_column(String(64), default="0 6 * * *", nullable=False)
     cron_briefing: Mapped[str] = mapped_column(String(64), default="0 8 * * *", nullable=False)
@@ -319,6 +369,7 @@ class TaskRun(Base):
         String(32), default="manual", nullable=False
     )  # manual | scheduled | recovery
     window_key: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    workflow_scope: Mapped[str] = mapped_column(String(32), default="all", nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="queued", nullable=False, index=True)
     lease_owner: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     lease_expires_at: Mapped[datetime | None] = mapped_column(
@@ -356,6 +407,7 @@ class ProviderRun(Base):
     items_deduped: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    funnel_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     error_message: Mapped[str] = mapped_column(Text, default="", nullable=False)
 
 
@@ -432,6 +484,9 @@ class JobCanonical(Base):
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    is_lead: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    retention_mode: Mapped[str] = mapped_column(String(32), default="full", nullable=False)
+    legal_eligibility_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     content_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     dedup_fingerprint: Mapped[str] = mapped_column(
         String(64), unique=True, nullable=False, index=True
@@ -534,12 +589,15 @@ class MatchAssessment(Base):
     location_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     portfolio_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     alignment_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    freshness_employer_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     weights_json: Mapped[dict[str, float]] = mapped_column(JSON, default=dict, nullable=False)
     matched_skills_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     skill_gaps_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     evidence_citations_json: Mapped[list[dict[str, Any]]] = mapped_column(
         JSON, default=list, nullable=False
     )
+    strongest_evidence: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    biggest_blocker: Mapped[str] = mapped_column(String(300), default="", nullable=False)
     salary_uncertainty_note: Mapped[str] = mapped_column(String(300), default="", nullable=False)
     employer_summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
     learning_recommendations_json: Mapped[list[str]] = mapped_column(
@@ -750,6 +808,9 @@ class Budget(Base):
     spent_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     limit_calls: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
     used_calls: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    currency: Mapped[str] = mapped_column(String(16), default="USD", nullable=False)
+    unit_kind: Mapped[str] = mapped_column(String(24), default="mixed", nullable=False)
+    resets_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
     )
@@ -814,3 +875,8 @@ class RequestLog(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     provider: Mapped[str] = mapped_column(String(80), index=True)
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    status: Mapped[str] = mapped_column(String(24), default="attempted", nullable=False)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    credits_used: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    workflow_scope: Mapped[str] = mapped_column(String(32), default="all", nullable=False)
+    task_run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)

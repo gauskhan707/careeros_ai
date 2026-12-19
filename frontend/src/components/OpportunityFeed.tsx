@@ -149,6 +149,7 @@ export const OpportunityFeed: React.FC<Props> = ({
                 <span className={`badge ${job.is_demo ? 'badge-demo' : 'badge-live'}`}>
                   {job.is_demo ? 'DEMO FIXTURE' : 'LIVE SOURCE'}
                 </span>
+                {job.is_lead && <span className="badge badge-warn">PUBLIC LEAD · UNVERIFIED</span>}
                 <span className="badge badge-neutral">{formatGeoBadge(job)}</span>
                 <span className="badge badge-neutral" style={{ textTransform: 'capitalize' }}>
                   {job.work_mode}
@@ -368,6 +369,23 @@ export const OpportunityFeed: React.FC<Props> = ({
           </div>
         </div>
         <div className="filter-grid">
+          <div className="field">
+            <label htmlFor="feed-queue">Queue</label>
+            <select
+              id="feed-queue"
+              value={filters.queue || ''}
+              onChange={(e) => {
+                setPage(0);
+                setFilters({ ...filters, queue: e.target.value });
+              }}
+            >
+              <option value="">All Queues</option>
+              <option value="india">India Roles</option>
+              <option value="remote_worldwide">Worldwide Remote Queue</option>
+              <option value="international">International Relocation</option>
+              <option value="leads">Public Index Leads</option>
+            </select>
+          </div>
           {Object.entries({
             employment_type: ['Job type', 'full_time', 'internship', 'contract', 'freelance'],
             max_years: ['Required experience', '0', '1', '2', '3', '5'],
@@ -570,13 +588,25 @@ export const OpportunityFeed: React.FC<Props> = ({
                     Heuristic Breakdown ({Math.round(selectedJob.match.overall_score)}% ·{' '}
                     {selectedJob.match.score_version})
                   </div>
+                  {selectedJob.match.strongest_evidence && (
+                    <div style={{ fontSize: '0.82rem', marginBottom: '4px' }}>
+                      <strong>Strongest evidence:</strong> {selectedJob.match.strongest_evidence}
+                    </div>
+                  )}
+                  {selectedJob.match.biggest_blocker && (
+                    <div style={{ fontSize: '0.82rem', marginBottom: '8px', color: 'var(--warn)' }}>
+                      <strong>Biggest blocker:</strong> {selectedJob.match.biggest_blocker}
+                    </div>
+                  )}
                   {(
                     [
                       ['Skills', selectedJob.match.skills_score],
                       ['Experience', selectedJob.match.experience_score],
-                      ['Location', selectedJob.match.location_score],
-                      ['Portfolio', selectedJob.match.portfolio_score],
-                      ['Alignment', selectedJob.match.alignment_score],
+                      ['Portfolio & Projects', selectedJob.match.portfolio_score],
+                      ['Role Alignment', selectedJob.match.alignment_score],
+                      selectedJob.match.score_version.startsWith('dsml')
+                        ? ['Freshness & Employer', selectedJob.match.freshness_employer_score ?? 0]
+                        : ['Location', selectedJob.match.location_score],
                     ] as Array<[string, number]>
                   ).map(([lbl, val]) => (
                     <div key={lbl} style={{ marginBottom: '6px' }}>
@@ -599,6 +629,30 @@ export const OpportunityFeed: React.FC<Props> = ({
                   </div>
                 </div>
               )}
+
+              {selectedJob.legal_eligibility &&
+                Object.keys(selectedJob.legal_eligibility).length > 0 && (
+                  <div style={{ marginBottom: '12px' }}>
+                    <strong style={{ fontSize: '0.88rem' }}>
+                      Geography, Payroll, Visa & Relocation Signals:
+                    </strong>
+                    <ul style={{ paddingLeft: '18px', margin: '6px 0', fontSize: '0.82rem' }}>
+                      {(['india_eligible', 'payroll', 'timezone', 'relocation', 'visa_sponsorship'] as const).map(
+                        (ax) => {
+                          const axis = selectedJob.legal_eligibility?.[ax];
+                          if (!axis || typeof axis !== 'object') return null;
+                          return (
+                            <li key={ax}>
+                              <strong>{ax.replaceAll('_', ' ')}:</strong>{' '}
+                              {String(axis.status || 'unknown')}
+                              {axis.evidence ? ` — ${String(axis.evidence)}` : ''}
+                            </li>
+                          );
+                        },
+                      )}
+                    </ul>
+                  </div>
+                )}
 
               {selectedJob.eligibility && (
                 <div style={{ marginBottom: '12px' }}>

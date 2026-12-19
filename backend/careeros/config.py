@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
+from typing import Tuple, Type
 
 from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
+
+
+def _dotenv_disabled() -> bool:
+    return os.getenv("CAREEROS_DISABLE_DOTENV", "").strip().lower() in {"1", "true", "yes"}
 
 
 class Settings(BaseSettings):
@@ -21,6 +27,19 @@ class Settings(BaseSettings):
         extra="ignore",
         case_sensitive=False,
     )
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: Type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> Tuple[PydanticBaseSettingsSource, ...]:
+        if _dotenv_disabled():
+            return (init_settings, env_settings, file_secret_settings)
+        return (init_settings, env_settings, dotenv_settings, file_secret_settings)
 
     careeros_env: str = Field(default="development")
     careeros_host: str = Field(default="127.0.0.1")
@@ -45,7 +64,12 @@ class Settings(BaseSettings):
 
     adzuna_app_id: str = Field(default="")
     adzuna_app_key: str = Field(default="")
-    brave_search_api_key: str = Field(default="")
+    tavily_api_key: str = Field(default="", repr=False)
+    brave_search_api_key: str = Field(default="", repr=False)
+    careeros_brave_max_cost_per_request_usd: float | None = Field(default=None, ge=0.0)
+    careeros_india_shortlist_max_results: int = Field(default=20, ge=1, le=50)
+    tavily_monthly_free_credits: int = Field(default=1000, ge=0)
+    international_discovery_enabled: bool = Field(default=False)
     exa_api_key: str = Field(default="")
     jsearch_api_key: str = Field(default="")
     theirstack_api_key: str = Field(default="")

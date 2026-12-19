@@ -123,6 +123,9 @@ def upsert_normalized_job(
             verified_at=now if norm.verification_status == "verified_open" else None,
             expires_at=norm.expires_at,
             is_demo=False,
+            is_lead=norm.is_lead,
+            retention_mode=norm.retention_mode,
+            legal_eligibility_json=norm.legal_eligibility,
             content_version=1,
             dedup_fingerprint=norm.dedup_fingerprint,
         )
@@ -131,8 +134,8 @@ def upsert_normalized_job(
         created = True
     else:
         existing.last_seen_at = now
-        # Upgrade official ATS apply URL when a direct ATS source reports the same requisition
-        if cand.is_direct_ats or existing.verified_at is None:
+        # Upgrade official ATS apply URL only when direct ATS reports or when prior observation wasn't directly verified
+        if cand.is_direct_ats or (existing.verified_at is None and existing.verification_status != "verified_open"):
             keys = (
                 "canonical_title",
                 "canonical_url",
@@ -155,13 +158,18 @@ def upsert_normalized_job(
                 "salary_period",
                 "salary_known",
                 "expires_at",
-                "verification_status",
                 "normalized_role_family",
             )
             changed = {key: getattr(norm, key) for key in keys}
+            # Direct ATS owns verified_open & official apply URL; aggregator observations must never bump stale direct verification
+            if cand.is_direct_ats or existing.is_lead:
+                changed["verification_status"] = norm.verification_status
             changed.update(
                 required_skills_json=norm.required_skills,
+                preferred_skills_json=norm.preferred_skills,
                 injection_flags_json=norm.injection_flags,
+                legal_eligibility_json=norm.legal_eligibility,
+                retention_mode=norm.retention_mode,
                 description_text=norm.description_text if source.retention_allowed else "",
             )
             if any(getattr(existing, k) != v for k, v in changed.items()):
@@ -170,6 +178,7 @@ def upsert_normalized_job(
                     setattr(existing, key, value)
             if cand.is_direct_ats:
                 existing.verified_at = now
+                existing.is_lead = False
                 existing.requisition_id = norm.requisition_id or existing.requisition_id
         if not existing.posted_at and norm.posted_at:
             existing.posted_at = norm.posted_at
@@ -214,24 +223,103 @@ def upsert_normalized_job(
     return existing, created
 
 
-def refresh_expiry(db: Session) -> None:
-    """Revoke stale verification without inferring closure from a partial search."""
+def refresh_expiry(db: Session) -> list[int]:
+    """Revoke stale verification (>48h direct check, >7d observation) and invalidate dependent matches/briefs."""
     from datetime import timedelta
+    from careeros.db.models import DailyBriefing, EligibilityAssessment, MatchAssessment
 
     now = utcnow()
     jobs = db.query(JobCanonical).filter(JobCanonical.is_demo.is_(False))
-    expired = jobs.filter(
-        JobCanonical.expires_at <= now,
-        JobCanonical.verification_status.notin_(["expired", "withdrawn"]),
-    ).update({"verification_status": "expired"}, synchronize_session=False)
-    stale = jobs.filter(
-        JobCanonical.verification_status.in_(["verified_open", "probably_open"]),
-        JobCanonical.last_seen_at < now - timedelta(days=7),
-    ).update({"verification_status": "unknown"}, synchronize_session=False)
-    old_checks = jobs.filter(
-        JobCanonical.verification_status == "verified_open",
-        JobCanonical.verified_at < now - timedelta(days=2),
-    ).update({"verification_status": "unknown"}, synchronize_session=False)
-    if expired or stale or old_checks:
-        db.commit()
-        db.expire_all()
+    expired_ids = [
+        r[0]
+        for r in jobs.filter(
+            JobCanonical.expires_at <= now,
+            JobCanonical.verification_status.notin_(["expired", "withdrawn"]),
+        )
+        .with_entities(JobCanonical.id)
+        .all()
+    ]
+    stale_obs_ids = [
+        r[0]
+        for r in jobs.filter(
+            JobCanonical.verification_status.in_(["verified_open", "probably_open"]),
+            JobCanonical.last_seen_at < now - timedelta(days=7),
+        )
+        .with_entities(JobCanonical.id)
+        .all()
+    ]
+    stale_direct_ids = [
+        r[0]
+        for r in jobs.filter(
+            JobCanonical.verification_status == "verified_open",
+            JobCanonical.verified_at < now - timedelta(days=2),
+        )
+        .with_entities(JobCanonical.id)
+        .all()
+    ]
+
+    changed_ids = sorted(set(expired_ids + stale_obs_ids + stale_direct_ids))
+    if not changed_ids:
+        return []
+
+    if expired_ids:
+        db.query(JobCanonical).filter(JobCanonical.id.in_(expired_ids)).update(
+            {"verification_status": "expired"}, synchronize_session=False
+        )
+        db.query(EligibilityAssessment).filter(
+            EligibilityAssessment.job_canonical_id.in_(expired_ids),
+            EligibilityAssessment.status != "ineligible",
+        ).update(
+            {
+                "status": "ineligible",
+                "missing_requirements_json": ["Posting is expired"],
+            },
+            synchronize_session=False,
+        )
+        db.query(MatchAssessment).filter(
+            MatchAssessment.job_canonical_id.in_(expired_ids)
+        ).update(
+            {"next_action": "Skipped: posting expired; invalidated cached recommendation."},
+            synchronize_session=False,
+        )
+
+    stale_only_ids = sorted((set(stale_obs_ids) | set(stale_direct_ids)) - set(expired_ids))
+    if stale_only_ids:
+        db.query(JobCanonical).filter(JobCanonical.id.in_(stale_only_ids)).update(
+            {"verification_status": "unknown"}, synchronize_session=False
+        )
+        db.query(EligibilityAssessment).filter(
+            EligibilityAssessment.job_canonical_id.in_(stale_only_ids),
+            EligibilityAssessment.status.in_(["eligible", "potentially_eligible"]),
+        ).update(
+            {
+                "status": "unknown",
+                "uncertain_fields_json": [
+                    "Stale verification (>48h direct or >7d observation); re-verify before acting."
+                ],
+            },
+            synchronize_session=False,
+        )
+        db.query(MatchAssessment).filter(
+            MatchAssessment.job_canonical_id.in_(stale_only_ids)
+        ).update(
+            {"next_action": "Stale verification: recheck original posting before applying."},
+            synchronize_session=False,
+        )
+
+    changed_set = set(changed_ids)
+    for briefing in db.query(DailyBriefing).all():
+        top = (briefing.highlights_json or {}).get("top_matches", [])
+        if any(int(item.get("job_id", -1)) in changed_set for item in top):
+            filtered = [item for item in top if int(item.get("job_id", -1)) not in changed_set]
+            briefing.highlights_json = {**(briefing.highlights_json or {}), "top_matches": filtered}
+            warnings = list(briefing.partial_warnings_json or [])
+            note = "Some previously highlighted jobs became stale or expired and were removed."
+            if note not in warnings:
+                warnings.append(note)
+                briefing.partial_warnings_json = warnings
+            briefing.status = "stale"
+
+    db.commit()
+    db.expire_all()
+    return changed_ids

@@ -41,11 +41,13 @@ class GeoTierConfig(BaseModel):
 
 class PreferenceUpdateIn(BaseModel):
     target_roles: list[str] | None = None
+    related_roles: list[str] | None = None
     role_synonyms: list[str] | None = None
     experience_min_years: float | None = Field(default=None, ge=0.0, le=50.0)
     experience_max_years: float | None = Field(default=None, ge=0.0, le=50.0)
     include_stretch_roles: bool | None = None
     employment_types: list[str] | None = None
+    excluded_title_keywords: list[str] | None = None
     work_modes: list[str] | None = None
     geo_priority_tiers: list[GeoTierConfig] | None = None
     mumbai_radius_km: int | None = Field(default=None, ge=5, le=200)
@@ -53,6 +55,7 @@ class PreferenceUpdateIn(BaseModel):
     salary_max: int | None = Field(default=None, ge=0)
     salary_currency: str | None = Field(default=None, max_length=16)
     salary_period: str | None = Field(default=None, max_length=24)
+    scoring_preset: Literal["ds_ml_preset", "legacy_baseline"] | None = None
     weights: dict[str, float] | None = None
     cron_discovery: str | None = None
     cron_briefing: str | None = None
@@ -73,7 +76,7 @@ class PreferenceUpdateIn(BaseModel):
     @classmethod
     def check_weights(cls, value):
         if value and not set(value).issubset(
-            {"skills", "experience", "location", "portfolio", "alignment"}
+            {"skills", "experience", "location", "portfolio", "alignment", "freshness_employer"}
         ):
             raise ValueError("Unknown score dimension")
         if value is not None and (
@@ -96,11 +99,14 @@ class PreferenceOut(BaseModel):
     id: int
     profile_id: int
     target_roles: list[str]
+    related_roles: list[str]
+    available_related_roles: list[str]
     role_synonyms: list[str]
     experience_min_years: float
     experience_max_years: float
     include_stretch_roles: bool
     employment_types: list[str]
+    excluded_title_keywords: list[str]
     work_modes: list[str]
     geo_priority_tiers: list[GeoTierConfig]
     mumbai_radius_km: int
@@ -108,6 +114,7 @@ class PreferenceOut(BaseModel):
     salary_max: int | None
     salary_currency: str
     salary_period: str
+    scoring_preset: str
     weights: dict[str, float]
     cron_discovery: str
     cron_briefing: str

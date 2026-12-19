@@ -379,13 +379,27 @@ def test_all_nine_tiers_and_related_toggle(client):
         for tier in reversed(range(1, 10)):
             db.add(
                 JobCanonical(
+                    canonical_title="Junior Data Scientist",
+                    normalized_role_family="data_scientist",
+                    employer_name="Role Filter",
+                    canonical_url=f"https://example.org/ds/{tier}",
+                    official_apply_url=f"https://example.org/ds/{tier}",
+                    dedup_fingerprint=f"filter-ds-{tier}",
+                    geo_tier=tier,
+                    employment_type="full_time",
+                    verification_status="probably_open",
+                )
+            )
+            db.add(
+                JobCanonical(
                     canonical_title="Junior Data Analyst",
                     normalized_role_family="data_analyst",
-                    employer_name="Role Filter",
-                    canonical_url=f"https://example.org/{tier}",
-                    official_apply_url=f"https://example.org/{tier}",
-                    dedup_fingerprint=f"filter-{tier}",
+                    employer_name="Analyst Excluded",
+                    canonical_url=f"https://example.org/da/{tier}",
+                    official_apply_url=f"https://example.org/da/{tier}",
+                    dedup_fingerprint=f"filter-da-{tier}",
                     geo_tier=tier,
+                    employment_type="full_time",
                     verification_status="probably_open",
                 )
             )
@@ -405,3 +419,7 @@ def test_all_nine_tiers_and_related_toggle(client):
     assert client.get(path).json()["total"] == 10
     filtered = client.get(path + "&target_only=true").json()
     assert [r["geo_tier"] for r in filtered["items"]] == list(range(1, 10))
+    # Default DS/ML preset excludes Analyst until explicitly opted in
+    assert client.get("/api/jobs?q=Analyst%20Excluded&target_only=true").json()["total"] == 0
+    client.put("/api/profile", json={"preferences": {"related_roles": ["Data Analyst"]}})
+    assert client.get("/api/jobs?q=Analyst%20Excluded&target_only=true").json()["total"] == 9
