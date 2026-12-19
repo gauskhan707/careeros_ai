@@ -3,13 +3,22 @@
 from __future__ import annotations
 
 import secrets
+import hmac
 
-from fastapi import Header, HTTPException, status
+from fastapi import Header, HTTPException, Request, status
 
 from careeros.config import get_settings
 
 
+GOOGLE_CALLBACKS = {"/api/integrations/google/callback", "/api/integrations/google/oauth/callback"}
+
+
+def google_callback_proof(state: str, token: str) -> str:
+    return hmac.digest(token.encode(), ("google-callback:" + state).encode(), "sha256").hex()
+
+
 def verify_api_access(
+    request: Request,
     authorization: str | None = Header(default=None),
     x_careeros_token: str | None = Header(default=None),
 ) -> None:
@@ -18,6 +27,14 @@ def verify_api_access(
     expected = settings.careeros_auth_token.strip()
     if not expected:
         return
+
+    # A top-level OAuth return cannot attach a bearer header. Only the browser that
+    # authenticated /start receives proof for this one pending, expiring PKCE state.
+    if request.method == "GET" and request.url.path in GOOGLE_CALLBACKS:
+        state = request.query_params.get("state", "")
+        proof = request.cookies.get("careeros_google_return", "")
+        if state and proof.isascii() and secrets.compare_digest(proof, google_callback_proof(state, expected)):
+            return
 
     supplied = ""
     if x_careeros_token:

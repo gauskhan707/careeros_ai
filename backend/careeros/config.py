@@ -142,7 +142,7 @@ class Settings(BaseSettings):
             "calendar": bool(self.calendar_readonly_token),
             "google_oauth": bool(
                 self.google_client_id.strip() and self.google_client_secret.strip()
-            ),
+            ) or (self.data_dir / ".google-client.enc").is_file(),
         }
 
 

@@ -74,6 +74,22 @@ def test_resume_uses_event_loop_and_pause_survives_restart(client, monkeypatch):
     assert client.put("/api/profile", json={"preferences": {"cron_discovery": "* * * * *"}}).status_code == 422
 
 
+async def test_daily_coverage_distinguishes_missed_from_zero_yield(isolated_env):
+    from careeros.orchestrator.scheduler import weekly_source_insights
+
+    with get_session_factory()() as db:
+        before = weekly_source_insights(db)["daily_history"]
+        assert len(before) == 7 and all(day["new_listings"] is None for day in before)
+        now = datetime.now(IST)
+        fixture = {"freehire": _SingleJobAdapter("freehire", "REPEAT", "Junior ML Engineer")}
+        await run_scheduled_window(db, now_ist=now, adapters_override=fixture)
+        await run_scheduled_window(db, now_ist=now, adapters_override=fixture)
+        report = weekly_source_insights(db)["daily_history"][0]
+        assert report["windows"] == 1 and report["briefing"] == "ready"
+        assert report["sources_successful"] == report["sources_read"] == 1
+        assert report["new_listings"] == 1
+
+
 class _SingleJobAdapter:
     def __init__(self, key: str, req_id: str, title: str, fail: bool = False) -> None:
         self.source_key = key

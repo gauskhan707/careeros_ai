@@ -310,6 +310,30 @@ async def evaluate_missed_runs_on_startup(
 
 def weekly_source_insights(db: Session) -> dict[str, Any]:
     """Generate weekly source performance and career pipeline insights without fake metrics."""
+    today = datetime.now(IST).date()
+    dates = [(today - timedelta(days=i)).isoformat() for i in range(7)]
+    profile = get_or_create_active_profile(db)
+    reports = dict(db.query(DailyBriefing.briefing_date, DailyBriefing.status).filter(
+        DailyBriefing.profile_id == profile.id, DailyBriefing.briefing_date.in_(dates),
+    ).all())
+    windows = db.query(TaskRun).filter(
+        TaskRun.task_type == "discovery_run",
+        TaskRun.window_key.in_([day + ":daily_discovery" for day in dates]),
+    ).order_by(TaskRun.id.desc()).all()
+    daily_history = []
+    for day in dates:
+        rows = [row for row in windows if row.window_key == day + ":daily_discovery"]
+        summary = (rows[0].summary_json or {}) if rows else {}
+        reads = [p for p in summary.get("providers", []) if p.get("requests", 0)]
+        daily_history.append({
+            "day": day, "windows": len(rows),
+            "status": rows[0].status if rows else "no record",
+            "trigger": rows[0].trigger if rows else None,
+            "sources_read": len(reads),
+            "sources_successful": sum(p["status"] == "success" for p in reads),
+            "new_listings": summary.get("total_new_canonical") if reads else None,
+            "briefing": reports.get(day),
+        })
     sources = db.query(Source).all()
     active = [
         s for s in sources if s.status == "active" and s.access_method in {"rss", "public_api"}
@@ -328,13 +352,14 @@ def weekly_source_insights(db: Session) -> dict[str, Any]:
     top_yield = sorted(
         [
             {"adapter_key": s.adapter_key, "name": s.name, "yield_count": totals.get(s.id, 0)}
-            for s in active
+            for s in active if s.id in totals
         ],
         key=lambda x: -x["yield_count"],
     )[:5]
     return {
         "generated_at": utcnow().isoformat(),
         "active_sources": len(active),
+        "daily_history": daily_history,
         "top_yield_sources": top_yield,
         "recommended_disable_candidates": low_health,
     }

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
+import re
 import secrets
 from datetime import timedelta, timezone
 from typing import Any, Awaitable, Callable
@@ -16,6 +18,7 @@ from sqlalchemy.orm import Session
 from careeros.config import get_settings
 from careeros.db.models import OAuthConnection, utcnow
 from careeros.security.crypto import decrypt_secret, encrypt_secret
+from careeros.security.url_guard import validate_outbound_url
 from careeros.services.audit_service import log_audit_event
 from careeros.services.profile_service import get_or_create_active_profile
 
@@ -55,6 +58,92 @@ _STATE_TTL_MINUTES = 15
 
 class OAuthFlowError(ValueError):
     """Raised when OAuth state, PKCE, scope, or token exchange validation fails."""
+
+
+def google_client() -> tuple[str, str]:
+    """Use deployment settings first, otherwise the locally imported Desktop client."""
+    settings = get_settings()
+    if settings.google_client_id.strip():
+        return settings.google_client_id.strip(), settings.google_client_secret.strip()
+    file = settings.data_dir / ".google-client.enc"
+    if not file.exists():
+        return "", ""
+    try:
+        data = json.loads(decrypt_secret(file.read_text(encoding="ascii")))
+        return data["client_id"], data["client_secret"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise OAuthFlowError("Unable to unlock the local Google client. Check the backup key.") from exc
+
+
+def install_desktop_client(raw: bytes) -> None:
+    """Only retain the two credential fields. Never use URLs supplied by an uploaded file."""
+    if not 0 < len(raw) <= 16_384:
+        raise OAuthFlowError("Choose a Google Desktop client JSON file under 16 KiB.")
+    try:
+        data = json.loads(raw.decode("utf-8-sig"))["installed"]
+        client_id, secret = data["client_id"], data["client_secret"]
+        if not (isinstance(client_id, str) and isinstance(secret, str)
+                and re.fullmatch(r"[A-Za-z0-9_-]{5,180}\.apps\.googleusercontent\.com", client_id)
+                and re.fullmatch(r"[A-Za-z0-9_-]{8,256}", secret)):
+            raise ValueError
+    except (TypeError, KeyError, ValueError, RecursionError):
+        raise OAuthFlowError("Choose the JSON for a Desktop app from Google Auth Platform.") from None
+    settings = get_settings()
+    if settings.google_client_id.strip() or settings.careeros_env == "production":
+        raise OAuthFlowError("Google client configuration is managed by this installation.")
+    sealed = encrypt_secret(json.dumps({"client_id": client_id, "client_secret": secret}))
+    try:
+        with (settings.data_dir / ".google-client.enc").open("x", encoding="ascii") as out:
+            out.write(sealed)
+    except FileExistsError:
+        raise OAuthFlowError("A client is already installed. Existing connections were preserved.") from None
+
+
+async def _request_token(payload: dict[str, str]) -> dict[str, Any]:
+    try:
+        url = validate_outbound_url(GOOGLE_TOKEN_URL)
+        async with httpx.AsyncClient(trust_env=False, timeout=15.0) as client:
+            resp = await client.post(url, data=payload)
+            data = resp.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise OAuthFlowError("Google sign-in is unavailable. Try again later.") from exc
+    if not isinstance(data, dict):
+        raise OAuthFlowError("Unexpected token response from Google.")
+    if resp.status_code != 200:
+        if data.get("error") == "invalid_grant":
+            raise OAuthFlowError("Google authorization expired or was revoked. Reconnect to Google.")
+        raise OAuthFlowError(f"Google token request failed (HTTP {resp.status_code}).")
+    return data
+
+
+async def refresh_google_access(db: Session, conn: OAuthConnection) -> None:
+    """Refresh only while an explicit read is pending. Do not restart a paused connection."""
+    if conn.status != "connected" or conn.sync_paused:
+        raise OAuthFlowError("Google connection is paused or disconnected.")
+    if not conn.token_expires_at or conn.token_expires_at.replace(tzinfo=timezone.utc) > utcnow() + timedelta(seconds=60):
+        return
+    client_id, secret = google_client()
+    token = decrypt_secret(conn.refresh_token_enc)
+    if not token or not client_id:
+        raise OAuthFlowError("Google authorization expired. Reconnect before syncing.")
+    request = {"client_id": client_id, "grant_type": "refresh_token", "refresh_token": token}
+    if secret:
+        request["client_secret"] = secret
+    old_cipher = conn.refresh_token_enc
+    data = await _request_token(request)
+    db.refresh(conn)
+    if (conn.status != "connected" or conn.sync_paused or conn.refresh_token_enc != old_cipher
+            or conn.profile_id != get_or_create_active_profile(db).id):
+        raise OAuthFlowError("Google connection changed during refresh.")
+    if data.get("scope") and set(data["scope"].split()) != set(conn.scopes_json):
+        raise OAuthFlowError("Google returned different access permissions. Reconnect to continue.")
+    if not isinstance(data.get("access_token"), str) or not data["access_token"].strip():
+        raise OAuthFlowError("Missing refreshed Google token.")
+    conn.token_expires_at = utcnow() + timedelta(seconds=int(data.get("expires_in") or 3600))
+    conn.access_token_enc = encrypt_secret(data["access_token"])
+    if data.get("refresh_token"):
+        conn.refresh_token_enc = encrypt_secret(data["refresh_token"])
+    db.commit()
 
 
 def generate_pkce_pair() -> tuple[str, str]:
@@ -99,7 +188,7 @@ def list_oauth_connections(db: Session) -> dict[str, Any]:
         .all()
     )
     return {
-        "google_client_configured": bool(settings.google_client_id.strip()),
+        "google_client_configured": bool(google_client()[0]),
         "redirect_uri": settings.google_redirect_uri,
         "scope_options": SCOPE_MODES,
         "connections": [serialize_oauth_connection(r) for r in rows],
@@ -114,6 +203,9 @@ def start_google_oauth(
 ) -> dict[str, Any]:
     if scope_mode not in SCOPE_MODES:
         raise OAuthFlowError(f"Unsupported OAuth scope mode: {scope_mode}")
+    client_id = google_client()[0]
+    if client_id_override.strip() and client_id_override.strip() != client_id:
+        raise OAuthFlowError("Use the locally configured OAuth client.")
 
     settings = get_settings()
     spec = SCOPE_MODES[scope_mode]
@@ -135,7 +227,6 @@ def start_google_oauth(
     db.commit()
     db.refresh(conn)
 
-    client_id = client_id_override.strip() or settings.google_client_id.strip()
     params = {
         "client_id": client_id or "CONFIGURE_GOOGLE_CLIENT_ID",
         "redirect_uri": settings.google_redirect_uri,
@@ -249,28 +340,25 @@ async def complete_google_oauth_callback(
         raise OAuthFlowError("Missing PKCE verifier")
 
     settings = get_settings()
+    client_id, client_secret = google_client()
     token_payload = {
         "grant_type": "authorization_code",
         "code": code.strip(),
         "redirect_uri": settings.google_redirect_uri,
         "code_verifier": verifier,
-        "client_id": settings.google_client_id.strip(),
+        "client_id": client_id,
     }
-    if settings.google_client_secret.strip():
-        token_payload["client_secret"] = settings.google_client_secret.strip()
+    if client_secret:
+        token_payload["client_secret"] = client_secret
 
     if _token_exchanger is not None:
         token_data = await _token_exchanger(token_payload)
     else:
-        if not settings.google_client_id.strip():
+        if not client_id:
             raise OAuthFlowError(
                 "GOOGLE_CLIENT_ID is not configured on this server; configure OAuth client credentials first"
             )
-        async with httpx.AsyncClient(trust_env=False, timeout=15.0) as client:
-            resp = await client.post(GOOGLE_TOKEN_URL, data=token_payload)
-            if resp.status_code != 200:
-                raise OAuthFlowError(f"OAuth token exchange failed with HTTP {resp.status_code}")
-            token_data = resp.json()
+        token_data = await _request_token(token_payload)
 
     access_token = str(token_data.get("access_token") or "").strip()
     if not access_token:
@@ -352,10 +440,10 @@ async def revoke_oauth_connection(
         if _remote_revoker is not None:
             await _remote_revoker(token_to_revoke)
             remote_revoked = True
-        elif get_settings().google_client_id.strip():
+        elif google_client()[0]:
             try:
                 async with httpx.AsyncClient(trust_env=False, timeout=8.0) as client:
-                    r = await client.post(GOOGLE_REVOKE_URL, data={"token": token_to_revoke})
+                    r = await client.post(validate_outbound_url(GOOGLE_REVOKE_URL), data={"token": token_to_revoke})
                     remote_revoked = r.status_code == 200
             except Exception:
                 remote_revoked = False

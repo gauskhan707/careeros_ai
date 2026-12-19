@@ -254,12 +254,27 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
                 json.dumps(violations, indent=2), encoding="utf8"
             )
             assert violations == {}, violations
+            # Exercise local setup without navigating to Google or using a real account.
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.locator(".nav-btn").nth(3).click()
+            page.get_by_label("Choose Google Desktop client JSON").set_input_files({
+                "name": "desktop-test.json", "mimeType": "application/json",
+                "buffer": json.dumps({"installed": {
+                    "client_id": "test123.apps.googleusercontent.com", "client_secret": "synthetic-secret",
+                }}).encode(),
+            })
+            page.get_by_text("Google client ready", exact=True).wait_for()
+            page.get_by_role("button", name="Connect Gmail Metadata (Minimal)").click()
+            link = page.get_by_role("link", name="Continue to Google")
+            link.wait_for()
+            target = link.get_attribute("href")
+            assert target.startswith("https://accounts.google.com/") and "gmail.metadata" in target
+            assert "synthetic-secret" not in target and "synthetic-secret" not in page.content()
             assert console_errors == [], f"Unexpected browser console errors: {console_errors}"
             browser.close()
             if os.getenv("CAREEROS_LIGHTHOUSE") == "1":
                 node_file = ROOT_DIR / "frontend/node_modules/lighthouse/cli/index.js"
-                subprocess.run(
-                    [
+                command = [
                         "node",
                         str(node_file),
                         base_url + "/",
@@ -268,10 +283,18 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
                         "--output-path=" + str(SCREENSHOT_DIR / "lighthouse.json"),
                         "--only-categories=accessibility,performance,best-practices",
                         "--chrome-flags=--headless --disable-extensions",
-                    ],
-                    check=True,
-                    timeout=120,
-                )
+                ]
+                # A missing Chrome navigation marker is an infrastructure failure.
+                # Retry only this trace error once and retain the failed trace report.
+                for attempt in range(2):
+                    result = subprocess.run(command, timeout=120, capture_output=True)
+                    if not result.returncode:
+                        break
+                    report = SCREENSHOT_DIR / "lighthouse.json"
+                    if (attempt or b"NO_NAVSTART" not in result.stderr or not report.is_file()
+                            or json.loads(report.read_text("utf8")).get("runtimeError", {}).get("code") != "NO_NAVSTART"):
+                        pytest.fail(result.stderr.decode("utf8", errors="replace")[-1000:])
+                    report.replace(SCREENSHOT_DIR / "lighthouse-missing-trace.json")
     finally:
         proc.terminate()
         proc.wait(timeout=5)

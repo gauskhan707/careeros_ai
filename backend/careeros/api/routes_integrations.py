@@ -9,7 +9,7 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -17,8 +17,9 @@ from sqlalchemy.orm import Session
 from careeros.agents.applications.gmail_sync import (
     sync_calendar_connection,
     sync_gmail_connection,
+    verify_gmail_access,
 )
-from careeros.api.deps import verify_api_access
+from careeros.api.deps import google_callback_proof, verify_api_access
 from careeros.config import get_settings
 from careeros.db.base import get_db
 from careeros.db.models import utcnow
@@ -27,6 +28,7 @@ from careeros.security.url_guard import safe_fetch_bytes, validate_link
 from careeros.services.google_oauth import (
     OAuthFlowError,
     complete_google_oauth_callback,
+    install_desktop_client,
     list_oauth_connections,
     revoke_oauth_connection,
     serialize_oauth_connection,
@@ -194,14 +196,38 @@ def oauth_status(db: Session = Depends(get_db)) -> dict[str, Any]:
     return list_oauth_connections(db)
 
 
-@router.post("/google/oauth/start")
-def oauth_start(payload: OAuthStartIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+@router.post("/google/oauth/desktop-client")
+async def import_desktop_client(request: Request) -> dict[str, bool]:
+    if (not request.client or request.client.host not in {"127.0.0.1", "::1", "testclient"}
+            or request.headers.get("content-type") != "application/octet-stream"
+            or request.headers.get("x-careeros-client-import") != "desktop"):
+        raise HTTPException(403, "Use the local dashboard to import a Google Desktop client.")
+    if int(request.headers.get("content-length", "0")) > 16_384:
+        raise HTTPException(413, "Client file is too large.")
     try:
-        return start_google_oauth(
+        install_desktop_client(await request.body())
+    except OAuthFlowError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"configured": True}
+
+
+@router.post("/google/oauth/start")
+def oauth_start(payload: OAuthStartIn, response: Response, db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        start = start_google_oauth(
             db,
             scope_mode=payload.scope_mode,
             client_id_override=payload.client_id_override,
         )
+        settings = get_settings()
+        if settings.careeros_auth_token.strip():
+            response.set_cookie(
+                "careeros_google_return",
+                google_callback_proof(start["state"], settings.careeros_auth_token.strip()),
+                max_age=900, path="/api/integrations/google/", httponly=True, samesite="lax",
+                secure=settings.google_redirect_uri.startswith("https://"),
+            )
+        return start
     except OAuthFlowError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -235,7 +261,9 @@ async def oauth_callback_get(
         await complete_google_oauth_callback(
             db, state=state, code=code, granted_scopes=scope, error=error
         )
-        return RedirectResponse("/?connected=google", status_code=303)
+        response = RedirectResponse("/?connected=google", status_code=303)
+        response.delete_cookie("careeros_google_return", path="/api/integrations/google/")
+        return response
     except OAuthFlowError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
@@ -264,6 +292,14 @@ async def oauth_delete(conn_id: int, db: Session = Depends(get_db)) -> dict[str,
         return await revoke_oauth_connection(db, conn_id=conn_id, delete_record=True)
     except OAuthFlowError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/google/gmail/verify")
+async def gmail_verify(payload: SyncRequestIn, db: Session = Depends(get_db)) -> dict[str, bool]:
+    try:
+        return await verify_gmail_access(db, payload.connection_id)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/google/gmail/sync")

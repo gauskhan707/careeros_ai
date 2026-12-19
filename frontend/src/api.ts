@@ -49,7 +49,7 @@ export const api = {
     enabled: boolean,
     notifications: boolean,
     schedule: Record<string, string> = {},
-  ) => post('/api/ops/scheduler', { enabled, notifications, ...schedule }, 'PUT'),
+  ) => post<Record<string, unknown>>('/api/ops/scheduler', { enabled, notifications, ...schedule }, 'PUT'),
   proposeBoard: (url: string) => post('/api/discovery/boards', { url }),
   cancelRun: (id: number) => post('/api/discovery/runs/' + id + '/cancel', {}),
   download: async (app: number, id: number, name: string, format: 'binary' | 'txt' = 'binary') => {
@@ -323,6 +323,17 @@ export const api = {
     }),
   draftReply: (commId: number) =>
     post<Record<string, unknown>>(`/api/applications/communications/${commId}/draft-reply`, {}),
+  importGoogleDesktopClient: (file: File) =>
+    request<{ configured: boolean }>('/api/integrations/google/oauth/desktop-client', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-CareerOS-Client-Import': 'desktop' },
+      body: file,
+    }),
+  verifyGmailConnection: (connectionId: number) =>
+    post<{ verified: boolean }>('/api/integrations/google/gmail/verify', {
+      connection_id: connectionId,
+      confirm_read: true,
+    }),
   getGoogleOAuthStatus: () =>
     request<{
       google_client_configured: boolean;

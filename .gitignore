@@ -24,6 +24,10 @@ test-results/
 .env.*.local
 *.pem
 *.key
+client_secret*.json
+google-desktop*.json
+credentials.json
+token.json
 
 # Private CareerOS runtime data (profiles, resumes, DB, exports, backups, logs)
 data/

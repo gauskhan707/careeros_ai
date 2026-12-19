@@ -151,14 +151,40 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
             </p>
           </div>
           <span className={`badge ${oauthState?.google_client_configured ? 'badge-live' : 'badge-warn'}`}>
-            {oauthState?.google_client_configured ? 'Client Configured' : 'Needs GOOGLE_CLIENT_ID'}
+            {oauthState?.google_client_configured ? 'Google client ready' : 'Setup required'}
           </span>
         </div>
+        {oauthState && !oauthState.google_client_configured && (
+          <div className="form-group">
+            <p>
+              Enable the <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com"
+                target="_blank" rel="noopener noreferrer">Gmail API</a> and add your test account in
+              Google Auth Platform. Download a Desktop app JSON file from{' '}
+              <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener noreferrer">
+                Google clients
+              </a>. CareerOS saves the client details encrypted on this PC. Sign-in is a separate step.
+            </p>
+            <label htmlFor="google-client-import">Choose Google Desktop client JSON</label>
+            <input id="google-client-import" type="file" accept=".json,application/json" disabled={busy}
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = '';
+                if (!file) return;
+                void action(async () => {
+                  if (file.size > 16384) throw new Error('Choose a Google Desktop app JSON under 16 KiB.');
+                  await api.importGoogleDesktopClient(file);
+                  await loadOAuth();
+                  setMsg('Client saved. Choose Gmail Metadata for the smallest permission request.');
+                });
+              }}
+            />
+          </div>
+        )}
         <div className="actions">
           <button
             type="button"
             className="btn"
-            disabled={busy}
+            disabled={busy || !oauthState?.google_client_configured}
             onClick={() =>
               void action(async () => {
                 setOauthStartInfo(await api.startGoogleOAuth('gmail_metadata'));
@@ -171,7 +197,7 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
           <button
             type="button"
             className="btn"
-            disabled={busy}
+            disabled={busy || !oauthState?.google_client_configured}
             onClick={() =>
               void action(async () => {
                 setOauthStartInfo(await api.startGoogleOAuth('gmail_readonly'));
@@ -184,7 +210,7 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
           <button
             type="button"
             className="btn"
-            disabled={busy}
+            disabled={busy || !oauthState?.google_client_configured}
             onClick={() =>
               void action(async () => {
                 setOauthStartInfo(await api.startGoogleOAuth('calendar_readonly'));
@@ -235,6 +261,16 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
                   {conn.status === 'paused' && !conn.has_access_token && ' · Sign in again to resume'}
                 </div>
                 <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                  {conn.status === 'connected' && conn.service === 'gmail' && (
+                    <button type="button" className="btn" disabled={busy}
+                      onClick={() => void action(async () => {
+                        const result = await api.verifyGmailConnection(conn.id);
+                        setMsg(result.verified ? 'Gmail verified. No messages were read.' : 'Gmail is unverified.');
+                        await loadOAuth();
+                      })}>
+                      Test Gmail connection
+                    </button>
+                  )}
                   {conn.status === 'connected' && conn.service === 'gmail' && (
                     <button
                       type="button"

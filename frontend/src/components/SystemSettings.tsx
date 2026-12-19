@@ -11,6 +11,16 @@ interface Props {
   auditEvents: Array<Record<string, unknown>>;
 }
 
+interface DailyRun {
+  day: string;
+  status: string;
+  windows: number;
+  sources_read: number;
+  sources_successful: number;
+  new_listings: number | null;
+  briefing: string | null;
+}
+
 export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, onRefresh }) => {
   const [opsMsg, setOpsMsg] = useState('');
   const [opsErr, setOpsErr] = useState('');
@@ -24,6 +34,7 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
   } | null>(null);
 
   const [scheduler, setScheduler] = useState<Record<string, unknown>>({});
+  const scheduleActive = Boolean(scheduler.scheduler_running && !scheduler.scheduler_paused);
   React.useEffect(() => {
     api
       .getSchedulerStatus()
@@ -56,7 +67,7 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
     setOpsErr('');
     setOpsMsg('');
     try {
-      await api.configureScheduler(enabled, notifications, schedule);
+      setScheduler(await api.configureScheduler(enabled, notifications, schedule));
       await onRefresh();
       setOpsMsg('Automation settings saved.');
     } catch (e) {
@@ -229,7 +240,7 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
             onSubmit={(e) => {
               e.preventDefault();
               void toggle(
-                Boolean(scheduler.scheduler_running),
+                scheduleActive,
                 !!profile?.preferences.notifications_enabled,
                 Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>,
               );
@@ -267,7 +278,7 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
           <label className="check">
             <input
               type="checkbox"
-              checked={Boolean(scheduler.scheduler_running)}
+              checked={scheduleActive}
               disabled={busy}
               onChange={(e) =>
                 void toggle(e.target.checked, !!profile?.preferences.notifications_enabled)
@@ -280,7 +291,7 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
               type="checkbox"
               checked={!!profile?.preferences.notifications_enabled}
               disabled={busy}
-              onChange={(e) => void toggle(Boolean(scheduler.scheduler_running), e.target.checked)}
+              onChange={(e) => void toggle(scheduleActive, e.target.checked)}
             />
             In-app alerts
           </label>
@@ -381,14 +392,14 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
             Kill Switch (Stop Active Runs)
           </button>
         </div>
-        {Array.isArray(scheduler.windows_ist) && (
+        {Array.isArray(scheduler.windows_ist) && scheduler.windows_ist.length > 0 && (
           <div style={{ marginTop: '8px', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
             <strong>IST Windows:</strong> {(scheduler.windows_ist as string[]).join(' · ')}
           </div>
         )}
         <small>
-          Profile JSON downloads are plaintext; Full Encrypted Backup (.zip) uses local Fernet encryption.
-          Restored databases default to dry-run ON, paused scheduler, and invalidated approvals.
+          Both backup downloads are encrypted. Keep your recovery key separate.
+          Restoring a bundle pauses scheduling and invalidates earlier approvals.
         </small>
       </section>
 
@@ -396,8 +407,24 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
         <h3 className="card-title">Usage & coverage</h3>
         <p>
           {String(scheduler.requests_today ?? '…')} / {String(scheduler.request_cap ?? '…')} discovery
-          requests today · USD {String(scheduler.monthly_spend ?? '…')} spent this month
+          requests used or reserved today · USD {String(scheduler.monthly_spend ?? '…')} spent this month
         </p>
+        <details>
+          <summary>Daily searches and briefings · last 7 days (IST)</summary>
+          <p>Only the main daily search appears here. New listings still need eligibility checks.</p>
+          <ul>
+            {((insights.daily_history as DailyRun[]) || []).map((run) => (
+              <li key={run.day}>
+                <strong>{run.day}</strong> · {run.status}
+                {run.windows > 1 && <strong> · Check duplicate runs</strong>}
+                {run.sources_read > 0 && (
+                  <> · {run.sources_successful}/{run.sources_read} feeds succeeded · {run.new_listings} new</>
+                )}
+                {run.briefing && <> · Briefing {run.briefing}</>}
+              </li>
+            ))}
+          </ul>
+        </details>
         <details>
           <summary>New listings by source · last 7 days</summary>
           <ol>
@@ -412,8 +439,8 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
           Credential availability
         </h3>
         <p>
-          Only read-only previews can use tokens here. Metered search, hosted AI and OAuth sign-in are
-          disabled.
+          These settings show configured credentials. Test Gmail separately in Interviews & Comms.
+          Metered searches require review.
         </p>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
           {Object.entries(status.capabilities).map(([k, enabled]) => (

@@ -20,6 +20,8 @@ from careeros.agents.applications.comms_interviews import (
 from careeros.agents.applications.email_classifier import EMAIL_CATEGORIES, classify_email
 from careeros.db.models import Application, Communication, Interview, OAuthConnection, utcnow
 from careeros.security.crypto import decrypt_secret, encrypt_secret
+from careeros.security.url_guard import validate_outbound_url
+from careeros.services.google_oauth import refresh_google_access
 from careeros.services.profile_service import get_or_create_active_profile
 from careeros.security.sanitizer import sanitize_untrusted_text
 from careeros.services.audit_service import log_audit_event
@@ -50,15 +52,50 @@ def _decode_b64_body(payload: dict[str, Any]) -> str:
     return ""
 
 
-def _check_access(db: Session, conn: OAuthConnection, *, live: bool) -> None:
+def _check_access(db: Session, conn: OAuthConnection, *, live: bool, allow_refresh: bool = False) -> None:
     profile = get_or_create_active_profile(db)
     if profile.id != conn.profile_id or (live and profile.source_mode == "sample_fixture"):
         raise ValueError("Connect Google only from your own active profile")
     if conn.status != "connected" or conn.sync_paused:
         raise ValueError("Google connection is paused or disconnected")
     expiry = conn.token_expires_at
-    if expiry and expiry.replace(tzinfo=timezone.utc) <= utcnow():
+    if not allow_refresh and expiry and expiry.replace(tzinfo=timezone.utc) <= utcnow():
         raise ValueError("Google authorization expired. Reconnect before syncing.")
+
+
+async def _prepare_read(db: Session, conn: OAuthConnection, *, live: bool) -> None:
+    _check_access(db, conn, live=live, allow_refresh=live)
+    if live:
+        await refresh_google_access(db, conn)
+        _check_access(db, conn, live=True)
+
+
+async def verify_gmail_access(db: Session, conn_id: int) -> dict[str, bool]:
+    """Check only that Google returns a mailbox history marker. Never fetch a message."""
+    conn = db.get(OAuthConnection, conn_id)
+    if conn is None or conn.service != "gmail":
+        raise ValueError("Gmail OAuth connection not found")
+    await _prepare_read(db, conn, live=True)
+    token = decrypt_secret(conn.access_token_enc)
+    if not token:
+        raise ValueError("Reconnect Google before testing Gmail.")
+    try:
+        async with httpx.AsyncClient(trust_env=False, timeout=12) as client:
+            response = await client.get(
+                validate_outbound_url(f"{_GMAIL_BASE}/profile"),
+                params={"fields": "historyId"}, headers={"Authorization": f"Bearer {token}"},
+            )
+            ok = response.status_code == 200 and bool(response.json().get("historyId"))
+    except (ValueError, httpx.HTTPError, AttributeError) as exc:
+        raise RuntimeError("Could not reach Gmail. Check your connection and try again.") from exc
+    if not ok:
+        raise RuntimeError(f"Gmail check failed (HTTP {response.status_code}). Check Gmail API access and sign in again.")
+    db.refresh(conn)
+    _check_access(db, conn, live=True)
+    log_audit_event(db, event_type="gmail_connection_verified", actor="user",
+                    action="verify_gmail_access", outcome="allowed", entity_type="oauth_connection",
+                    entity_id=str(conn_id), details={"messages_read": 0})
+    return {"verified": True}
 
 
 async def sync_gmail_connection(
@@ -76,7 +113,7 @@ async def sync_gmail_connection(
     if conn.status != "connected" or conn.sync_paused:
         raise ValueError("Gmail sync is paused, revoked, or not connected")
 
-    _check_access(db, conn, live=_http_fetcher is None)
+    await _prepare_read(db, conn, live=_http_fetcher is None)
     max_messages = max(1, min(max_messages, 50))
     token = decrypt_secret(conn.access_token_enc)
     if not token:
@@ -89,7 +126,7 @@ async def sync_gmail_connection(
             return await _http_fetcher(url, params, token)
         async with httpx.AsyncClient(trust_env=False, timeout=15.0) as client:
             resp = await client.get(
-                url, params=params, headers={"Authorization": f"Bearer {token}"}
+                validate_outbound_url(url), params=params, headers={"Authorization": f"Bearer {token}"}
             )
             try:
                 body = resp.json()
@@ -283,7 +320,7 @@ async def sync_calendar_connection(
     if conn.status != "connected" or conn.sync_paused:
         raise ValueError("Calendar sync is paused, revoked, or not connected")
 
-    _check_access(db, conn, live=_http_fetcher is None)
+    await _prepare_read(db, conn, live=_http_fetcher is None)
     token = decrypt_secret(conn.access_token_enc)
     if not token:
         raise ValueError("Missing calendar read token")
@@ -302,7 +339,7 @@ async def sync_calendar_connection(
     else:
         async with httpx.AsyncClient(trust_env=False, timeout=15.0) as client:
             resp = await client.get(
-                _CALENDAR_EVENTS_URL,
+                validate_outbound_url(_CALENDAR_EVENTS_URL),
                 params=params,
                 headers={"Authorization": f"Bearer {token}"},
             )
