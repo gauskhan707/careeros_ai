@@ -1,5 +1,7 @@
 # CareerOS AI follow-up review
 
+Later that day, the [live activation checks](LIVE_VERIFICATION.md) updated the findings on provider access, Windows startup and Google setup. The following review describes the earlier offline pass.
+
 19 December 2026 • Starting commit `96ce516` • Windows • Synthetic records only
 
 **Decision** — Suitable for supervised local use. Keep external submissions manual, international discovery gated and optional metered searches subject to explicit review. Live source coverage, account connectivity and unattended reliability remain unverified. No private mailbox, personal database, real résumé or live job source was needed. External spend was $0.

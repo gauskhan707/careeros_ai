@@ -1,5 +1,7 @@
 # Independent acceptance record
 
+The [subsequent live verification](LIVE_VERIFICATION.md) supersedes the older feed and Windows startup status below. A Google account check and longer observation remain open.
+
 See [the December 19 follow-up](FOLLOW_UP_REVIEW.md) for the latest local tests, migration evidence and unresolved gates. The historical results below do not imply that any provider returned live jobs during this review.
 
 Verified locally on Windows with Python 3.12.10, Node 24.21.0, npm 11.19.0 and installed Chrome. Test inputs are synthetic except explicitly marked public discovery. See [the requirement audit](INDEPENDENT_AUDIT.md) and [live sample labels](PROVIDER_AUDIT.md).

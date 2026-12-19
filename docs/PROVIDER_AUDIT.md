@@ -1,5 +1,7 @@
 # Provider decisions and live measurement
 
+See the [19 December activation checks](LIVE_VERIFICATION.md) for the later 15-feed read using a full-time DS/ML preference. The original benchmarks used different targets, limits and filters.
+
 The December 19 follow-up used synthetic responses only. In a fresh configuration the combined search plans ten public adapters. Arbeitnow belongs to the separately gated international workflow. Registry entries, employer boards, index queries and successful source reads are different counts. The 15 India portals are index targets. They do not imply 15 direct API integrations. No new live vacancy or pricing comparison was conducted.
 
 Measured on 15 December 2026, IST. Use [the acceptance ledger](ACCEPTANCE.md) for the distinction between live data and test fixtures. The application does not need a Codex account.

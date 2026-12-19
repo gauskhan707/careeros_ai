@@ -1,5 +1,11 @@
 # CareerOS AI implementation ledger
 
+## Live activation • 19 December 2026
+
+[Live verification](docs/LIVE_VERIFICATION.md) supersedes the offline findings below on startup and feed availability. Public searches reached 15 feeds, 14 in daily recovery and one separate check, with 58 new listings and zero fees. The Windows task is running. Its restarts did not repeat the daily run. A real Google sign-in, multi-day observation, actual PC sleep and a subsequent Windows logon remain unverified. No application or email was sent.
+
+Local checkpoints `4a30421` and `4dda5ba` cover seniority filtering, daily recovery, automatic startup, encrypted Google client import, access checks, refresh and seven-day history. Final checks passed 102 offline backend and browser tests, one live test, seven frontend tests and the dashboard build. Ten free requests remain conservatively reserved after an isolated test log collection error.
+
 ## Follow-up review • 19 December 2026
 
 The [follow-up report](docs/FOLLOW_UP_REVIEW.md) supersedes conflicting older completion claims. The current decision is supervised local use. Live provider benchmarking, live Google connections and unattended operation remain unverified. No personal database migration, live job search, email, application, scheduled task installation or remote push was performed during this review.

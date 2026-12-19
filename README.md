@@ -4,6 +4,8 @@ A private, single-user career dashboard for searching public job feeds, reviewin
 
 ## Start on Windows
 
+If automatic sign-in startup is already configured, just open [CareerOS](http://127.0.0.1:8000) after logging into Windows. You can close PowerShell. [Startup controls and optional Gmail setup](docs/OPERATIONS.md) and [live verification results](docs/LIVE_VERIFICATION.md) are available separately.
+
 Install Python 3.12 with the Windows `py` launcher, Node 24 LTS and npm. From this repository in a regular PowerShell window run
 
 ```powershell
@@ -14,6 +16,7 @@ Optional reversible Windows logon startup helper (never installed by default; re
 
 ```powershell
 .\scripts\manage_windows_task.ps1 -Action Install -Consent
+.\scripts\manage_windows_task.ps1 -Action Start
 # Remove anytime:
 .\scripts\manage_windows_task.ps1 -Action Uninstall
 ```
@@ -31,6 +34,6 @@ The first run creates the virtual environment if needed, installs locked fronten
 
 ## Evidence and limits
 
-See the [independent follow-up review](docs/FOLLOW_UP_REVIEW.md) for current verification and remaining limitations. The encrypted application bundle is a selected data export. Back up the stopped application's full private directory separately before upgrading.
+See the [independent follow-up review](docs/FOLLOW_UP_REVIEW.md) and [later live verification](docs/LIVE_VERIFICATION.md) for the scope and remaining limitations. The encrypted application bundle is a selected data export. Back up the stopped application's full private directory separately before upgrading.
 
 Read the [implementation matrix](docs/IMPLEMENTATION_MATRIX.md), [independent audit](docs/INDEPENDENT_AUDIT.md), [acceptance results](docs/ACCEPTANCE.md), [provider comparison](docs/PROVIDER_AUDIT.md), [architecture](docs/ARCHITECTURE.md), [development tools](docs/TOOLING.md), [security](docs/SECURITY.md) and [operating guide](docs/OPERATIONS.md). [STATUS.md](STATUS.md) tracks every verification run. All automated offline suites, E2E workflows, and simulation stress checks run with `$0` spend; live multi-day discovery benchmarks, live Google OAuth sign-in, and live employer portal writes remain unverified unless explicitly authorized by you.
