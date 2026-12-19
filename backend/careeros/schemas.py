@@ -66,6 +66,13 @@ class PreferenceUpdateIn(BaseModel):
     missed_run_policy: Literal["run_once_on_startup", "skip_until_next_window"] | None = None
     dry_run_default: bool | None = None
 
+    @field_validator("cron_discovery", "cron_briefing")
+    @classmethod
+    def daily_cron(cls, value):
+        if value is not None and not re.fullmatch(r"(?:[0-5]?\d) (?:[01]?\d|2[0-3]) \* \* \*", value):
+            raise ValueError("Choose a daily time in IST.")
+        return value
+
     @field_validator("search_cities")
     @classmethod
     def valid_search_cities(cls, value):

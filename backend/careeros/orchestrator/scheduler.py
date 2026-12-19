@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone, timedelta
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from careeros.db.models import ProviderRun
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -37,6 +38,15 @@ def _ist_date_str(now_ist: datetime) -> str:
     return now_ist.astimezone(IST).strftime("%Y-%m-%d")
 
 
+def _clock(expr: str) -> tuple[int, int]:
+    minute, hour, *_ = expr.split()
+    return int(hour), int(minute)
+
+
+def _brief_due(pref, ref: datetime) -> bool:
+    return (ref.hour, ref.minute) >= _clock(pref.cron_briefing)
+
+
 async def generate_daily_briefing(
     db: Session,
     *,
@@ -55,6 +65,24 @@ async def generate_daily_briefing(
         .first()
     )
     if existing is not None:
+        # An eligibility recheck may invalidate a highlight. Never issue a second
+        # briefing, re-add a withdrawn row or forget that a job has already been seen.
+        shown = existing.highlights_json.get("top_matches", [])
+        valid = {
+            row[0] for row in db.query(EligibilityAssessment.job_canonical_id).filter(
+                EligibilityAssessment.profile_id == profile.id,
+                EligibilityAssessment.status.in_(("eligible", "potentially_eligible")),
+                EligibilityAssessment.job_canonical_id.in_([item["job_id"] for item in shown]),
+            )
+        }
+        current = [item for item in shown if item["job_id"] in valid]
+        if len(current) != len(shown):
+            existing.highlights_json = {**existing.highlights_json, "top_matches": current}
+            existing.summary_text = (
+                f"IST {date_str}: {len(current)} highlights remain after eligibility review. "
+                "Check the full feed for additional results."
+            )
+            db.commit()
         return existing
 
     # Collect previously notified job IDs from earlier briefings to avoid repeated alerts
@@ -160,7 +188,16 @@ async def generate_daily_briefing(
         notified_job_ids_json=fresh_job_ids if profile.preferences.notifications_enabled else [],
     )
     db.add(briefing)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        winner = db.query(DailyBriefing).filter_by(
+            profile_id=profile.id, briefing_date=date_str,
+        ).first()
+        if not winner:
+            raise
+        return winner
     db.refresh(briefing)
     return briefing
 
@@ -171,6 +208,7 @@ async def run_scheduled_window(
     now_ist: datetime | None = None,
     trigger: str = "scheduled",
     adapters_override: dict[str, Any] | None = None,
+    respect_briefing_time: bool = False,
 ) -> dict[str, Any]:
     """Run one idempotent discovery + matching + briefing cycle for the current IST day window."""
     ref = (now_ist or datetime.now(timezone.utc)).astimezone(IST)
@@ -192,6 +230,11 @@ async def run_scheduled_window(
             "notified_count": 0,
         }
     match_res = run_matching_for_active_profile(db)
+    if respect_briefing_time and not _brief_due(get_or_create_active_profile(db).preferences, ref):
+        return {
+            "date": date_str, "discovery": disc_res, "matching": match_res,
+            "briefing_id": None, "briefing_status": "scheduled", "notified_count": 0,
+        }
     warnings = [
         f"{pf.get('source')}: {pf.get('reason')}"
         for pf in (disc_res.get("summary") or {}).get("partial_failures", [])
@@ -230,6 +273,7 @@ async def evaluate_missed_runs_on_startup(
     if existing is not None and existing.status not in {"running", "queued"}:
         if (
             existing.status != "cancelled"
+            and _brief_due(pref, ref)
             and not db.query(DailyBriefing)
             .filter_by(profile_id=profile.id, briefing_date=date_str)
             .first()
@@ -243,8 +287,7 @@ async def evaluate_missed_runs_on_startup(
         }
 
     # Check if we are past the 06:00 IST scheduled discovery time
-    minute, hour, *_ = (pref.cron_discovery if pref else "0 6 * * *").split()
-    if (ref.hour, ref.minute) < (int(hour), int(minute)):
+    if (ref.hour, ref.minute) < _clock(pref.cron_discovery if pref else "0 6 * * *"):
         return {"action": "before_scheduled_window", "window_key": window_key}
 
     if policy == "skip_until_next_window":
@@ -259,7 +302,8 @@ async def evaluate_missed_runs_on_startup(
         return {"action": "skipped_per_policy", "window_key": window_key}
 
     res = await run_scheduled_window(
-        db, now_ist=ref, trigger="recovery", adapters_override=adapters_override
+        db, now_ist=ref, trigger="recovery", adapters_override=adapters_override,
+        respect_briefing_time=True,
     )
     return {"action": "recovered_missed_window", "window_key": window_key, "result": res}
 
@@ -297,17 +341,33 @@ def weekly_source_insights(db: Session) -> dict[str, Any]:
 
 
 async def _scheduled_discovery_job() -> None:
+    if _scheduler_paused:
+        return
     factory = get_session_factory()
     with factory() as db:
-        await run_scheduled_window(db, trigger="scheduled")
+        await run_scheduled_window(db, trigger="scheduled", respect_briefing_time=True)
 
 
 async def _recover():
+    if _scheduler_paused:
+        return
     with get_session_factory()() as db:
         await evaluate_missed_runs_on_startup(db)
 
 
+async def _wake_check():
+    """A resumed laptop may be past every cron job's misfire grace period."""
+    if _scheduler_paused:
+        return
+    with get_session_factory()() as db:
+        pref = get_or_create_active_profile(db).preferences
+        if pref.missed_run_policy == "run_once_on_startup":
+            await evaluate_missed_runs_on_startup(db)
+
+
 async def _refresh():
+    if _scheduler_paused:
+        return
     with get_session_factory()() as db:
         ref = datetime.now(IST)
         result = await run_discovery_orchestration(
@@ -322,7 +382,7 @@ async def _refresh():
 
 
 async def _scheduled_intl_rotation_job() -> None:
-    if _scheduler_paused:
+    if _scheduler_paused or not get_settings().international_discovery_enabled:
         return
     factory = get_session_factory()
     with factory() as db:
@@ -346,14 +406,15 @@ async def _scheduled_verification_check() -> None:
         expired = refresh_expiry(db)
         ref = datetime.now(IST)
         if get_settings().careeros_incremental_enabled:
-            await run_discovery_orchestration(
+            result = await run_discovery_orchestration(
                 db,
                 trigger="verification_refresh",
                 source_keys=["freehire", "himalayas", "jobsforce_india"],
                 max_per_source=10,
                 window_key=ref.strftime("%Y-%m-%d:%H:verify_refresh"),
             )
-            run_matching_for_active_profile(db)
+            if result["status"] in {"completed", "partial"}:
+                run_matching_for_active_profile(db)
         log_audit_event(
             db,
             event_type="scheduler_verification_check",
@@ -423,6 +484,10 @@ def start_scheduler_if_enabled() -> bool:
         )
         _scheduler.add_job(_recover, "date", id="startup_recovery", misfire_grace_time=3600)
         _scheduler.add_job(
+            _wake_check, "interval", minutes=15, id="wake_recovery",
+            max_instances=1, coalesce=True, misfire_grace_time=900,
+        )
+        _scheduler.add_job(
             _recover,
             CronTrigger.from_crontab(briefing_expr, timezone=IST),
             id="briefing_check",
@@ -448,7 +513,7 @@ def start_scheduler_if_enabled() -> bool:
         if settings.careeros_incremental_enabled:
             _scheduler.add_job(
                 _refresh,
-                CronTrigger(hour="12,18", minute=0, timezone=IST),
+                CronTrigger(hour=12, minute=0, timezone=IST),
                 id="incremental",
                 replace_existing=True,
                 coalesce=True,
@@ -479,6 +544,7 @@ def resume_scheduler_runtime(db: Session) -> dict[str, Any]:
         db.commit()
     if _scheduler is not None and _scheduler.running:
         _scheduler.resume()
+        _scheduler.add_job(_recover, "date", id="resume_recovery", replace_existing=True)
     else:
         start_scheduler_if_enabled()
     return scheduler_runtime_status()
@@ -499,18 +565,26 @@ def scheduler_runtime_status() -> dict[str, Any]:
         job = _scheduler.get_job("daily_careeros_discovery")
         if job and job.next_run_time:
             next_run = job.next_run_time.isoformat()
+    upcoming = {
+        j.id: j.next_run_time.astimezone(IST).isoformat()
+        for j in (_scheduler.get_jobs() if running else [])
+        if j.next_run_time and not _scheduler_paused
+        and (j.id != "intl_rotation_daily" or get_settings().international_discovery_enabled)
+    }
+    labels = {
+        "daily_careeros_discovery": "India and remote discovery",
+        "intl_rotation_daily": "International rotation",
+        "briefing_check": "Daily briefing",
+        "incremental": "Incremental refresh",
+        "verification_check_18h": "Verification and expiry",
+        "weekly_source_insights": "Sunday source insights",
+    }
     return {
         "scheduler_running": running,
         "scheduler_paused": _scheduler_paused,
         "jobs": [job.id for job in _scheduler.get_jobs()] if running else [],
-        "windows_ist": [
-            "06:00 India Discovery",
-            "07:00 International Rotation",
-            "08:00 Briefing Check",
-            "12:00 Incremental Refresh",
-            "18:00 Verification & Expiry Check",
-            "Sunday 09:00 Weekly Source Insights",
-        ],
-        "next_run_time": next_run,
+        "windows_ist": [f"{upcoming[k][11:16]} {v}" for k, v in labels.items() if k in upcoming],
+        "next_runs_ist": upcoming,
+        "next_run_time": None if _scheduler_paused else next_run,
         "local_runtime_notice": "Local scheduling runs only while this computer is awake and the CareerOS server is running.",
     }

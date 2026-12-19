@@ -23,6 +23,57 @@ from careeros.services.profile_service import seed_sample_profile_and_demo_jobs
 IST = ZoneInfo("Asia/Kolkata")
 
 
+async def test_wake_defers_briefing_and_preserves_one_report_across_restart(isolated_env):
+    from careeros.db.models import EligibilityAssessment, TaskRun
+    from careeros.services.profile_service import get_or_create_active_profile
+
+    morning = datetime(2027, 2, 14, 7, 5, tzinfo=IST)
+    factory = get_session_factory()
+    with factory() as db:
+        pref = get_or_create_active_profile(db).preferences
+        pref.cron_briefing = "30 8 * * *"
+        db.commit()
+        result = await evaluate_missed_runs_on_startup(
+            db, now_ist=morning,
+            adapters_override={"freehire": _SingleJobAdapter("freehire", "EARLY", "Junior ML Engineer")},
+        )
+        assert result["result"]["briefing_status"] == "scheduled"
+        assert db.query(DailyBriefing).count() == 0
+    with factory() as db:
+        await evaluate_missed_runs_on_startup(db, now_ist=morning.replace(hour=8, minute=29))
+        assert db.query(DailyBriefing).count() == 0
+        due = morning.replace(hour=8, minute=30)
+        await evaluate_missed_runs_on_startup(db, now_ist=due)
+        await evaluate_missed_runs_on_startup(db, now_ist=due)
+        assert db.query(TaskRun).filter_by(window_key="2027-02-14:daily_discovery").count() == 1
+        report = db.query(DailyBriefing).one()
+        from careeros.orchestrator.scheduler import generate_daily_briefing
+        row = db.query(EligibilityAssessment).one()
+        report.highlights_json = {"top_matches": [{"job_id": row.job_canonical_id}]}
+        report.notified_job_ids_json = [row.job_canonical_id]
+        row.status = "ineligible"
+        db.commit()
+        updated = await generate_daily_briefing(db, now_ist=due)
+        assert updated.id == report.id and updated.highlights_json["top_matches"] == []
+        assert updated.notified_job_ids_json == [row.job_canonical_id]
+
+
+def test_resume_uses_event_loop_and_pause_survives_restart(client, monkeypatch):
+    from careeros.orchestrator import scheduler
+
+    async def no_external_reads():
+        pass
+
+    monkeypatch.setattr(scheduler, "_recover", no_external_reads)
+    state = client.post("/api/ops/scheduler/resume").json()
+    assert state["scheduler_running"] and "wake_recovery" in state["jobs"]
+    assert "intl_rotation_daily" not in state["next_runs_ist"]
+    state = client.post("/api/ops/scheduler/pause").json()
+    assert state["scheduler_paused"] and not state["next_runs_ist"]
+    assert not client.get("/api/system/status").json()["scheduler_enabled"]
+    assert client.put("/api/profile", json={"preferences": {"cron_discovery": "* * * * *"}}).status_code == 422
+
+
 class _SingleJobAdapter:
     def __init__(self, key: str, req_id: str, title: str, fail: bool = False) -> None:
         self.source_key = key

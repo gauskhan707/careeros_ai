@@ -272,6 +272,9 @@ async def test_scheduler_installs_recovery_and_stops(isolated_env, monkeypatch):
         ("Up to 2 years", (None, 2, False)),
         ("Minimum 5 years. Bonus skills include SQL. 1-2 years Git.", (5, None, True)),
         ("Experience 2-4 years required", (2, 4, True)),
+        ("ML Engineer | 4–7+ YOE", (4, 7, True)),
+        ("2+ YOE in Python", (2, None, True)),
+        ("0-2+ years of experience", (0, 2, True)),
     ],
 )
 def test_experience_local_context(text, bounds):

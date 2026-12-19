@@ -234,7 +234,7 @@ def pause_scheduler(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @router.post("/scheduler/resume")
-def resume_scheduler(db: Session = Depends(get_db)) -> dict[str, Any]:
+async def resume_scheduler(db: Session = Depends(get_db)) -> dict[str, Any]:
     return resume_scheduler_runtime(db)
 
 

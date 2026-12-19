@@ -672,6 +672,10 @@ def extract_experience_bounds(
 ) -> tuple[float | None, float | None, bool]:
     if not text and not title:
         return None, None, False
+    # Include the title for older listings. Normalize only numeric experience shorthand.
+    if title and not text.startswith(title):
+        text = title + "\n" + text
+    text = re.sub(r"(?<=\d)(\s*\+?\s*)yoe\b", r"\1 years", text, flags=re.I)
     # Resolve distinct requirements locally. A bonus skill in another
     # sentence must not weaken an explicit minimum for the overall role.
     candidates = []
@@ -682,6 +686,9 @@ def extract_experience_bounds(
                 if lo > hi:
                     continue
             else:
+                # A second match on the 7+ in "4–7+ YOE" would turn a range into a 7-year floor.
+                if re.search(r"\d\s*(?:-|–|—|to)\s*$", text[max(0, found.start()-12):found.start()]):
+                    continue
                 lo, hi = float(found[1] or found[2]), None
             if lo > 60:
                 continue
@@ -703,6 +710,9 @@ def extract_experience_bounds(
             candidates.append((float(match[1]), None, True))
     if candidates:
         return max(candidates, key=lambda row: (row[2], row[0]))
+    exact = re.search(r"\b(\d{1,2}(?:\.\d+)?)\s*yoe\b", title, re.I)
+    if exact:
+        return float(exact[1]), None, False
     upper = re.search(r"\bup to (\d+)\s*(?:years?|yrs?)\b", text, re.I)
     if upper:
         return None, float(upper[1]), False

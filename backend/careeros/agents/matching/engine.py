@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from careeros.agents.discovery.normalizer import (
     analyze_legal_and_visa_axes,
+    extract_experience_bounds,
     matches_preset_filters,
 )
 from careeros.agents.matching.semantic import compute_corpus_semantic_scores
@@ -240,6 +241,18 @@ def _evaluate_eligibility(
         job.canonical_title,
         re.I,
     )
+    # Some portals shorten the title while retaining the actual position in the opening line.
+    # A junior working alongside a senior colleague is not a senior vacancy.
+    opening = re.match(
+        r"^\s*(?:(?:we(?:'re| are) (?:hiring|seeking|looking for)|job title|position|role)"
+        r"[\s:–-]*)?(?:(?:a|an|the)\s+)?(?:senior|sr\.?|principal|staff|lead)\s+"
+        r"(?:data scientist|servicenow developer|(?:ai|ml|machine learning|data science) engineer)\b",
+        job.description_sanitized[:160], re.I,
+    )
+    if not senior and opening:
+        senior = opening
+    if emp_years < 2 and re.search(r"\bfounding\b", job.canonical_title, re.I):
+        uncertain.append("Founding position. Verify the expected level of independent responsibility.")
     if (
         senior
         and emp_years < 2
@@ -251,7 +264,7 @@ def _evaluate_eligibility(
                 "constraint": "seniority",
                 "outcome": "fail",
                 "strictness": "heuristic",
-                "evidence_quote": job.canonical_title,
+                "evidence_quote": opening.group(0) if opening else job.canonical_title,
                 "source_url": job.canonical_url,
                 "timestamp": now_iso,
             }
@@ -606,6 +619,13 @@ def run_matching_for_active_profile(db: Session) -> dict[str, Any]:
     now = utcnow()
 
     for idx, job in enumerate(jobs):
+        # Reassess previously saved vacancies as well as fresh provider responses.
+        if job.experience_min_years is None and re.search(
+            r"\d\s*\+?\s*yoe\b", job.canonical_title + " " + job.description_sanitized, re.I
+        ):
+            bounds = extract_experience_bounds(job.description_sanitized, job.canonical_title)
+            if bounds[0] is not None:
+                job.experience_min_years, job.experience_max_years, job.experience_strict = bounds
         elig_status, is_stretch, checks, missing, uncertain = _evaluate_eligibility(
             job, profile, pref, evidences
         )
