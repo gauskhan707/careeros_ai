@@ -101,6 +101,44 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
     }
   };
 
+  const handleFullBackupDownload = async () => {
+    setBusy(true);
+    setOpsErr('');
+    try {
+      const res = await api.createFullBackup();
+      await api.downloadFullBackup(res.filename);
+      setOpsMsg(`Created & downloaded full encrypted backup (${res.filename} · ${res.bytes} bytes).`);
+    } catch (err) {
+      setOpsErr(err instanceof Error ? err.message : 'Full backup failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleFullRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (
+      !file ||
+      !window.confirm(
+        'Restore full encrypted bundle? Dry-run default will be enabled, approvals invalidated, and scheduler paused.',
+      )
+    )
+      return;
+    setBusy(true);
+    setOpsErr('');
+    try {
+      const res = await api.restoreFullArchive(file);
+      await onRefresh();
+      setOpsMsg(
+        `Restored full encrypted bundle (apps: ${String(res.applications_restored)}, files: ${String(res.files_restored)} · dry-run forced ON).`,
+      );
+    } catch (err) {
+      setOpsErr(err instanceof Error ? err.message : 'Invalid encrypted full backup archive');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleRunDailyWindow = async () => {
     setBusy(true);
     setOpsErr('');
@@ -251,6 +289,14 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
           >
             <Download size={14} /> Export profile backup
           </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() => void handleFullBackupDownload()}
+          >
+            <Download size={14} /> Full Encrypted Backup (.zip)
+          </button>
           <label className="btn" style={{ cursor: 'pointer' }}>
             <Upload size={14} /> Restore JSON or encrypted ZIP
             <input
@@ -261,10 +307,72 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
               disabled={busy}
             />
           </label>
+          <label className="btn" style={{ cursor: 'pointer' }}>
+            <Upload size={14} /> Restore Full Encrypted Bundle (.zip)
+            <input
+              type="file"
+              accept=".zip"
+              onChange={handleFullRestoreFile}
+              className="file-input"
+              disabled={busy}
+            />
+          </label>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() =>
+              void toggle(false, !!profile?.preferences.notifications_enabled).then(async () => {
+                setScheduler(await api.pauseScheduler());
+                setOpsMsg('Scheduler paused safely.');
+              })
+            }
+          >
+            Pause Scheduler
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() =>
+              void api
+                .resumeScheduler()
+                .then(async (s) => {
+                  setScheduler(s);
+                  await onRefresh();
+                  setOpsMsg('Scheduler resumed cleanly.');
+                })
+                .catch((e) => setOpsErr(String(e)))
+            }
+          >
+            Resume Scheduler
+          </button>
+          <button
+            type="button"
+            className="btn btn-danger"
+            disabled={busy}
+            onClick={() =>
+              void api
+                .killSwitch()
+                .then(async (res) => {
+                  setScheduler(res);
+                  await onRefresh();
+                  setOpsMsg(`Kill switch triggered (released ${String(res.cleared_leases)} lease(s)).`);
+                })
+                .catch((e) => setOpsErr(String(e)))
+            }
+          >
+            Kill Switch (Stop Active Runs)
+          </button>
         </div>
+        {Array.isArray(scheduler.windows_ist) && (
+          <div style={{ marginTop: '8px', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+            <strong>IST Windows:</strong> {(scheduler.windows_ist as string[]).join(' · ')}
+          </div>
+        )}
         <small>
-          Profile backups include personal details and answers. The downloaded JSON is unencrypted. Store
-          it privately.
+          Profile JSON downloads are plaintext; Full Encrypted Backup (.zip) uses local Fernet encryption.
+          Restored databases default to dry-run ON, paused scheduler, and invalidated approvals.
         </small>
       </section>
 

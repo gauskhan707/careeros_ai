@@ -1,10 +1,14 @@
-"""Portable profile snapshot. Treat the downloaded JSON as private."""
+"""Portable profile snapshots and full Fernet-encrypted database + file bundle backup/restore."""
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import zipfile
 from datetime import datetime, timezone
+from io import BytesIO
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -12,14 +16,34 @@ from sqlalchemy.orm import Session
 from careeros.config import get_settings
 from careeros.db.models import (
     Application,
+    Approval,
+    Artifact,
+    Communication,
     DailyBriefing,
+    Feedback,
+    Interview,
     JobCanonical,
+    OAuthConnection,
+    ResumeVersion,
+    RunLease,
     SavedAnswer,
     SkillEvidence,
     Source,
+    SubmissionAttempt,
 )
+from careeros.security.crypto import decrypt_secret, encrypt_secret
 from careeros.services.audit_service import log_audit_event
 from careeros.services.profile_service import get_or_create_active_profile
+
+
+def _iso(dt: datetime | None) -> str | None:
+    return dt.isoformat() if dt else None
+
+
+def _parse_iso(val: str | None) -> datetime | None:
+    if not val:
+        return None
+    return datetime.fromisoformat(val)
 
 
 def create_backup_archive(db: Session) -> dict[str, Any]:
@@ -30,13 +54,14 @@ def create_backup_archive(db: Session) -> dict[str, Any]:
     zip_path = settings.backups_dir / f"careeros_backup_{ts}.zip"
 
     profile = get_or_create_active_profile(db)
-    pref = profile.preferences
     evidences = db.query(SkillEvidence).filter(SkillEvidence.profile_id == profile.id).all()
     saved_answers = db.query(SavedAnswer).filter(SavedAnswer.profile_id == profile.id).all()
     jobs = db.query(JobCanonical).all()
     apps = db.query(Application).filter(Application.profile_id == profile.id).all()
     sources = db.query(Source).all()
     briefings = db.query(DailyBriefing).filter(DailyBriefing.profile_id == profile.id).all()
+
+    from careeros.services.profile_service import get_active_profile_out
 
     snapshot = {
         "schema_version": "1.0",
@@ -54,18 +79,12 @@ def create_backup_archive(db: Session) -> dict[str, Any]:
             "needs_sponsorship": profile.needs_sponsorship,
             "visa_notes": profile.visa_notes,
             "notice_period_days": profile.notice_period_days,
+            "available_from": profile.available_from,
             "links": profile.links_json,
             "experience_months_verified": profile.experience_months_verified,
             "source_mode": profile.source_mode,
         },
-        "preferences": {
-            "target_roles": pref.target_roles_json if pref else [],
-            "role_synonyms": pref.role_synonyms_json if pref else [],
-            "mumbai_radius_km": pref.mumbai_radius_km if pref else 45,
-            "salary_min": pref.salary_min if pref else None,
-            "salary_currency": pref.salary_currency if pref else "INR",
-            "timezone": pref.timezone if pref else "Asia/Kolkata",
-        },
+        "preferences": get_active_profile_out(db).preferences.model_dump(mode="json"),
         "skill_evidence": [
             {
                 "category": e.category,
@@ -101,11 +120,6 @@ def create_backup_archive(db: Session) -> dict[str, Any]:
         },
     }
 
-    from careeros.services.profile_service import get_active_profile_out
-    from careeros.security.crypto import encrypt_secret
-
-    snapshot["preferences"] = get_active_profile_out(db).preferences.model_dump(mode="json")
-    snapshot["profile"]["available_from"] = profile.available_from
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("snapshot.fernet", encrypt_secret(json.dumps(snapshot, default=str)))
 
@@ -125,11 +139,8 @@ def create_backup_archive(db: Session) -> dict[str, Any]:
     }
 
 
-def read_archive(payload: bytes) -> dict:
+def read_archive(payload: bytes) -> dict[str, Any]:
     """Read authenticated server snapshots without extracting any filesystem paths."""
-    from io import BytesIO
-    from careeros.security.crypto import decrypt_secret
-
     with zipfile.ZipFile(BytesIO(payload)) as archive:
         if (
             archive.namelist() != ["snapshot.fernet"]
@@ -144,9 +155,12 @@ def read_archive(payload: bytes) -> dict:
 
 def restore_from_snapshot(db: Session, snapshot: dict[str, Any]) -> dict[str, Any]:
     """Restore profile, preferences, skill evidence, and saved answers from a backup snapshot."""
-    from careeros.schemas import ProfileUpdateIn, PreferenceUpdateIn, SkillEvidenceIn
-    from careeros.services.profile_service import _apply_preference_update, _replace_skill_evidence
-    from careeros.db.models import Approval
+    from careeros.schemas import PreferenceUpdateIn, ProfileUpdateIn, SkillEvidenceIn
+    from careeros.services.profile_service import (
+        _apply_preference_update,
+        _replace_skill_evidence,
+        clear_assessments,
+    )
 
     if (
         snapshot.get("schema_version") != "1.0"
@@ -173,7 +187,6 @@ def restore_from_snapshot(db: Session, snapshot: dict[str, Any]) -> dict[str, An
                 field + "_json" if field in {"authorized_countries", "links"} else field,
                 value,
             )
-    from careeros.services.profile_service import clear_assessments
 
     clear_assessments(db, profile.id)
     profile.version += 1
@@ -181,7 +194,7 @@ def restore_from_snapshot(db: Session, snapshot: dict[str, Any]) -> dict[str, An
     profile.source_mode = (
         "sample_fixture" if snapshot["profile"].get("source_mode") == "sample_fixture" else "live"
     )
-    prefs.scheduler_enabled = profile.preferences.scheduler_enabled
+    prefs.scheduler_enabled = False
     prefs.dry_run_default = True
     _apply_preference_update(profile.preferences, prefs)
     _replace_skill_evidence(db, profile.id, ev_list)
@@ -189,7 +202,7 @@ def restore_from_snapshot(db: Session, snapshot: dict[str, Any]) -> dict[str, An
         Approval.profile_id == profile.id, Approval.status.in_(["pending", "approved"])
     ).update({"status": "invalidated"})
     db.query(SavedAnswer).filter_by(profile_id=profile.id).delete()
-    seen = set()
+    seen: set[str] = set()
     for ans in snapshot["saved_answers"]:
         if (
             not isinstance(ans, dict)
@@ -222,3 +235,609 @@ def restore_from_snapshot(db: Session, snapshot: dict[str, Any]) -> dict[str, An
         details={"restored_evidence": len(ev_list)},
     )
     return {"restored": True, "profile_id": profile.id, "evidence_count": len(ev_list)}
+
+
+def _pack_dir_files(directory: Path) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    if not directory.is_dir():
+        return items
+    for p in sorted(directory.iterdir()):
+        if not p.is_file() or p.name.startswith("."):
+            continue
+        raw = p.read_bytes()
+        if len(raw) > 5 * 1024 * 1024:
+            continue
+        items.append(
+            {
+                "name": p.name,
+                "sha256": hashlib.sha256(raw).hexdigest(),
+                "b64": base64.b64encode(raw).decode("ascii"),
+            }
+        )
+    return items
+
+
+def create_full_encrypted_backup(db: Session) -> dict[str, Any]:
+    """Create full encrypted bundle covering DB records + uploaded resumes + generated artifacts."""
+    settings = get_settings()
+    settings.ensure_directories()
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+    zip_path = settings.backups_dir / f"careeros_full_backup_{ts}.zip"
+
+    profile = get_or_create_active_profile(db)
+    from careeros.services.profile_service import get_active_profile_out
+
+    resumes = db.query(ResumeVersion).filter_by(profile_id=profile.id).all()
+    jobs = db.query(JobCanonical).all()
+    apps = db.query(Application).filter_by(profile_id=profile.id).all()
+    arts = db.query(Artifact).filter_by(profile_id=profile.id).all()
+    attempts = (
+        db.query(SubmissionAttempt)
+        .join(Application, Application.id == SubmissionAttempt.application_id)
+        .filter(Application.profile_id == profile.id)
+        .all()
+    )
+    comms = db.query(Communication).filter_by(profile_id=profile.id).all()
+    interviews = (
+        db.query(Interview)
+        .join(Application, Application.id == Interview.application_id)
+        .filter(Application.profile_id == profile.id)
+        .all()
+    )
+    briefings = db.query(DailyBriefing).filter_by(profile_id=profile.id).all()
+    oauth_conns = db.query(OAuthConnection).filter_by(profile_id=profile.id).all()
+    evidences = db.query(SkillEvidence).filter_by(profile_id=profile.id).all()
+    answers = db.query(SavedAnswer).filter_by(profile_id=profile.id).all()
+    feedbacks = db.query(Feedback).filter_by(profile_id=profile.id).all()
+
+    bundle = {
+        "schema_version": "2.0",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "profile": {
+            "full_name": profile.full_name,
+            "email": profile.email,
+            "phone": profile.phone,
+            "headline": profile.headline,
+            "summary": profile.summary,
+            "city": profile.city,
+            "state": profile.state,
+            "country": profile.country,
+            "authorized_countries": profile.authorized_countries_json,
+            "needs_sponsorship": profile.needs_sponsorship,
+            "visa_notes": profile.visa_notes,
+            "notice_period_days": profile.notice_period_days,
+            "available_from": profile.available_from,
+            "links": profile.links_json,
+            "experience_months_verified": profile.experience_months_verified,
+            "source_mode": profile.source_mode,
+        },
+        "preferences": get_active_profile_out(db).preferences.model_dump(mode="json"),
+        "skill_evidence": [
+            {
+                "category": e.category,
+                "title": e.title,
+                "organization": e.organization,
+                "location": e.location,
+                "start_date": e.start_date,
+                "end_date": e.end_date,
+                "duration_months": e.duration_months,
+                "description": e.description,
+                "skills": e.skills_json,
+                "evidence_url": e.evidence_url,
+                "verified_by_user": e.verified_by_user,
+            }
+            for e in evidences
+        ],
+        "saved_answers": [
+            {
+                "question_key": a.question_key,
+                "question_prompt": a.question_prompt,
+                "answer_text": a.answer_text,
+                "is_unknown": a.is_unknown,
+                "sensitivity": a.sensitivity,
+                "verified_by_user": a.verified_by_user,
+                "expires_at": _iso(a.expires_at),
+            }
+            for a in answers
+        ],
+        "resumes": [
+            {
+                "old_id": r.id,
+                "version_number": r.version_number,
+                "label": r.label,
+                "is_master": r.is_master,
+                "original_filename": r.original_filename,
+                "file_hash_sha256": r.file_hash_sha256,
+                "mime_type": r.mime_type,
+                "stored_name": Path(r.stored_path).name if r.stored_path else "",
+                "raw_text": r.raw_text,
+                "parsed_facts": r.parsed_facts_json,
+                "confirmed_facts": r.confirmed_facts_json,
+                "status": r.status,
+            }
+            for r in resumes
+        ],
+        "jobs_canonical": [
+            {
+                "old_id": j.id,
+                "employer_name": j.employer_name,
+                "canonical_title": j.canonical_title,
+                "normalized_role_family": j.normalized_role_family,
+                "requisition_id": j.requisition_id,
+                "canonical_url": j.canonical_url,
+                "official_apply_url": j.official_apply_url,
+                "location_raw": j.location_raw,
+                "city": j.city,
+                "state": j.state,
+                "country": j.country,
+                "geo_tier": j.geo_tier,
+                "work_mode": j.work_mode,
+                "remote_scope": j.remote_scope,
+                "employment_type": j.employment_type,
+                "required_skills": j.required_skills_json,
+                "preferred_skills": j.preferred_skills_json,
+                "description_sanitized": j.description_sanitized,
+                "verification_status": j.verification_status,
+                "is_demo": j.is_demo,
+                "is_lead": j.is_lead,
+                "retention_mode": j.retention_mode,
+                "legal_eligibility": j.legal_eligibility_json,
+                "dedup_fingerprint": j.dedup_fingerprint,
+            }
+            for j in jobs
+        ],
+        "applications": [
+            {
+                "old_id": a.id,
+                "old_job_id": a.job_canonical_id,
+                "status": a.status,
+                "submission_mode": a.submission_mode,
+                "screening_answers": a.screening_answers_json,
+                "unknown_questions": a.unknown_questions_json,
+                "outreach_draft": a.outreach_draft,
+                "receipt": a.receipt_json,
+                "idempotency_key": a.idempotency_key,
+                "claims_verified": a.claims_verified,
+                "verification_report": a.verification_report_json,
+                "manual_confirmation_source": a.manual_confirmation_source,
+                "submitted_at": _iso(a.submitted_at),
+                "notes": a.notes,
+            }
+            for a in apps
+        ],
+        "artifacts": [
+            {
+                "old_id": art.id,
+                "old_app_id": art.application_id,
+                "old_job_id": art.job_canonical_id,
+                "artifact_type": art.artifact_type,
+                "file_name": Path(art.file_path).name if art.file_path else "",
+                "sha256": art.sha256,
+                "content_text": art.content_text,
+                "source_facts": art.source_facts_json,
+                "diff_from_master": art.diff_from_master_json,
+                "ats_readability_report": art.ats_readability_report_json,
+            }
+            for art in arts
+        ],
+        "submission_attempts": [
+            {
+                "old_app_id": sa.application_id,
+                "connector_key": sa.connector_key,
+                "submission_mode": sa.submission_mode,
+                "idempotency_key": sa.idempotency_key,
+                "attempt_status": sa.attempt_status,
+                "dry_run": sa.dry_run,
+                "target_url": sa.target_url,
+                "payload_hash": sa.payload_hash,
+                "external_reference": sa.external_reference,
+                "error_message": sa.error_message,
+            }
+            for sa in attempts
+        ],
+        "communications": [
+            {
+                "old_app_id": c.application_id,
+                "channel": c.channel,
+                "direction": c.direction,
+                "subject": c.subject,
+                "counterparty": c.counterparty,
+                "body_sanitized": c.body_sanitized,
+                "snippet": c.snippet,
+                "external_thread_id": c.external_thread_id,
+                "external_message_id": c.external_message_id,
+                "classification": c.classification,
+                "classification_confidence": c.classification_confidence,
+                "linkage_method": c.linkage_method,
+                "status": c.status,
+            }
+            for c in comms
+        ],
+        "interviews": [
+            {
+                "old_app_id": iv.application_id,
+                "round_name": iv.round_name,
+                "scheduled_at": _iso(iv.scheduled_at),
+                "source_timezone": iv.source_timezone,
+                "scheduled_at_ist": iv.scheduled_at_ist,
+                "mode": iv.mode,
+                "is_practice": iv.is_practice,
+                "invite_status": iv.invite_status,
+                "calendar_event_id": iv.calendar_event_id,
+                "prep_brief": iv.prep_brief_json,
+                "mock_questions": iv.mock_questions_json,
+                "status": iv.status,
+            }
+            for iv in interviews
+        ],
+        "briefings": [
+            {
+                "briefing_date": b.briefing_date,
+                "status": b.status,
+                "summary_text": b.summary_text,
+                "highlights": b.highlights_json,
+                "partial_warnings": b.partial_warnings_json,
+                "notified_job_ids": b.notified_job_ids_json,
+            }
+            for b in briefings
+        ],
+        "feedback": [
+            {
+                "old_job_id": f.job_canonical_id,
+                "signal": f.signal,
+                "reason": f.reason,
+                "notes": f.notes,
+            }
+            for f in feedbacks
+        ],
+        "oauth_connections": [
+            {
+                "provider": oc.provider,
+                "service": oc.service,
+                "account_email": oc.account_email,
+                "scope_mode": oc.scope_mode,
+                "scopes": oc.scopes_json,
+                "history_id": oc.history_id,
+            }
+            for oc in oauth_conns
+        ],
+        "files": {
+            "uploads": _pack_dir_files(settings.uploads_dir),
+            "exports": _pack_dir_files(settings.exports_dir),
+        },
+    }
+
+    inner_json = json.dumps(bundle, sort_keys=True, default=str)
+    payload_sha256 = hashlib.sha256(inner_json.encode("utf-8")).hexdigest()
+    manifest = {
+        "schema_version": "2.0",
+        "created_at": bundle["created_at"],
+        "payload_sha256": payload_sha256,
+        "counts": {
+            "jobs": len(jobs),
+            "applications": len(apps),
+            "artifacts": len(arts),
+            "resumes": len(resumes),
+            "uploads": len(bundle["files"]["uploads"]),
+            "exports": len(bundle["files"]["exports"]),
+        },
+    }
+    encrypted = encrypt_secret(inner_json)
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.json", json.dumps(manifest, indent=2))
+        zf.writestr("full_bundle.fernet", encrypted)
+
+    log_audit_event(
+        db,
+        event_type="full_backup_created",
+        actor="user",
+        action="create_full_encrypted_backup",
+        outcome="allowed",
+        details={"filename": zip_path.name, "payload_sha256": payload_sha256, "bytes": zip_path.stat().st_size},
+    )
+    return {
+        "filename": zip_path.name,
+        "path": str(zip_path),
+        "bytes": zip_path.stat().st_size,
+        "manifest": manifest,
+    }
+
+
+def read_full_encrypted_backup(raw_zip: bytes) -> dict[str, Any]:
+    """Decrypt and integrity-verify a full v2.0 backup archive without touching disk/DB."""
+    with zipfile.ZipFile(BytesIO(raw_zip)) as zf:
+        names = set(zf.namelist())
+        if names != {"manifest.json", "full_bundle.fernet"}:
+            raise ValueError("Invalid or incomplete full backup archive entries")
+        if zf.getinfo("full_bundle.fernet").file_size > 50 * 1024 * 1024:
+            raise ValueError("Full backup payload exceeds safety limit")
+        manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+        if manifest.get("schema_version") != "2.0" or not manifest.get("payload_sha256"):
+            raise ValueError("Unsupported or incomplete backup manifest")
+        decrypted = decrypt_secret(zf.read("full_bundle.fernet").decode("ascii"))
+    if hashlib.sha256(decrypted.encode("utf-8")).hexdigest() != manifest["payload_sha256"]:
+        raise ValueError("Full backup integrity checksum mismatch")
+    bundle = json.loads(decrypted)
+    required_keys = {"schema_version", "profile", "preferences", "jobs_canonical", "applications", "files"}
+    if not isinstance(bundle, dict) or not required_keys.issubset(bundle.keys()):
+        raise ValueError("Incomplete decrypted backup bundle")
+    return bundle
+
+
+def restore_full_encrypted_backup(db: Session, raw_zip: bytes) -> dict[str, Any]:
+    """Atomically restore full encrypted DB & file bundle with safety defaults enforced."""
+    bundle = read_full_encrypted_backup(raw_zip)
+    settings = get_settings()
+    settings.ensure_directories()
+
+    from careeros.orchestrator.scheduler import stop_scheduler
+    from careeros.schemas import PreferenceUpdateIn, ProfileUpdateIn, SkillEvidenceIn
+    from careeros.services.profile_service import _apply_preference_update, _replace_skill_evidence
+
+    stop_scheduler()
+    data = ProfileUpdateIn.model_validate(bundle["profile"])
+    prefs = PreferenceUpdateIn.model_validate(bundle["preferences"])
+    ev_list = [SkillEvidenceIn.model_validate(ev) for ev in bundle.get("skill_evidence", [])]
+
+    try:
+        profile = get_or_create_active_profile(db)
+        db.query(RunLease).delete()
+        db.query(Approval).filter(Approval.profile_id == profile.id).update({"status": "invalidated"})
+        db.query(SubmissionAttempt).delete()
+        db.query(Artifact).filter_by(profile_id=profile.id).delete()
+        db.query(Interview).delete()
+        db.query(Communication).filter_by(profile_id=profile.id).delete()
+        db.query(Application).filter_by(profile_id=profile.id).delete()
+        db.query(ResumeVersion).filter_by(profile_id=profile.id).delete()
+        db.query(SavedAnswer).filter_by(profile_id=profile.id).delete()
+        db.query(Feedback).filter_by(profile_id=profile.id).delete()
+        db.query(DailyBriefing).filter_by(profile_id=profile.id).delete()
+        db.query(OAuthConnection).filter_by(profile_id=profile.id).delete()
+
+        for field, value in data.model_dump(exclude_unset=True).items():
+            if field in {"preferences", "skill_evidence", "confirm"}:
+                continue
+            if value is not None or field == "notice_period_days":
+                setattr(
+                    profile,
+                    field + "_json" if field in {"authorized_countries", "links"} else field,
+                    value,
+                )
+        profile.source_mode = (
+            "sample_fixture" if bundle["profile"].get("source_mode") == "sample_fixture" else "live"
+        )
+        profile.version += 1
+
+        # Mandatory safety invariants on restore: dry-run ON, scheduler paused, approvals invalidated!
+        prefs.scheduler_enabled = False
+        prefs.dry_run_default = True
+        _apply_preference_update(profile.preferences, prefs)
+        _replace_skill_evidence(db, profile.id, ev_list)
+
+        # Restore binary files safely after verifying SHA-256
+        files_restored = 0
+        for kind, target_dir in (
+            ("uploads", settings.uploads_dir.resolve()),
+            ("exports", settings.exports_dir.resolve()),
+        ):
+            for entry in bundle["files"].get(kind, []):
+                fname = Path(str(entry.get("name") or "")).name
+                if not fname or fname != entry.get("name"):
+                    raise ValueError(f"Unsafe filename in backup: {entry.get('name')}")
+                raw = base64.b64decode(entry["b64"].encode("ascii"))
+                if hashlib.sha256(raw).hexdigest() != entry["sha256"]:
+                    raise ValueError(f"Corrupt file payload for {fname}")
+                dest = (target_dir / fname).resolve()
+                if not dest.is_relative_to(target_dir):
+                    raise ValueError("Path traversal blocked in backup restore")
+                dest.write_bytes(raw)
+                files_restored += 1
+
+        for r in bundle.get("resumes", []):
+            stored = str((settings.uploads_dir.resolve() / Path(r["stored_name"]).name).resolve()) if r.get("stored_name") else ""
+            db.add(
+                ResumeVersion(
+                    profile_id=profile.id,
+                    version_number=r["version_number"],
+                    label=r["label"],
+                    is_master=r["is_master"],
+                    original_filename=r["original_filename"],
+                    file_hash_sha256=r["file_hash_sha256"],
+                    mime_type=r["mime_type"],
+                    stored_path=stored,
+                    raw_text=r["raw_text"],
+                    parsed_facts_json=r["parsed_facts"],
+                    confirmed_facts_json=r["confirmed_facts"],
+                    status=r["status"],
+                )
+            )
+
+        job_id_map: dict[int, int] = {}
+        for j in bundle.get("jobs_canonical", []):
+            existing = db.query(JobCanonical).filter_by(dedup_fingerprint=j["dedup_fingerprint"]).first()
+            if existing is None:
+                existing = JobCanonical(
+                    employer_name=j["employer_name"],
+                    canonical_title=j["canonical_title"],
+                    normalized_role_family=j["normalized_role_family"],
+                    requisition_id=j["requisition_id"],
+                    canonical_url=j["canonical_url"],
+                    official_apply_url=j["official_apply_url"],
+                    location_raw=j["location_raw"],
+                    city=j["city"],
+                    state=j["state"],
+                    country=j["country"],
+                    geo_tier=j["geo_tier"],
+                    work_mode=j["work_mode"],
+                    remote_scope=j["remote_scope"],
+                    employment_type=j["employment_type"],
+                    required_skills_json=j["required_skills"],
+                    preferred_skills_json=j["preferred_skills"],
+                    description_sanitized=j["description_sanitized"],
+                    verification_status=j["verification_status"],
+                    is_demo=j["is_demo"],
+                    is_lead=j["is_lead"],
+                    retention_mode=j["retention_mode"],
+                    legal_eligibility_json=j["legal_eligibility"],
+                    dedup_fingerprint=j["dedup_fingerprint"],
+                )
+                db.add(existing)
+                db.flush()
+            job_id_map[j["old_id"]] = existing.id
+
+        app_id_map: dict[int, int] = {}
+        for a in bundle.get("applications", []):
+            mapped_job = job_id_map.get(a["old_job_id"])
+            if mapped_job is None:
+                continue
+            new_app = Application(
+                profile_id=profile.id,
+                job_canonical_id=mapped_job,
+                status=a["status"],
+                submission_mode="dry_run",
+                screening_answers_json=a["screening_answers"],
+                unknown_questions_json=a["unknown_questions"],
+                outreach_draft=a["outreach_draft"],
+                receipt_json=a["receipt"],
+                idempotency_key=a["idempotency_key"],
+                claims_verified=a["claims_verified"],
+                verification_report_json=a["verification_report"],
+                manual_confirmation_source=a["manual_confirmation_source"],
+                submitted_at=_parse_iso(a.get("submitted_at")),
+                notes=a["notes"],
+            )
+            db.add(new_app)
+            db.flush()
+            app_id_map[a["old_id"]] = new_app.id
+
+        for art in bundle.get("artifacts", []):
+            mapped_app = app_id_map.get(art["old_app_id"]) if art.get("old_app_id") else None
+            fpath = str((settings.exports_dir.resolve() / Path(art["file_name"]).name).resolve()) if art.get("file_name") else ""
+            db.add(
+                Artifact(
+                    profile_id=profile.id,
+                    application_id=mapped_app,
+                    job_canonical_id=job_id_map.get(art["old_job_id"]) if art.get("old_job_id") else None,
+                    artifact_type=art["artifact_type"],
+                    file_path=fpath,
+                    sha256=art["sha256"],
+                    content_text=art["content_text"],
+                    source_facts_json=art["source_facts"],
+                    diff_from_master_json=art["diff_from_master"],
+                    ats_readability_report_json=art["ats_readability_report"],
+                )
+            )
+
+        for sa in bundle.get("submission_attempts", []):
+            mapped_app = app_id_map.get(sa["old_app_id"])
+            if mapped_app:
+                db.add(
+                    SubmissionAttempt(
+                        application_id=mapped_app,
+                        connector_key=sa["connector_key"],
+                        submission_mode=sa["submission_mode"],
+                        idempotency_key=sa["idempotency_key"],
+                        attempt_status=sa["attempt_status"],
+                        dry_run=True,
+                        target_url=sa["target_url"],
+                        payload_hash=sa["payload_hash"],
+                        external_reference=sa["external_reference"],
+                        error_message=sa["error_message"],
+                    )
+                )
+
+        for c in bundle.get("communications", []):
+            db.add(
+                Communication(
+                    profile_id=profile.id,
+                    application_id=app_id_map.get(c["old_app_id"]) if c.get("old_app_id") else None,
+                    channel=c["channel"],
+                    direction=c["direction"],
+                    subject=c["subject"],
+                    counterparty=c["counterparty"],
+                    body_sanitized=c["body_sanitized"],
+                    snippet=c["snippet"],
+                    external_thread_id=c["external_thread_id"],
+                    external_message_id=c["external_message_id"],
+                    classification=c["classification"],
+                    classification_confidence=c["classification_confidence"],
+                    linkage_method=c["linkage_method"],
+                    status=c["status"],
+                )
+            )
+
+        for iv in bundle.get("interviews", []):
+            mapped_app = app_id_map.get(iv["old_app_id"])
+            if mapped_app:
+                db.add(
+                    Interview(
+                        application_id=mapped_app,
+                        round_name=iv["round_name"],
+                        scheduled_at=_parse_iso(iv.get("scheduled_at")),
+                        source_timezone=iv["source_timezone"],
+                        scheduled_at_ist=iv["scheduled_at_ist"],
+                        mode=iv["mode"],
+                        is_practice=iv["is_practice"],
+                        invite_status=iv["invite_status"],
+                        calendar_event_id=iv["calendar_event_id"],
+                        prep_brief_json=iv["prep_brief"],
+                        mock_questions_json=iv["mock_questions"],
+                        status=iv["status"],
+                    )
+                )
+
+        for ans in bundle.get("saved_answers", []):
+            db.add(
+                SavedAnswer(
+                    profile_id=profile.id,
+                    question_key=ans["question_key"],
+                    question_prompt=ans["question_prompt"],
+                    answer_text=ans["answer_text"],
+                    is_unknown=ans["is_unknown"],
+                    sensitivity=ans["sensitivity"],
+                    verified_by_user=ans["verified_by_user"],
+                    expires_at=_parse_iso(ans.get("expires_at")),
+                )
+            )
+
+        for oc in bundle.get("oauth_connections", []):
+            db.add(
+                OAuthConnection(
+                    profile_id=profile.id,
+                    provider=oc["provider"],
+                    service=oc["service"],
+                    account_email=oc["account_email"],
+                    scope_mode=oc["scope_mode"],
+                    scopes_json=oc["scopes"],
+                    history_id=oc["history_id"],
+                    status="paused",
+                    sync_paused=True,
+                )
+            )
+
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    log_audit_event(
+        db,
+        event_type="full_backup_restored",
+        actor="user",
+        action="restore_full_encrypted_backup",
+        outcome="allowed",
+        entity_type="profile",
+        entity_id=str(profile.id),
+        details={"files_restored": files_restored, "dry_run_default": True, "scheduler_paused": True},
+    )
+    return {
+        "restored": True,
+        "schema_version": "2.0",
+        "profile_id": profile.id,
+        "evidence_count": len(ev_list),
+        "applications_restored": len(app_id_map),
+        "files_restored": files_restored,
+        "dry_run_default": True,
+        "scheduler_paused": True,
+        "approvals_invalidated": True,
+    }

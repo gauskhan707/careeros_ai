@@ -5,21 +5,35 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from pathlib import Path
+from zipfile import BadZipFile
+from zlib import error as zlib_error
+
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from typing import Literal
 from sqlalchemy.orm import Session
 
 from careeros.api.deps import verify_api_access
+from careeros.config import get_settings
 from careeros.db.base import get_db
 from careeros.db.models import DailyBriefing
+from careeros.orchestrator.engine import cancel_all_running_discovery
 from careeros.orchestrator.scheduler import (
     evaluate_missed_runs_on_startup,
+    pause_scheduler_runtime,
+    resume_scheduler_runtime,
     run_scheduled_window,
     scheduler_runtime_status,
     weekly_source_insights,
 )
-from careeros.services.backup_service import create_backup_archive, restore_from_snapshot
+from careeros.services.backup_service import (
+    create_backup_archive,
+    create_full_encrypted_backup,
+    restore_from_snapshot,
+    restore_full_encrypted_backup,
+)
 from careeros.services.profile_service import get_or_create_active_profile
 
 router = APIRouter(prefix="/api/ops", tags=["ops"], dependencies=[Depends(verify_api_access)])
@@ -109,11 +123,40 @@ def create_backup(db: Session = Depends(get_db)) -> dict[str, Any]:
     return create_backup_archive(db)
 
 
+@router.post("/backup/full")
+def create_full_backup(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return create_full_encrypted_backup(db)
+
+
+@router.get("/backup/full/{filename}/download")
+def download_full_backup(filename: str) -> FileResponse:
+    safe_name = Path(filename).name
+    if safe_name != filename or not safe_name.endswith(".zip"):
+        raise HTTPException(400, "Invalid backup filename")
+    settings = get_settings()
+    path = (settings.backups_dir / safe_name).resolve()
+    if not path.is_relative_to(settings.backups_dir.resolve()) or not path.is_file():
+        raise HTTPException(404, "Backup archive not found")
+    return FileResponse(path=str(path), filename=safe_name, media_type="application/zip")
+
+
+@router.post("/restore-full")
+async def restore_full_backup(file: UploadFile, db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        raw = await file.read(50 * 1024**2 + 1)
+        if len(raw) > 50 * 1024**2:
+            raise ValueError("Archive exceeds maximum size")
+        return restore_full_encrypted_backup(db, raw)
+    except (BadZipFile, ValueError, TypeError, KeyError, RuntimeError, zlib_error) as exc:
+        raise HTTPException(
+            400,
+            f"Full backup restore rejected: {exc}",
+        ) from exc
+
+
 @router.post("/restore-archive")
 async def restore_encrypted(file: UploadFile, db: Session = Depends(get_db)):
     from careeros.services.backup_service import read_archive
-    from zipfile import BadZipFile
-    from zlib import error
 
     try:
         raw = await file.read(10 * 1024**2 + 1)
@@ -121,7 +164,7 @@ async def restore_encrypted(file: UploadFile, db: Session = Depends(get_db)):
             raise ValueError("Archive too large")
         snapshot = read_archive(raw)
         return restore_from_snapshot(db, snapshot)
-    except (BadZipFile, ValueError, TypeError, KeyError, RuntimeError, error) as exc:
+    except (BadZipFile, ValueError, TypeError, KeyError, RuntimeError, zlib_error) as exc:
         raise HTTPException(
             400, "Invalid archive, incompatible profile or wrong local encryption key"
         ) from exc
@@ -170,3 +213,19 @@ async def configure_scheduler(payload: AutomationSettings, db: Session = Depends
     if payload.enabled:
         start_scheduler_if_enabled()
     return scheduler_runtime_status()
+
+
+@router.post("/scheduler/pause")
+def pause_scheduler(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return pause_scheduler_runtime(db)
+
+
+@router.post("/scheduler/resume")
+def resume_scheduler(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return resume_scheduler_runtime(db)
+
+
+@router.post("/scheduler/kill-switch")
+def trigger_kill_switch(db: Session = Depends(get_db)) -> dict[str, Any]:
+    res = cancel_all_running_discovery(db)
+    return {**res, **scheduler_runtime_status()}

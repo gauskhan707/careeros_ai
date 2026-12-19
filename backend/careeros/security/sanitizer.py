@@ -69,6 +69,29 @@ def sanitize_html_to_text(raw_html_or_text: str) -> str:
     return cleaned.strip()
 
 
+_SUSPICIOUS_SCAM_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("scam_upfront_fee", re.compile(r"(?i)\b(registration\s+fee|security\s+deposit|training\s+fee|pay\s+to\s+apply|refundable\s+deposit|processing\s+fee)\b")),
+    ("scam_offplatform_handle", re.compile(r"(?i)\b(whatsapp\s+only|contact\s+on\s+telegram|telegram\s+hr)\b")),
+    ("scam_sensitive_id_request", re.compile(r"(?i)\b(send\s+aadhaar|share\s+pan\s+card|bank\s+pin|send\s+otp|crypto\s+deposit|wire\s+transfer)\b")),
+]
+
+
+def detect_suspicious_job_signals(text: str, apply_url: str = "") -> list[str]:
+    """Flag fee requests, off-platform credential/ID solicitation, punycode or insecure apply links."""
+    flags: list[str] = []
+    if text:
+        for label, pat in _SUSPICIOUS_SCAM_PATTERNS:
+            if pat.search(text):
+                flags.append(label)
+    if apply_url:
+        low = apply_url.strip().lower()
+        if low.startswith("http://") and ".invalid" not in low:
+            flags.append("insecure_http_apply_url")
+        if "xn--" in low:
+            flags.append("punycode_lookalike_domain")
+    return flags
+
+
 def detect_prompt_injection(text: str) -> list[str]:
     """Identify untrusted prompt-injection markers in job descriptions, pages, or emails."""
     if not text:

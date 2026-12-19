@@ -30,6 +30,7 @@ from careeros.services.profile_service import get_or_create_active_profile
 
 IST = ZoneInfo("Asia/Kolkata")
 _scheduler: AsyncIOScheduler | None = None
+_scheduler_paused: bool = False
 
 
 def _ist_date_str(now_ist: datetime) -> str:
@@ -320,9 +321,65 @@ async def _refresh():
             run_matching_for_active_profile(db)
 
 
+async def _scheduled_intl_rotation_job() -> None:
+    if _scheduler_paused:
+        return
+    factory = get_session_factory()
+    with factory() as db:
+        ref = datetime.now(IST)
+        await run_discovery_orchestration(
+            db,
+            workflow_scope="international",
+            trigger="scheduled_intl_rotation",
+            window_key=f"{_ist_date_str(ref)}:intl_rotation",
+        )
+
+
+async def _scheduled_verification_check() -> None:
+    if _scheduler_paused:
+        return
+    from careeros.agents.discovery.persistence import refresh_expiry
+
+    with get_session_factory()() as db:
+        expired = refresh_expiry(db)
+        ref = datetime.now(IST)
+        if get_settings().careeros_incremental_enabled:
+            await run_discovery_orchestration(
+                db,
+                trigger="verification_refresh",
+                source_keys=["freehire", "himalayas", "jobsforce_india"],
+                max_per_source=10,
+                window_key=ref.strftime("%Y-%m-%d:%H:verify_refresh"),
+            )
+            run_matching_for_active_profile(db)
+        log_audit_event(
+            db,
+            event_type="scheduler_verification_check",
+            actor="scheduler",
+            action="verification_check_18h",
+            outcome="info",
+            details={"expired_count": expired},
+        )
+
+
+async def _scheduled_weekly_insights_job() -> None:
+    if _scheduler_paused:
+        return
+    with get_session_factory()() as db:
+        ins = weekly_source_insights(db)
+        log_audit_event(
+            db,
+            event_type="weekly_insights_generated",
+            actor="scheduler",
+            action="weekly_source_insights",
+            outcome="info",
+            details={"active_sources": ins.get("active_sources", 0)},
+        )
+
+
 def start_scheduler_if_enabled() -> bool:
     """Start APScheduler only when explicitly enabled in settings/preferences."""
-    global _scheduler
+    global _scheduler, _scheduler_paused
     settings = get_settings()
     factory = get_session_factory()
     with factory() as db:
@@ -338,6 +395,7 @@ def start_scheduler_if_enabled() -> bool:
     if not enabled:
         return False
 
+    _scheduler_paused = False
     if _scheduler is None:
         _scheduler = AsyncIOScheduler(timezone=tz_name)
     if not _scheduler.running:
@@ -352,11 +410,37 @@ def start_scheduler_if_enabled() -> bool:
             misfire_grace_time=7200,
             coalesce=True,
         )
+        _scheduler.add_job(
+            _scheduled_intl_rotation_job,
+            CronTrigger(minute=0, hour=7, timezone=tz_name),
+            id="intl_rotation_daily",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=3600,
+        )
         _scheduler.add_job(_recover, "date", id="startup_recovery", misfire_grace_time=3600)
         _scheduler.add_job(
             _recover,
             CronTrigger.from_crontab(briefing_expr, timezone=IST),
             id="briefing_check",
+            replace_existing=True,
+            misfire_grace_time=3600,
+        )
+        _scheduler.add_job(
+            _scheduled_verification_check,
+            CronTrigger(hour=18, minute=0, timezone=IST),
+            id="verification_check_18h",
+            replace_existing=True,
+            coalesce=True,
+            misfire_grace_time=3600,
+        )
+        _scheduler.add_job(
+            _scheduled_weekly_insights_job,
+            CronTrigger(day_of_week="sun", hour=9, minute=0, timezone=IST),
+            id="weekly_source_insights",
+            replace_existing=True,
+            coalesce=True,
             misfire_grace_time=3600,
         )
         if settings.careeros_incremental_enabled:
@@ -364,6 +448,7 @@ def start_scheduler_if_enabled() -> bool:
                 _refresh,
                 CronTrigger(hour="12,18", minute=0, timezone=IST),
                 id="incremental",
+                replace_existing=True,
                 coalesce=True,
                 misfire_grace_time=3600,
             )
@@ -371,8 +456,35 @@ def start_scheduler_if_enabled() -> bool:
     return True
 
 
+def pause_scheduler_runtime(db: Session) -> dict[str, Any]:
+    global _scheduler_paused
+    _scheduler_paused = True
+    if _scheduler is not None and _scheduler.running:
+        _scheduler.pause()
+    pref = get_or_create_active_profile(db).preferences
+    if pref:
+        pref.scheduler_enabled = False
+        db.commit()
+    return scheduler_runtime_status()
+
+
+def resume_scheduler_runtime(db: Session) -> dict[str, Any]:
+    global _scheduler_paused
+    _scheduler_paused = False
+    pref = get_or_create_active_profile(db).preferences
+    if pref:
+        pref.scheduler_enabled = True
+        db.commit()
+    if _scheduler is not None and _scheduler.running:
+        _scheduler.resume()
+    else:
+        start_scheduler_if_enabled()
+    return scheduler_runtime_status()
+
+
 def stop_scheduler() -> None:
-    global _scheduler
+    global _scheduler, _scheduler_paused
+    _scheduler_paused = False
     if _scheduler is not None and _scheduler.running:
         _scheduler.shutdown(wait=False)
     _scheduler = None
@@ -387,7 +499,16 @@ def scheduler_runtime_status() -> dict[str, Any]:
             next_run = job.next_run_time.isoformat()
     return {
         "scheduler_running": running,
+        "scheduler_paused": _scheduler_paused,
         "jobs": [job.id for job in _scheduler.get_jobs()] if running else [],
+        "windows_ist": [
+            "06:00 India Discovery",
+            "07:00 International Rotation",
+            "08:00 Briefing Check",
+            "12:00 Incremental Refresh",
+            "18:00 Verification & Expiry Check",
+            "Sunday 09:00 Weekly Source Insights",
+        ],
         "next_run_time": next_run,
         "local_runtime_notice": "Local scheduling runs only while this computer is awake and the CareerOS server is running.",
     }

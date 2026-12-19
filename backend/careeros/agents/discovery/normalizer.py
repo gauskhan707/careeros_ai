@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
-from careeros.security.sanitizer import sanitize_untrusted_text
+from careeros.security.sanitizer import detect_suspicious_job_signals, sanitize_untrusted_text
 
 _INDIA_CITIES_TIER_3 = (
     "mumbai",
@@ -1107,7 +1107,9 @@ def normalize_candidate(cand: RawJobCandidate) -> NormalizedJob:
         degree_strict=degree_strict,
         description_text=cand.description_html_or_text[:45000],
         description_sanitized=sanitized.clean_text[:45000],
-        injection_flags=sanitized.flags,
+        injection_flags=list(
+            dict.fromkeys([*sanitized.flags, *detect_suspicious_job_signals(sanitized.clean_text, apply_url)])
+        ),
         verification_status=ver_status,
         posted_at=cand.posted_at,
         expires_at=cand.expires_at,

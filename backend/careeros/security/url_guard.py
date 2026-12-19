@@ -8,7 +8,8 @@ import asyncio
 import re
 from contextvars import ContextVar
 from collections.abc import Awaitable, Callable
-from urllib.parse import urljoin, urlparse
+from typing import Any
+from urllib.parse import urljoin, urlparse, urlunparse
 
 import httpx
 
@@ -77,14 +78,14 @@ def validate_link(url: str) -> str:
     return url
 
 
-def validate_outbound_url(url: str, *, allow_localhost_in_test: bool = False) -> str:
+def resolve_and_pin_public_ips(url: str, *, allow_localhost_in_test: bool = False) -> tuple[str, list[str]]:
+    """Validate URL, resolve DNS once, ensure every IP is public, and return pinned IP list."""
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
     if allow_localhost_in_test and host in {"127.0.0.1", "localhost"}:
-        return url.strip()
+        return url.strip(), ["127.0.0.1"]
 
     validate_link(url)
-    # DNS resolution check
     try:
         addr_infos = socket.getaddrinfo(
             host, parsed.port or (443 if parsed.scheme == "https" else 80)
@@ -92,7 +93,7 @@ def validate_outbound_url(url: str, *, allow_localhost_in_test: bool = False) ->
     except socket.gaierror as exc:
         raise UnsafeURLError(f"Hostname resolution failed for {host}: {exc}") from exc
 
-    resolved_ips = {info[4][0] for info in addr_infos if info and info[4]}
+    resolved_ips = sorted({info[4][0] for info in addr_infos if info and info[4]})
     if not resolved_ips:
         raise UnsafeURLError(f"No IP addresses resolved for {host}")
     for ip_str in resolved_ips:
@@ -100,7 +101,25 @@ def validate_outbound_url(url: str, *, allow_localhost_in_test: bool = False) ->
         if not _is_public_ip(ip_obj):
             raise UnsafeURLError(f"Host {host} resolved to non-public IP {ip_obj}")
 
-    return url.strip()
+    return url.strip(), resolved_ips
+
+
+def validate_outbound_url(url: str, *, allow_localhost_in_test: bool = False) -> str:
+    cleaned, _ = resolve_and_pin_public_ips(
+        url, allow_localhost_in_test=allow_localhost_in_test
+    )
+    return cleaned
+
+
+def _build_pinned_request_target(url: str, pinned_ip: str) -> tuple[str, dict[str, str], dict[str, Any]]:
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").rstrip(".")
+    ip_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
+    netloc = f"{ip_host}:{parsed.port}" if parsed.port else ip_host
+    pinned_url = urlunparse(parsed._replace(netloc=netloc))
+    headers = {"Host": parsed.netloc}
+    extensions: dict[str, Any] = {"sni_hostname": host} if parsed.scheme == "https" else {}
+    return pinned_url, headers, extensions
 
 
 async def safe_fetch_bytes(
@@ -114,22 +133,47 @@ async def safe_fetch_bytes(
     max_bytes: int = 5 * 1024 * 1024,
     max_hops: int = 5,
 ) -> tuple[int, str, bytes, dict[str, str]]:
-    """Fetch an external URL with per-hop SSRF validation and bounded payload size."""
+    """Fetch an external URL with DNS IP-pinning, per-hop SSRF validation, and bounded payload size."""
     current_url = url
-    request_headers = {"User-Agent": "CareerOS-AI/0.2 (personal job search)", **(headers or {})}
+    base_headers = {"User-Agent": "CareerOS-AI/0.2 (personal job search)", **(headers or {})}
+    pin_sockets = isinstance(getattr(client, "_transport", None), httpx.AsyncHTTPTransport)
     for hop in range(max_hops + 1):
-        await asyncio.to_thread(validate_outbound_url, current_url)
+        cleaned_url, pinned_ips = await asyncio.to_thread(resolve_and_pin_public_ips, current_url)
+        request_url = cleaned_url
+        req_headers = dict(base_headers)
+        extensions: dict[str, Any] = {}
+        if pin_sockets and pinned_ips:
+            parsed_cur = urlparse(cleaned_url)
+            try:
+                ipaddress.ip_address((parsed_cur.hostname or "").strip("[]"))
+                is_literal = True
+            except ValueError:
+                is_literal = False
+            if not is_literal:
+                request_url, pin_hdrs, extensions = _build_pinned_request_target(
+                    cleaned_url, pinned_ips[0]
+                )
+                req_headers.update(pin_hdrs)
+
         reserve = before_request.get()
         if reserve:
             await reserve()
         async with client.stream(
             method,
-            current_url,
-            headers=request_headers,
+            request_url,
+            headers=req_headers,
             params=params if hop == 0 else None,
             timeout=timeout,
             follow_redirects=False,
+            extensions=extensions or None,
         ) as resp:
+            stream = resp.extensions.get("network_stream")
+            if stream is not None and hasattr(stream, "get_extra_info"):
+                peer = stream.get_extra_info("peername")
+                if isinstance(peer, tuple) and peer:
+                    peer_ip = ipaddress.ip_address(str(peer[0]).split("%")[0])
+                    if not _is_public_ip(peer_ip):
+                        raise UnsafeURLError(f"Blocked rebinding connection to non-public IP {peer_ip}")
             if resp.is_redirect:
                 target = urljoin(current_url, resp.headers.get("location", ""))
                 if (

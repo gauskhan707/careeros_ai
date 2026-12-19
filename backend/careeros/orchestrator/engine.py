@@ -71,6 +71,92 @@ def get_or_create_budgets(db: Session) -> tuple[Budget, Budget]:
     return scopes["global_monthly"], scopes["daily_provider_calls"]
 
 
+def renew_discovery_lease(
+    db: Session,
+    *,
+    owner: str,
+    task_run_id: int | None = None,
+    extend_minutes: int = 15,
+) -> bool:
+    """Renew RunLease & TaskRun expiration so long runs do not lose exclusivity."""
+    new_exp = utcnow() + timedelta(minutes=extend_minutes)
+    updated = (
+        db.query(RunLease)
+        .filter(RunLease.name == "discovery", RunLease.owner == owner)
+        .update({"expires_at": new_exp}, synchronize_session=False)
+    )
+    if task_run_id is not None:
+        db.query(TaskRun).filter(TaskRun.id == task_run_id, TaskRun.status == "running").update(
+            {"lease_expires_at": new_exp}, synchronize_session=False
+        )
+    db.commit()
+    return updated == 1
+
+
+def parse_retry_after_seconds(
+    header_value: str | None, *, default_delay: float = 0.2, max_delay: float = 5.0
+) -> float:
+    """Parse HTTP Retry-After header conservatively inside bounded backoff cap."""
+    if header_value and str(header_value).strip().isdigit():
+        return min(max_delay, max(0.0, float(int(str(header_value).strip()))))
+    return min(max_delay, default_delay)
+
+
+async def execute_with_retry_backoff(
+    fn,
+    *,
+    max_attempts: int = 3,
+    base_delay: float = 0.05,
+    max_delay: float = 2.0,
+):
+    """Execute async HTTP callable with bounded Retry-After and exponential backoff."""
+    last_exc: Exception | None = None
+    for attempt in range(max_attempts):
+        try:
+            resp = await fn()
+            code = getattr(resp, "status_code", 200)
+            if code in {429, 502, 503, 504} and attempt < max_attempts - 1:
+                hdrs = getattr(resp, "headers", {}) or {}
+                delay = parse_retry_after_seconds(
+                    hdrs.get("Retry-After") or hdrs.get("retry-after"),
+                    default_delay=min(max_delay, base_delay * (2**attempt)),
+                    max_delay=max_delay,
+                )
+                await asyncio.sleep(delay)
+                continue
+            return resp
+        except (httpx.TimeoutException, httpx.ConnectError) as exc:
+            last_exc = exc
+            if attempt < max_attempts - 1:
+                await asyncio.sleep(min(max_delay, base_delay * (2**attempt)))
+                continue
+            raise
+    if last_exc is not None:
+        raise last_exc
+
+
+def cancel_all_running_discovery(db: Session) -> dict[str, Any]:
+    """Global kill switch cancelling running tasks and releasing active discovery leases."""
+    now = utcnow()
+    cancelled_ids: list[int] = []
+    for tr in db.query(TaskRun).filter(TaskRun.status.in_(["queued", "running"])).all():
+        tr.cancel_requested = True
+        tr.status = "cancelled"
+        tr.finished_at = now
+        cancelled_ids.append(tr.id)
+    cleared_leases = db.query(RunLease).delete()
+    db.commit()
+    log_audit_event(
+        db,
+        event_type="orchestrator_kill_switch",
+        actor="user",
+        action="cancel_all_running_discovery",
+        outcome="allowed",
+        details={"cancelled_task_runs": cancelled_ids, "cleared_leases": cleared_leases},
+    )
+    return {"cancelled_task_runs": cancelled_ids, "cleared_leases": cleared_leases}
+
+
 def request_task_cancel(db: Session, task_run_id: int) -> TaskRun | None:
     tr = db.get(TaskRun, task_run_id)
     if tr is None:
@@ -113,7 +199,7 @@ async def run_discovery_orchestration(db: Session, **kwargs) -> dict[str, Any]:
             },
         }
     try:
-        return await _discover(db, **kwargs)
+        return await _discover(db, _lease_owner=owner, **kwargs)
     finally:
         db.rollback()
         db.query(RunLease).filter_by(name="discovery", owner=owner).delete()
@@ -130,6 +216,7 @@ async def _discover(
     window_key: str | None = None,
     adapters_override: dict[str, Any] | None = None,
     max_requests: int | None = None,
+    _lease_owner: str | None = None,
 ) -> dict[str, Any]:
     """Run Agent 1 discovery across permitted active sources with partial-failure visibility and budgets."""
     settings = get_settings()
@@ -296,7 +383,10 @@ async def _discover(
                 daily_budget.used_calls += 1
                 monthly_budget.used_calls += 1
                 counter += 1
-                db.commit()
+                if _lease_owner and counter % 5 == 0:
+                    renew_discovery_lease(db, owner=_lease_owner, task_run_id=task_run.id)
+                else:
+                    db.commit()
 
             token = before_request.set(reserve)
             result = AdapterResult(src.adapter_key, "failed")

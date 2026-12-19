@@ -354,6 +354,31 @@ export const api = {
       body: JSON.stringify({ trigger: 'manual' }),
     }),
   createBackup: () => request<Record<string, unknown>>('/api/ops/backup', { method: 'POST' }),
+  createFullBackup: () =>
+    request<{ filename: string; bytes: number; manifest: Record<string, unknown> }>(
+      '/api/ops/backup/full',
+      { method: 'POST' },
+    ),
+  downloadFullBackup: async (filename: string) => {
+    const token = window.sessionStorage.getItem('careeros_auth_token');
+    const resp = await fetch(`/api/ops/backup/full/${encodeURIComponent(filename)}/download`, {
+      headers: token ? { Authorization: 'Bearer ' + token } : {},
+    });
+    if (!resp.ok) throw new Error('Full backup archive unavailable');
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(await resp.blob());
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  },
+  restoreFullArchive: (file: File) => {
+    const body = new FormData();
+    body.append('file', file);
+    return request<Record<string, unknown>>('/api/ops/restore-full', { method: 'POST', body });
+  },
+  pauseScheduler: () => post<Record<string, unknown>>('/api/ops/scheduler/pause', {}),
+  resumeScheduler: () => post<Record<string, unknown>>('/api/ops/scheduler/resume', {}),
+  killSwitch: () => post<Record<string, unknown>>('/api/ops/scheduler/kill-switch', {}),
   restoreEncrypted: (file: File) => {
     const body = new FormData();
     body.append('file', file);
