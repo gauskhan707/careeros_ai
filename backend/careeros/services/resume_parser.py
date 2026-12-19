@@ -17,6 +17,10 @@ _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _PHONE_RE = re.compile(r"(?:\+?91[-.\s]?)?[6-9]\d{9}\b|\+\d{1,3}[-.\s]?\d{6,12}")
 _URL_RE = re.compile(r"https?://[^\s,)>\]\"']+")
 
+
+class ScannedPdfError(ValueError):
+    """Raised when an uploaded PDF has little or no extractable text (likely scanned/image-only)."""
+
 _SECTION_ALIASES: dict[str, tuple[str, ...]] = {
     "summary": ("summary", "profile", "objective", "about me"),
     "experience": (
@@ -121,11 +125,17 @@ _MONTH_MAP = {
 }
 
 _DATE_RANGE_RE = re.compile(
-    r"(?P<start>(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*[\s,.-]+\d{4}|\d{1,2}/\d{4})\s*"
+    r"(?P<start>(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*[\s,.-]+\d{4}|\d{4}-\d{2}|\d{1,2}/\d{4})\s*"
     r"(?:-|–|—|to)\s*"
-    r"(?P<end>(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*[\s,.-]+\d{4}|\d{1,2}/\d{4}|Present|Current|Now)",
+    r"(?P<end>(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*[\s,.-]+\d{4}|\d{4}-\d{2}|\d{1,2}/\d{4}|Present|Current|Now)",
     re.IGNORECASE,
 )
+
+
+def _strip_md_emphasis(text: str) -> str:
+    cleaned = re.sub(r"\*\*([^*]+)\*\*", r"\1", text)
+    cleaned = re.sub(r"__([^_]+)__", r"\1", cleaned)
+    return cleaned.strip()
 
 
 def extract_text_from_resume(ext: str, content: bytes) -> str:
@@ -157,16 +167,26 @@ def extract_text_from_resume(ext: str, content: bytes) -> str:
         except Exception:
             texts = []
         joined = "\n".join(texts).strip()
-        if len(joined) >= 40:
+        if len(re.sub(r"[^A-Za-z0-9]", "", joined)) >= 15 and len(joined) >= 40:
             return joined
         # Fallback to pdfplumber for table/layout heavy PDFs
         plumber_parts: list[str] = []
-        with pdfplumber.open(io.BytesIO(content)) as pdf:
-            for page in pdf.pages:
-                extracted = page.extract_text() or ""
-                if extracted.strip():
-                    plumber_parts.append(extracted.strip())
-        return "\n".join(plumber_parts).strip()
+        try:
+            with pdfplumber.open(io.BytesIO(content)) as pdf:
+                for page in pdf.pages:
+                    extracted = page.extract_text() or ""
+                    if extracted.strip():
+                        plumber_parts.append(extracted.strip())
+        except Exception:
+            plumber_parts = []
+        fallback = "\n".join(plumber_parts).strip()
+        best = fallback if len(fallback) > len(joined) else joined
+        if len(re.sub(r"[^A-Za-z0-9]", "", best)) < 15:
+            raise ScannedPdfError(
+                "This PDF appears to be scanned/image-only or contains no readable text. "
+                "Upload a text-based PDF, DOCX, TXT, or Markdown résumé, or enter facts manually."
+            )
+        return best
 
     raise ValueError(f"Unsupported extension: {ext}")
 
@@ -203,7 +223,11 @@ def _split_sections(raw_text: str) -> dict[str, list[str]]:
     sections: dict[str, list[str]] = {"header": []}
     current = "header"
     for line in raw_text.splitlines():
-        stripped = line.strip().lstrip("# ").strip()
+        raw_stripped = line.strip()
+        if not raw_stripped:
+            continue
+        is_heading_marker = raw_stripped.startswith("#")
+        stripped = _strip_md_emphasis(raw_stripped.lstrip("# ").strip())
         if not stripped:
             continue
         heading, colon, inline = stripped.partition(":")
@@ -213,7 +237,7 @@ def _split_sections(raw_text: str) -> dict[str, list[str]]:
             continue
         normalized = re.sub(r"[:\-_]+$", "", stripped).strip().lower()
         matched_section: str | None = None
-        if len(normalized) <= 45:
+        if is_heading_marker or len(normalized) <= 45:
             for sec_name, aliases in _SECTION_ALIASES.items():
                 if normalized in aliases:
                     matched_section = sec_name
@@ -222,7 +246,7 @@ def _split_sections(raw_text: str) -> dict[str, list[str]]:
             current = matched_section
             sections.setdefault(current, [])
         else:
-            sections.setdefault(current, []).append(stripped)
+            sections.setdefault(current, []).append(raw_stripped if not is_heading_marker else stripped)
     return sections
 
 
@@ -271,18 +295,22 @@ def _parse_entries(lines: list[str], default_category: str) -> list[dict[str, An
                 is_current=end.lower() in {"present", "current", "now"},
             )
             continue
-        is_bullet = ln.startswith(("-", "•", "*"))
+        is_bullet = (
+            ln.startswith(("-", "•", "+"))
+            or (ln.startswith("*") and not ln.startswith("**"))
+        )
+        clean_ln = _strip_md_emphasis(ln)
         looks_like_heading = (not is_bullet) and (
             date_match is not None
-            or "|" in ln
-            or " at " in ln.lower()
-            or " — " in ln
-            or " - " in ln
+            or "|" in clean_ln
+            or " at " in clean_ln.lower()
+            or " — " in clean_ln
+            or " - " in clean_ln
         )
         if looks_like_heading or current is None:
             if current:
                 entries.append(current)
-            title_part = ln
+            title_part = clean_ln
             org = ""
             start_date = ""
             end_date = ""
@@ -291,7 +319,9 @@ def _parse_entries(lines: list[str], default_category: str) -> list[dict[str, An
                 start_date = date_match.group("start").strip()
                 end_date = date_match.group("end").strip()
                 duration_months = _estimate_duration_months(start_date, end_date)
-                title_part = (ln[: date_match.start()] + ln[date_match.end() :]).strip(" |,-–—()")
+                title_part = _strip_md_emphasis(
+                    (ln[: date_match.start()] + ln[date_match.end() :]).strip(" |,-–—()")
+                )
             if "|" in title_part:
                 pieces = [p.strip() for p in title_part.split("|") if p.strip()]
                 title_part = pieces[0] if pieces else title_part
@@ -363,9 +393,10 @@ def parse_resume_facts(raw_text: str) -> dict[str, Any]:
 
     full_name = ""
     for ln in header_lines[:4]:
-        if not _EMAIL_RE.search(ln) and not _URL_RE.search(ln) and not _PHONE_RE.search(ln):
-            if 2 <= len(ln.split()) <= 5 and len(ln) <= 60:
-                full_name = ln
+        clean_ln = _strip_md_emphasis(ln)
+        if not _EMAIL_RE.search(clean_ln) and not _URL_RE.search(clean_ln) and not _PHONE_RE.search(clean_ln):
+            if 2 <= len(clean_ln.split()) <= 5 and len(clean_ln) <= 60:
+                full_name = clean_ln
                 break
 
     employment_raw = _parse_entries(sections.get("experience", []), "employment")
@@ -377,11 +408,11 @@ def parse_resume_facts(raw_text: str) -> dict[str, Any]:
     certifications = _parse_entries(sections.get("certifications", []), "certification")
     skills = _extract_skills(raw_text, sections.get("skills", []))
 
-    months = set()
+    months: set[int] = set()
     now = datetime.now()
     for entry in employment:
         start, end = _parse_month_year(entry["start_date"]), _parse_month_year(entry["end_date"])
-        if start and end:
+        if start and end and start <= end:
             months.update(
                 range(
                     start[0] * 12 + start[1],
@@ -391,14 +422,22 @@ def parse_resume_facts(raw_text: str) -> dict[str, Any]:
     verified_emp_months = len(months)
     internship_months = sum(e.get("duration_months", 0) for e in internships)
 
+    unique_emails = list(dict.fromkeys(e.lower() for e in emails))
+    conflict_warnings: list[str] = []
+    if len(unique_emails) > 1:
+        conflict_warnings.append(
+            f"Multiple email addresses found ({', '.join(unique_emails[:3])}) — verify this is a single candidate profile."
+        )
+
     return {
         "contact": {
             "full_name": full_name,
             "email": emails[0] if emails else "",
             "phone": phones[0] if phones else "",
         },
+        "emails_found": unique_emails,
         "links": links,
-        "summary": "\n".join(sections.get("summary", []))[:1500],
+        "summary": "\n".join(_strip_md_emphasis(s) for s in sections.get("summary", []))[:1500],
         "employment": employment,
         "internships": internships,
         "projects": projects,
@@ -408,5 +447,7 @@ def parse_resume_facts(raw_text: str) -> dict[str, Any]:
         "experience_months_employment_only": verified_emp_months,
         "internship_months_separate": internship_months,
         "injection_flags": injection_flags,
+        "conflict_warnings": conflict_warnings,
+        "identity_conflict": False,
         "confirmation_required": True,
     }

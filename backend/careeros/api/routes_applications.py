@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -17,9 +17,12 @@ from careeros.agents.applications.comms_interviews import (
     request_outreach_approval,
     schedule_interview_with_prep,
 )
+from careeros.agents.applications.documents import verify_text_export
 from careeros.agents.applications.engine import (
+    edit_artifact_text,
     execute_submission,
     prepare_application_package,
+    reconcile_uncertain_submission,
     request_application_approval,
     shortlist_job,
     update_application_status,
@@ -35,6 +38,7 @@ from careeros.db.models import (
     Interview,
     JobCanonical,
     SavedAnswer,
+    SubmissionAttempt,
 )
 from careeros.security.approval_gate import ApprovalError, decide_approval
 from careeros.services.profile_service import get_or_create_active_profile
@@ -68,6 +72,18 @@ class SubmitIn(BaseModel):
     approval_id: int | None = None
     mode: str = Field(default="dry_run", pattern="^(dry_run|manual_package|authorized_api)$")
     manual_confirmation_note: str = Field(default="", max_length=1000)
+    confirmation_source: str = Field(default="user_confirmed", pattern="^(user_confirmed|provider_proof)$")
+    observed_redirect_url: str | None = None
+
+
+class ArtifactEditIn(BaseModel):
+    content_text: str = Field(..., min_length=20, max_length=100000)
+
+
+class ReconcileIn(BaseModel):
+    outcome: str = Field(..., pattern="^(confirmed_submitted|confirmed_not_submitted)$")
+    note: str = Field(..., min_length=3, max_length=1000)
+    external_reference: str = Field(default="", max_length=240)
 
 
 class StatusUpdateIn(BaseModel):
@@ -120,6 +136,12 @@ def list_applications(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
             .all()
         )
         interviews = db.query(Interview).filter(Interview.application_id == app.id).all()
+        attempts = (
+            db.query(SubmissionAttempt)
+            .filter(SubmissionAttempt.application_id == app.id)
+            .order_by(SubmissionAttempt.id.desc())
+            .all()
+        )
         out.append(
             {
                 "id": app.id,
@@ -127,15 +149,34 @@ def list_applications(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
                 "job_title": job.canonical_title if job else "",
                 "employer_name": job.employer_name if job else "",
                 "official_apply_url": job.official_apply_url if job else "",
+                "verification_status": job.verification_status if job else "unknown",
                 "is_demo": job.is_demo if job else False,
                 "status": app.status,
                 "submission_mode": app.submission_mode,
+                "claims_verified": app.claims_verified,
+                "verification_report": app.verification_report_json,
+                "manual_confirmation_source": app.manual_confirmation_source,
                 "screening_answers": app.screening_answers_json,
                 "unknown_questions": app.unknown_questions_json,
                 "outreach_draft": app.outreach_draft,
                 "receipt": app.receipt_json,
                 "submitted_at": app.submitted_at,
                 "notes": app.notes,
+                "submission_attempts": [
+                    {
+                        "id": sa.id,
+                        "approval_id": sa.approval_id,
+                        "connector_key": sa.connector_key,
+                        "submission_mode": sa.submission_mode,
+                        "attempt_status": sa.attempt_status,
+                        "dry_run": sa.dry_run,
+                        "external_reference": sa.external_reference,
+                        "error_message": sa.error_message,
+                        "started_at": sa.started_at,
+                        "completed_at": sa.completed_at,
+                    }
+                    for sa in attempts
+                ],
                 "artifacts": [
                     {
                         "id": a.id,
@@ -217,7 +258,12 @@ def save_answers(
 
 
 @router.get("/{app_id}/artifacts/{artifact_id}/download")
-def download_artifact(app_id: int, artifact_id: int, db: Session = Depends(get_db)) -> FileResponse:
+def download_artifact(
+    app_id: int,
+    artifact_id: int,
+    format: str | None = Query(default=None, pattern="^(binary|txt)$"),
+    db: Session = Depends(get_db),
+) -> Response:
     art = db.get(Artifact, artifact_id)
     if art is None or art.application_id != app_id or not art.file_path:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact not found")
@@ -231,11 +277,35 @@ def download_artifact(app_id: int, artifact_id: int, db: Session = Depends(get_d
         or hashlib.sha256(path.read_bytes()).hexdigest() != art.sha256
     ):
         raise HTTPException(409, "Artifact missing or changed")
+    if format == "txt":
+        txt_report = verify_text_export(art.content_text)
+        if not txt_report.get("ats_readable"):
+            raise HTTPException(422, "Text export failed readability check")
+        return Response(
+            content=art.content_text.encode("utf-8"),
+            media_type="text/plain; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{art.artifact_type}_{art.id}.txt"',
+                "X-Content-SHA256": txt_report["sha256"],
+            },
+        )
     if not path.exists():
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Artifact file missing on disk"
         )
     return FileResponse(path=str(path), filename=path.name)
+
+
+@router.put("/{app_id}/artifacts/{artifact_id}/edit")
+def edit_artifact(
+    app_id: int, artifact_id: int, payload: ArtifactEditIn, db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    try:
+        return edit_artifact_text(
+            db, app_id=app_id, artifact_id=artifact_id, new_text=payload.content_text
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
 @router.post("/{app_id}/approval-request")
@@ -291,11 +361,27 @@ def submit(app_id: int, payload: SubmitIn, db: Session = Depends(get_db)) -> dic
             approval_id=payload.approval_id,
             mode=payload.mode,
             manual_confirmation_note=payload.manual_confirmation_note,
+            confirmation_source=payload.confirmation_source,
+            observed_redirect_url=payload.observed_redirect_url,
         )
     except ApprovalError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/{app_id}/reconcile")
+def reconcile(app_id: int, payload: ReconcileIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        return reconcile_uncertain_submission(
+            db,
+            app_id=app_id,
+            outcome=payload.outcome,
+            note=payload.note,
+            external_reference=payload.external_reference,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.patch("/{app_id}/status")

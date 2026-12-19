@@ -20,6 +20,7 @@ from careeros.services.profile_service import (
     update_profile,
     upload_and_parse_resume,
 )
+from careeros.services.resume_parser import ScannedPdfError
 
 router = APIRouter(
     prefix="/api/profile", tags=["profile"], dependencies=[Depends(verify_api_access)]
@@ -58,6 +59,11 @@ async def upload_resume(
         )
     except UnsafeUploadError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except ScannedPdfError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

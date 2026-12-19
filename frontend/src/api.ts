@@ -51,18 +51,40 @@ export const api = {
   ) => post('/api/ops/scheduler', { enabled, notifications, ...schedule }, 'PUT'),
   proposeBoard: (url: string) => post('/api/discovery/boards', { url }),
   cancelRun: (id: number) => post('/api/discovery/runs/' + id + '/cancel', {}),
-  download: async (app: number, id: number, name: string) => {
+  download: async (app: number, id: number, name: string, format: 'binary' | 'txt' = 'binary') => {
     const token = window.sessionStorage.getItem('careeros_auth_token');
-    const response = await fetch(`/api/applications/${app}/artifacts/${id}/download`, {
+    const url =
+      format === 'txt'
+        ? `/api/applications/${app}/artifacts/${id}/download?format=txt`
+        : `/api/applications/${app}/artifacts/${id}/download`;
+    const response = await fetch(url, {
       headers: token ? { Authorization: 'Bearer ' + token } : {},
     });
     if (!response.ok) throw new Error('File unavailable or changed. Prepare a new package.');
     const link = document.createElement('a');
     link.href = URL.createObjectURL(await response.blob());
-    link.download = name + (name.endsWith('docx') ? '.docx' : '.pdf');
+    link.download =
+      format === 'txt' ? `${name}.txt` : name + (name.endsWith('docx') ? '.docx' : '.pdf');
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   },
+  editArtifact: (appId: number, artifactId: number, contentText: string) =>
+    post<Record<string, unknown>>(
+      `/api/applications/${appId}/artifacts/${artifactId}/edit`,
+      { content_text: contentText },
+      'PUT',
+    ),
+  reconcileSubmission: (
+    appId: number,
+    outcome: 'confirmed_submitted' | 'confirmed_not_submitted',
+    note: string,
+    externalReference = '',
+  ) =>
+    post<Record<string, unknown>>(`/api/applications/${appId}/reconcile`, {
+      outcome,
+      note,
+      external_reference: externalReference,
+    }),
   getStatus: () => request<SystemStatus>('/api/system/status'),
   getAudit: () => request<Array<Record<string, unknown>>>('/api/system/audit?limit=50'),
   getProfile: () => request<ProfileData>('/api/profile'),
@@ -106,6 +128,14 @@ export const api = {
     );
   },
   listSources: () => request<Array<Record<string, unknown>>>('/api/discovery/sources'),
+  getGeographyPresets: () =>
+    request<{
+      home_city: string;
+      radius_km: number;
+      india_nearby_cities: Array<Record<string, unknown>>;
+      india_remote_hubs: string[];
+      international_markets: Record<string, { label: string; cities: string[] }>;
+    }>('/api/discovery/geography/presets'),
   listSourceInventory: (role = 'Data Scientist', city = 'Mumbai') =>
     request<{ total: number; items: Array<Record<string, unknown>> }>(
       `/api/discovery/inventory?role=${encodeURIComponent(role)}&city=${encodeURIComponent(city)}`,

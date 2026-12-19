@@ -640,6 +640,13 @@ class Application(Base):
     )
     receipt_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    claims_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    verification_report_json: Mapped[dict[str, Any]] = mapped_column(
+        JSON, default=dict, nullable=False
+    )
+    manual_confirmation_source: Mapped[str] = mapped_column(
+        String(32), default="none", nullable=False
+    )
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_status_change_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -650,6 +657,9 @@ class Application(Base):
     )
 
     profile: Mapped[Profile] = relationship(back_populates="applications")
+    submission_attempts: Mapped[list[SubmissionAttempt]] = relationship(
+        back_populates="application", cascade="all, delete-orphan"
+    )
 
 
 class Artifact(Base):
@@ -832,6 +842,7 @@ class SavedAnswer(Base):
         String(32), default="normal", nullable=False
     )  # normal | sensitive
     verified_by_user: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
     )
@@ -880,3 +891,34 @@ class RequestLog(Base):
     credits_used: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     workflow_scope: Mapped[str] = mapped_column(String(32), default="all", nullable=False)
     task_run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class SubmissionAttempt(Base):
+    """Durable submission attempt ledger enforcing single-flight & ambiguous outcome tracking."""
+
+    __tablename__ = "submission_attempts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    application_id: Mapped[int] = mapped_column(
+        ForeignKey("applications.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    approval_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    connector_key: Mapped[str] = mapped_column(String(64), default="dry_run", nullable=False)
+    submission_mode: Mapped[str] = mapped_column(String(32), default="dry_run", nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    attempt_status: Mapped[str] = mapped_column(
+        String(32), default="pending", nullable=False, index=True
+    )
+    dry_run: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    target_url: Mapped[str] = mapped_column(String(1000), default="", nullable=False)
+    payload_hash: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    external_reference: Mapped[str] = mapped_column(String(240), default="", nullable=False)
+    error_message: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    request_payload_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    response_payload_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    application: Mapped[Application] = relationship(back_populates="submission_attempts")

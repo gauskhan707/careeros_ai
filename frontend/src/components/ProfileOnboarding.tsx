@@ -58,6 +58,14 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
   });
   const [evidence, setEvidence] = useState<SkillEvidenceItem[]>(profile.skill_evidence);
   const [pendingResume, setPendingResume] = useState<ResumeVersion | null>(null);
+  const [conflicts, setConflicts] = useState<string[]>([]);
+  const [geoPresets, setGeoPresets] = useState<{
+    home_city: string;
+    radius_km: number;
+    india_nearby_cities: Array<Record<string, unknown>>;
+    india_remote_hubs: string[];
+    international_markets: Record<string, { label: string; cities: string[] }>;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string>('');
   const [error, setError] = useState<string>('');
@@ -112,6 +120,7 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
       const rv = await api.uploadResume(file);
       setPendingResume(rv);
       const parsed = rv.parsed_facts as Record<string, unknown>;
+      setConflicts((parsed.conflict_warnings as string[]) || []);
       const contact = (parsed.contact as Record<string, string>) || {};
       const links = (parsed.links as Record<string, string>) || {};
       const emp = (parsed.employment as Array<Record<string, unknown>>) || [];
@@ -146,7 +155,7 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
           description: String(x.description || ''),
           skills: [],
           evidence_url: String(x.evidence_url || ''),
-          verified_by_user: false,
+          verified_by_user: true,
         })),
         ...intern.map((x) => ({
           category: 'internship' as const,
@@ -160,7 +169,7 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
           description: String(x.description || ''),
           skills: [],
           evidence_url: String(x.evidence_url || ''),
-          verified_by_user: false,
+          verified_by_user: true,
         })),
         ...proj.map((x) => ({
           category: 'project' as const,
@@ -174,7 +183,7 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
           description: String(x.description || ''),
           skills: [],
           evidence_url: String(x.evidence_url || ''),
-          verified_by_user: false,
+          verified_by_user: true,
         })),
         ...edu.map((x) => ({
           category: 'education' as const,
@@ -188,11 +197,11 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
           description: String(x.description || ''),
           skills: [],
           evidence_url: '',
-          verified_by_user: false,
+          verified_by_user: true,
         })),
       ];
       for (const cert of (parsed.certifications || []) as SkillEvidenceItem[])
-        mapped.push({ ...cert, category: 'certification', location: '', verified_by_user: false });
+        mapped.push({ ...cert, category: 'certification', location: '', verified_by_user: true });
       if (skills.length > 0) {
         mapped.push({
           category: 'skill',
@@ -206,7 +215,7 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
           description: skills.join(', '),
           skills,
           evidence_url: '',
-          verified_by_user: false,
+          verified_by_user: true,
         });
       }
       setEvidence(mapped);
@@ -272,14 +281,15 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
         updated = await api.confirmResume({
           resume_version_id: pendingResume.id,
           profile: profilePayload,
-          skill_evidence: evidence.map((ev) => ({ ...ev, verified_by_user: true })),
+          skill_evidence: evidence,
           preferences: preferencesPayload,
         });
         setPendingResume(null);
+        setConflicts([]);
       } else {
         updated = await api.updateProfile({
           ...profilePayload,
-          skill_evidence: evidence.map((row) => ({ ...row, verified_by_user: confirm })),
+          skill_evidence: confirm ? evidence : evidence.map((row) => ({ ...row, verified_by_user: false })),
           preferences: preferencesPayload,
         });
       }
@@ -364,6 +374,18 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
             <strong>Synthetic 6-Month Test Profile Active:</strong> This is sample fixture data for safe
             evaluation — delete the sample profile before importing your own résumé.
           </span>
+        </div>
+      )}
+      {conflicts.length > 0 && (
+        <div className="banner banner-warn" role="alert">
+          <div>
+            <strong>Profile / CV Conflict Warning:</strong>
+            <ul style={{ margin: '4px 0 0 18px' }}>
+              {conflicts.map((w, i) => (
+                <li key={i}>{w}</li>
+              ))}
+            </ul>
+          </div>
         </div>
       )}
       {error && (
@@ -642,6 +664,37 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
               </label>
             ))}
           </div>
+          <div style={{ marginTop: 10, display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <button
+              type="button"
+              className="btn"
+              onClick={async () => {
+                try {
+                  setGeoPresets(await api.getGeographyPresets());
+                } catch (err) {
+                  setError(String(err));
+                }
+              }}
+            >
+              Load 13-Market Suggested Cities
+            </button>
+            {geoPresets && (
+              <span style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+                Home hub: {geoPresets.home_city} (within {geoPresets.radius_km} km) · India hubs:{' '}
+                {geoPresets.india_remote_hubs.slice(0, 6).join(', ')} ·{' '}
+                {Object.keys(geoPresets.international_markets).length} international markets loaded
+              </span>
+            )}
+          </div>
+          {geoPresets && (
+            <div className="grid-3" style={{ marginTop: 8 }}>
+              {Object.entries(geoPresets.international_markets).map(([code, mkt]) => (
+                <div key={code} style={{ fontSize: '0.82rem', padding: '6px 8px', border: '1px solid var(--border)', borderRadius: '6px' }}>
+                  <strong>{mkt.label}</strong>: {mkt.cities.join(', ')}
+                </div>
+              ))}
+            </div>
+          )}
           <p>Weights are normalized to a total of 100%. They affect fit after eligibility checks.</p>
           <div className="grid-3">
             {Object.entries(weights || {}).map(([k, v]) => (
@@ -790,6 +843,13 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
             <button type="button" className="btn" onClick={() => addEvidenceRow('project')}>
               <Plus size={14} /> Project
             </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setEvidence((prev) => prev.map((ev) => ({ ...ev, verified_by_user: true })))}
+            >
+              Verify All
+            </button>
           </div>
         </div>
         {evidence.length === 0 ? (
@@ -800,6 +860,21 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
             {evidence.map((ev, idx) => (
               <div key={`${ev.category}-${idx}`} className="evidence-row">
+                <label className="check" style={{ fontSize: '0.82rem' }}>
+                  <input
+                    type="checkbox"
+                    aria-label={`Verified ${idx + 1}`}
+                    checked={ev.verified_by_user}
+                    onChange={(e) =>
+                      setEvidence((prev) =>
+                        prev.map((row, i) =>
+                          i === idx ? { ...row, verified_by_user: e.target.checked } : row,
+                        ),
+                      )
+                    }
+                  />
+                  Verified
+                </label>
                 <span
                   className="badge badge-neutral"
                   style={{ textTransform: 'capitalize', justifyContent: 'center' }}

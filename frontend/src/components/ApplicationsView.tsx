@@ -17,10 +17,13 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
 
   const selected = applications.find((a) => a.id === selectedId) || applications[0] || null;
 
+  const [editingArtifactId, setEditingArtifactId] = useState<number | null>(null);
+  const [artifactDraft, setArtifactDraft] = useState('');
   const [reuse, setReuse] = useState(false);
   const show = (id: number) => {
     if (id !== selectedId) {
       setAnswerEdits({});
+      setEditingArtifactId(null);
       setReuse(false);
       setSelectedId(id);
       setMsg('');
@@ -30,8 +33,9 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
     ?.diff_from_master?.[0]?.unified_diff_preview;
   const approvals = selected?.approvals.filter((a) => a.action_type === 'submit_application') ?? [];
   const transitions: Record<string, string[]> = {
-    submitted: ['awaiting', 'interview', 'offer', 'rejected', 'withdrawn'],
+    submitted: ['awaiting_response', 'interview', 'offer', 'rejected', 'withdrawn'],
     awaiting: ['interview', 'offer', 'rejected', 'withdrawn'],
+    awaiting_response: ['interview', 'offer', 'rejected', 'withdrawn'],
     interview: ['offer', 'rejected', 'withdrawn'],
     offer: ['withdrawn'],
   };
@@ -111,6 +115,13 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                         {app.status}
                       </span>
                       <span className="badge badge-neutral">{app.submission_mode}</span>
+                      {app.claims_verified === false ? (
+                        <span className="badge badge-warn">Claim Check Blocked</span>
+                      ) : (
+                        app.artifacts.length > 0 && (
+                          <span className="badge badge-live">Claims Verified</span>
+                        )
+                      )}
                     </div>
                     <button className="title-btn" onClick={() => show(app.id)}>
                       {app.job_title}
@@ -120,7 +131,9 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                   <button
                     type="button"
                     className="btn btn-primary"
-                    disabled={busy || !['shortlisted', 'prepared', 'approved'].includes(app.status)}
+                    disabled={
+                      busy || !['shortlisted', 'prepared', 'awaiting_review', 'approved'].includes(app.status)
+                    }
                     onClick={(e) => {
                       e.stopPropagation();
                       void runAction(async () => {
@@ -145,9 +158,22 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                 </a>
               </div>
 
+              {selected.verification_status && selected.verification_status !== 'verified' && (
+                <div className="banner banner-warn" style={{ marginBottom: '10px' }}>
+                  <span>
+                    <strong>External Link Caution ({selected.verification_status}):</strong> Verify the
+                    employer domain personally before entering sensitive credentials externally. Opening
+                    Apply URL never marks this application as submitted.
+                  </span>
+                </div>
+              )}
+
               {/* Unknown Sensitive Screening Questions */}
               <p>
                 {selected.employer_name} · {selected.status}
+                {selected.manual_confirmation_source && selected.manual_confirmation_source !== 'none'
+                  ? ` (${selected.manual_confirmation_source})`
+                  : ''}
               </p>
               <div className="actions">
                 {(transitions[selected.status] ?? []).map((status) => (
@@ -165,19 +191,46 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                   </button>
                 ))}
               </div>
-              {selected.status === 'failed_uncertain' && (
-                <button
-                  className="btn"
-                  onClick={() => {
-                    const note = window.prompt('Confirm no submission was made and record the evidence');
-                    if (note?.trim())
-                      void runAction(async () => {
-                        await api.updateApplicationStatus(selected.id, 'prepared', note);
-                      }, 'Ready for review');
-                  }}
+              {(selected.status === 'failed_uncertain' || selected.status === 'needs_verification') && (
+                <div
+                  className="banner banner-warn"
+                  style={{ marginBottom: '10px', flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }}
                 >
-                  Resolve uncertain submission
-                </button>
+                  <strong>Submission Uncertain — Reconciliation Required:</strong>
+                  <span style={{ fontSize: '0.84rem' }}>
+                    Automatic retries are disabled. Verify on the employer portal whether submission completed.
+                  </span>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => {
+                        const note = window.prompt('Enter confirmation receipt or portal evidence:');
+                        if (note?.trim())
+                          void runAction(async () => {
+                            await api.reconcileSubmission(selected.id, 'confirmed_submitted', note);
+                          }, 'Reconciled as submitted with confirmation note.');
+                      }}
+                    >
+                      Confirm Submitted (With Receipt)
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        const note = window.prompt(
+                          'Confirm no submission was made and record the evidence:',
+                        );
+                        if (note?.trim())
+                          void runAction(async () => {
+                            await api.reconcileSubmission(selected.id, 'confirmed_not_submitted', note);
+                          }, 'Ready for review');
+                      }}
+                    >
+                      Resolve uncertain submission
+                    </button>
+                  </div>
+                </div>
               )}
               {(selected.unknown_questions.length > 0 ||
                 Object.keys(selected.screening_answers).length > 0) && (
@@ -292,17 +345,66 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                           <Download size={14} /> Download
                         </button>
                         <details style={{ width: '100%' }}>
-                          <summary>Review text & evidence</summary>
-                          <pre tabIndex={0}>{art.content_text}</pre>
-                          <a
-                            className="btn"
-                            download={art.artifact_type + '.txt'}
-                            href={
-                              'data:text/plain;charset=utf-8,' + encodeURIComponent(art.content_text)
-                            }
-                          >
-                            Save text
-                          </a>
+                          <summary>Review text, edit safely & evidence</summary>
+                          {editingArtifactId === art.id ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '6px' }}>
+                              <textarea
+                                rows={8}
+                                aria-label={`Edit ${art.artifact_type}`}
+                                value={artifactDraft}
+                                onChange={(e) => setArtifactDraft(e.target.value)}
+                              />
+                              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-primary"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    void runAction(async () => {
+                                      await api.editArtifact(selected.id, art.id, artifactDraft);
+                                      setEditingArtifactId(null);
+                                    }, 'Saved verified artifact edit and re-checked ATS readability.')
+                                  }
+                                >
+                                  Save Verified Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn"
+                                  onClick={() => setEditingArtifactId(null)}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <pre tabIndex={0}>{art.content_text}</pre>
+                          )}
+                          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '6px' }}>
+                            <button
+                              type="button"
+                              className="btn"
+                              onClick={() =>
+                                api
+                                  .download(selected.id, art.id, art.artifact_type, 'txt')
+                                  .catch((e) => setError(String(e)))
+                              }
+                            >
+                              Save Verified Text (.txt)
+                            </button>
+                            {!selected.submitted_at && (
+                              <button
+                                type="button"
+                                className="btn"
+                                onClick={() => {
+                                  setEditingArtifactId(art.id);
+                                  setArtifactDraft(art.content_text);
+                                }}
+                              >
+                                Edit & Re-verify
+                              </button>
+                            )}
+                          </div>
                           <pre tabIndex={0}>{JSON.stringify(art.source_facts, null, 2)}</pre>
                           <small>SHA-256 {art.sha256}</small>
                         </details>
@@ -471,6 +573,34 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                   </div>
                 )}
 
+                <div
+                  style={{
+                    marginTop: '10px',
+                    padding: '8px 10px',
+                    background: '#fff',
+                    borderRadius: '8px',
+                    border: '1px solid var(--border)',
+                    fontSize: '0.8rem',
+                  }}
+                >
+                  <strong>Manual ATS Handoff Checklist</strong>
+                  <ol style={{ margin: '4px 0 0 18px', padding: 0 }}>
+                    <li>Download tailored DOCX/PDF or verified `.txt` above.</li>
+                    <li>
+                      Open official link (`Apply URL`) — opening links never auto-marks submitted.
+                    </li>
+                    <li>Paste confirmed screening answers, submit externally, then click Mark Submitted Manually.</li>
+                  </ol>
+                </div>
+                {(selected.submission_attempts || []).length > 0 && (
+                  <div style={{ marginTop: '8px', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                    <strong>Durable Submission Ledger:</strong>{' '}
+                    {(selected.submission_attempts || [])
+                      .slice(0, 3)
+                      .map((sa) => `#${sa.id} [${sa.connector_key}:${sa.attempt_status}]`)
+                      .join(' · ')}
+                  </div>
+                )}
                 {Object.keys(selected.receipt || {}).length > 0 && (
                   <pre
                     tabIndex={0}

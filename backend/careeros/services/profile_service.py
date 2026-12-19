@@ -399,6 +399,28 @@ def upload_and_parse_resume(
     if not raw_text.strip() or len(raw_text) > 200000:
         raise ValueError("Empty or too large")
     parsed_facts = parse_resume_facts(raw_text)
+    if profile.confirmed_by_user_at is not None:
+        parsed_contact = parsed_facts.get("contact", {})
+        p_name = str(parsed_contact.get("full_name") or "").strip()
+        p_email = str(parsed_contact.get("email") or "").strip().lower()
+        cur_name = profile.full_name.strip()
+        cur_email = profile.email.strip().lower()
+        name_differs = bool(
+            p_name
+            and cur_name
+            and p_name.lower() not in cur_name.lower()
+            and cur_name.lower() not in p_name.lower()
+        )
+        email_differs = bool(p_email and cur_email and p_email != cur_email)
+        if name_differs or email_differs:
+            parsed_facts["identity_conflict"] = True
+            warnings = list(parsed_facts.get("conflict_warnings") or [])
+            warnings.append(
+                f"Identity mismatch with existing confirmed profile '{cur_name} <{cur_email}>': "
+                f"uploaded résumé lists '{p_name or 'Unknown'} <{p_email or 'no email'}>'. "
+                "Verify before confirming replacement."
+            )
+            parsed_facts["conflict_warnings"] = warnings
     dest_path.write_bytes(content)
 
     existing_count = db.query(ResumeVersion).filter(ResumeVersion.profile_id == profile.id).count()

@@ -218,15 +218,32 @@ export interface InterviewData {
   status: string;
 }
 
+export interface SubmissionAttemptData {
+  id: number;
+  approval_id: number | null;
+  connector_key: string;
+  submission_mode: string;
+  attempt_status: string;
+  dry_run: boolean;
+  external_reference: string;
+  error_message: string;
+  started_at: string;
+  completed_at: string | null;
+}
+
 export interface ApplicationData {
   id: number;
   job_canonical_id: number;
   job_title: string;
   employer_name: string;
   official_apply_url: string;
+  verification_status?: string;
   is_demo: boolean;
   status: string;
   submission_mode: string;
+  claims_verified?: boolean;
+  verification_report?: Record<string, unknown>;
+  manual_confirmation_source?: string;
   screening_answers: Record<string, string>;
   unknown_questions: Array<{ question_key: string; prompt: string; sensitivity: string }>;
   outreach_draft: string;
@@ -236,6 +253,7 @@ export interface ApplicationData {
   artifacts: ArtifactData[];
   approvals: ApprovalData[];
   interviews: InterviewData[];
+  submission_attempts?: SubmissionAttemptData[];
 }
 
 export interface CommunicationData {
