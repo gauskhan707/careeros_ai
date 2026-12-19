@@ -209,6 +209,7 @@ class Preference(Base):
     geo_priority_tiers_json: Mapped[list[dict[str, Any]]] = mapped_column(
         JSON, default=lambda: list(DEFAULT_GEO_PRIORITY_TIERS), nullable=False
     )
+    search_cities_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
     mumbai_radius_km: Mapped[int] = mapped_column(Integer, default=45, nullable=False)
     salary_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
     salary_max: Mapped[int | None] = mapped_column(Integer, nullable=True)

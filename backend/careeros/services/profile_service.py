@@ -101,6 +101,7 @@ def _serialize_profile(db: Session, profile: Profile) -> ProfileOut:
             "excluded_title_keywords": pref.excluded_title_keywords_json,
             "work_modes": pref.work_modes_json,
             "geo_priority_tiers": pref.geo_priority_tiers_json,
+            "search_cities": pref.search_cities_json,
             "mumbai_radius_km": pref.mumbai_radius_km,
             "salary_min": pref.salary_min,
             "salary_max": pref.salary_max,
@@ -214,6 +215,8 @@ def _apply_preference_update(pref: Preference, upd: PreferenceUpdateIn) -> None:
         pref.work_modes_json = upd.work_modes
     if upd.geo_priority_tiers is not None:
         pref.geo_priority_tiers_json = [g.model_dump() for g in upd.geo_priority_tiers]
+    if upd.search_cities is not None:
+        pref.search_cities_json = upd.search_cities
     if upd.mumbai_radius_km is not None:
         pref.mumbai_radius_km = upd.mumbai_radius_km
     if "salary_min" in upd.model_fields_set:

@@ -50,6 +50,7 @@ class PreferenceUpdateIn(BaseModel):
     excluded_title_keywords: list[str] | None = None
     work_modes: list[str] | None = None
     geo_priority_tiers: list[GeoTierConfig] | None = None
+    search_cities: list[str] | None = Field(default=None, max_length=100)
     mumbai_radius_km: int | None = Field(default=None, ge=5, le=200)
     salary_min: int | None = Field(default=None, ge=0)
     salary_max: int | None = Field(default=None, ge=0)
@@ -64,6 +65,22 @@ class PreferenceUpdateIn(BaseModel):
     notifications_enabled: bool | None = None
     missed_run_policy: Literal["run_once_on_startup", "skip_until_next_window"] | None = None
     dry_run_default: bool | None = None
+
+    @field_validator("search_cities")
+    @classmethod
+    def valid_search_cities(cls, value):
+        if value is None:
+            return None
+        from careeros.agents.discovery.inventory import MARKET_CITY_PRESETS
+
+        known = {
+            f"{city}, {market}"
+            for market, preset in MARKET_CITY_PRESETS.items()
+            for city in preset["cities"]
+        }
+        if set(value) - known:
+            raise ValueError("Select a city and country from the search markets")
+        return list(dict.fromkeys(value))
 
     @field_validator("cron_discovery", "cron_briefing")
     @classmethod
@@ -109,6 +126,7 @@ class PreferenceOut(BaseModel):
     excluded_title_keywords: list[str]
     work_modes: list[str]
     geo_priority_tiers: list[GeoTierConfig]
+    search_cities: list[str]
     mumbai_radius_km: int
     salary_min: int | None
     salary_max: int | None

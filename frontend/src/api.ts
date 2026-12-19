@@ -130,21 +130,24 @@ export const api = {
   },
   listSources: () => request<Array<Record<string, unknown>>>('/api/discovery/sources'),
   getGeographyPresets: () =>
-    request<{
-      home_city: string;
-      radius_km: number;
-      india_nearby_cities: Array<Record<string, unknown>>;
-      india_remote_hubs: string[];
-      international_markets: Record<string, { label: string; cities: string[] }>;
-    }>('/api/discovery/geography/presets'),
+    request<{ markets: Record<string, { country_code: string; cities: string[] }> }>(
+      '/api/discovery/geography/presets',
+    ),
   listSourceInventory: (role = 'Data Scientist', city = 'Mumbai') =>
     request<{ total: number; items: Array<Record<string, unknown>> }>(
       `/api/discovery/inventory?role=${encodeURIComponent(role)}&city=${encodeURIComponent(city)}`,
     ),
-  previewDiscoveryPlan: (workflowScope = 'india', batchIndex = 0) =>
-    request<Record<string, unknown>>(
-      `/api/discovery/plan/preview?workflow_scope=${encodeURIComponent(workflowScope)}&batch_index=${batchIndex}`,
-    ),
+  previewDiscoveryPlan: (workflowScope = 'india') =>
+    request<{
+      workflow_scope: string;
+      workflow_enabled: boolean;
+      selected_cities: string[];
+      next_batch_cities: string[];
+      city_mode: 'local_priority' | 'suggestions' | 'remote';
+      active_sources_planned: string[];
+      skipped_sources: Array<{ adapter_key: string; reason: string }>;
+      estimated_free_api_calls: number;
+    }>(`/api/discovery/plan/preview?workflow_scope=${encodeURIComponent(workflowScope)}`),
   listDiscoveryRuns: () => request<Array<Record<string, unknown>>>('/api/discovery/runs?limit=10'),
   getDiscoveryBudgets: () => request<Record<string, unknown>>('/api/discovery/budgets'),
   runDiscovery: (
@@ -177,6 +180,8 @@ export const api = {
       provider?: string;
       credits?: number | null;
       max_results_per_query?: number;
+      status?: string;
+      transient_only?: boolean;
       boards?: Array<{
         name: string;
         status: string;
@@ -185,7 +190,7 @@ export const api = {
       }>;
       settlement?: Record<string, number>;
       funnel?: Record<string, unknown>;
-      persisted?: { created_count: number; deduped_count: number; skipped_generic_pages: number; persisted_lead_ids: number[] };
+      persisted?: { transient_only?: boolean; created_count: number; deduped_count: number; skipped_generic_pages: number; persisted_lead_ids: number[] };
       budget?: Record<string, unknown>;
     }>('/api/discovery/india-shortlist/search', {
       role,

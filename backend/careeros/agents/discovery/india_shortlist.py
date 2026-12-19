@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import json
 import re
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlsplit
 
 import httpx
@@ -96,6 +96,7 @@ async def search_shortlist(
     max_results: int | None = None,
     page: int = 1,
     targets_override: tuple[tuple[str, str], ...] | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> list[dict[str, Any]]:
     return await _search(
         client,
@@ -106,6 +107,7 @@ async def search_shortlist(
         max_results=max_results,
         page=page,
         targets_override=targets_override,
+        cancelled=cancelled,
     )
 
 
@@ -118,6 +120,7 @@ async def search_tavily(
     max_results: int | None = None,
     page: int = 1,
     targets_override: tuple[tuple[str, str], ...] | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> list[dict[str, Any]]:
     return await _search(
         client,
@@ -128,6 +131,7 @@ async def search_tavily(
         max_results=max_results,
         page=page,
         targets_override=targets_override,
+        cancelled=cancelled,
     )
 
 
@@ -141,9 +145,12 @@ async def _search(
     max_results: int | None = None,
     page: int = 1,
     targets_override: tuple[tuple[str, str], ...] | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> list[dict[str, Any]]:
     settings = get_settings()
-    cap = max(1, min(50, max_results or settings.careeros_india_shortlist_max_results))
+    cap = max(1, min(20, max_results or settings.careeros_india_shortlist_max_results))
+    if use_tavily and page != 1:
+        raise ValueError("This search supports one page per query")
     page_num = max(1, min(5, page))
     results: list[dict[str, Any]] = []
     targets = targets_override if targets_override is not None else (*BOARDS, ("Public web", ""))
@@ -170,6 +177,9 @@ async def _search(
             "uncertain": False,
         }
         results.append(row)
+        if cancelled and cancelled():
+            row.update(status="cancelled", attempted=False)
+            continue
         try:
             query = f"{role} {location} job opening"
             if use_tavily:
@@ -241,7 +251,8 @@ async def _search(
             if not isinstance(body, dict):
                 row["status"] = "malformed_response"
                 continue
-            entries = body.get("results", []) if use_tavily else body.get("web", {}).get("results", [])
+            content = body if use_tavily else body.get("web")
+            entries = content.get("results") if isinstance(content, dict) else None
             if not isinstance(entries, list):
                 row["status"] = "malformed_response"
                 continue
@@ -332,6 +343,8 @@ def persist_shortlist_leads(
     transient_only: bool = False,
 ) -> dict[str, Any]:
     """Convert usable non-generic shortlist hits into typed JobCanonical leads."""
+    # No persisted result rights are assumed for Brave.
+    transient_only = transient_only or provider != "Tavily"
     src = ensure_shortlist_source(db, provider)
     summary = {
         "persisted_lead_ids": [],
@@ -349,7 +362,6 @@ def persist_shortlist_leads(
         for lead in board.get("leads", []):
             url = str(lead.get("canonical_url") or lead.get("url") or "").strip()
             title = str(lead.get("title") or "").strip()
-            summary_text = str(lead.get("summary") or "").strip()
             if not url or not title:
                 summary["invalid_rejected"] += 1
                 continue
@@ -367,7 +379,7 @@ def persist_shortlist_leads(
                 employer_name=f"{board_name} Index Lead",
                 location_raw=loc_str,
                 countries=["in"],
-                description_html_or_text=summary_text or f"Public search lead for {role} in {loc_str} via {board_name}.",
+                description_html_or_text="",
                 is_direct_ats=False,
                 is_lead=True,
                 retention_mode="metadata_and_link_only",

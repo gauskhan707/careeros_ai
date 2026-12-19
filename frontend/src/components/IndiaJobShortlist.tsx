@@ -6,7 +6,8 @@ const cities = ["Mumbai", "Pune", "Hyderabad", "Bengaluru", "Noida"];
 const statuses: Record<string, string> = {
   ok: "Public leads found",
   no_public_results: "No public results found",
-  not_requested: "Not searched after a provider limit or error",
+  not_requested: "Skipped after a provider limit or error",
+  cancelled: "Cancelled before request",
   provider_error: "Search unavailable",
   timeout: "Timed out (held for reconciliation)",
   malformed_response: "Malformed provider payload",
@@ -28,11 +29,15 @@ export function IndiaJobShortlist({ onCompleted }: ShortlistProps = {}) {
     max: number;
     provider: string;
     credits: number | null;
+    limit: number;
+    transient: boolean;
   } | null>(null);
   const [replyMeta, setReplyMeta] = useState<{
     settlement?: Record<string, number>;
+    status?: string;
     funnel?: Record<string, unknown>;
     persisted?: {
+      transient_only?: boolean;
       created_count: number;
       deduped_count: number;
       skipped_generic_pages: number;
@@ -73,6 +78,7 @@ export function IndiaJobShortlist({ onCompleted }: ShortlistProps = {}) {
         setResult(reply.boards);
         setReplyMeta({
           settlement: reply.settlement,
+          status: reply.status,
           funnel: reply.funnel,
           persisted: reply.persisted,
         });
@@ -89,6 +95,8 @@ export function IndiaJobShortlist({ onCompleted }: ShortlistProps = {}) {
           max: reply.maximum_usd,
           provider: reply.provider ?? "Search provider",
           credits: reply.credits ?? null,
+          limit: reply.max_results_per_query ?? maxResults,
+          transient: reply.transient_only ?? transientOnly,
         });
       }
     } catch (err) {
@@ -153,11 +161,11 @@ export function IndiaJobShortlist({ onCompleted }: ShortlistProps = {}) {
             <input
               type="number"
               min={1}
-              max={50}
+              max={20}
               value={maxResults}
               disabled={busy}
               onChange={(event) => {
-                setMaxResults(Math.max(1, Math.min(50, Number(event.target.value) || 20)));
+                setMaxResults(Math.max(1, Math.min(20, Number(event.target.value) || 20)));
                 setPreview(null);
               }}
             />
@@ -165,7 +173,7 @@ export function IndiaJobShortlist({ onCompleted }: ShortlistProps = {}) {
         </div>
         <div style={{ display: "flex", gap: "16px", alignItems: "center", flexWrap: "wrap", margin: "8px 0" }}>
           <label className="field" style={{ width: "120px" }}>
-            Page
+            Page (Brave only)
             <input
               type="number"
               min={1}
@@ -197,7 +205,9 @@ export function IndiaJobShortlist({ onCompleted }: ShortlistProps = {}) {
       </form>
       {preview && (
         <p>
-          Send the role and city to {preview.provider}: up to {preview.count} requests (up to {maxResults} results/query, page {pageNum}).
+          Send the role and city to {preview.provider} for up to {preview.count} requests
+          (up to {preview.limit} results per query, page {pageNum}).
+          {preview.transient ? " Results will only appear here." : " Save lead titles and links to your feed."}
           {preview.credits === null ? ` Maximum estimated cost US$${preview.max.toFixed(5)}.` : ` Up to ${preview.credits} Tavily credits. Keep pay-as-you-go off in Tavily.`}{" "}
           <button
             className="btn btn-primary"
@@ -227,7 +237,12 @@ export function IndiaJobShortlist({ onCompleted }: ShortlistProps = {}) {
             {result.reduce((count, board) => count + board.leads.length, 0)}{" "}
             public leads. Check that listings are still open before applying.
           </p>
-          {replyMeta?.persisted && !transientOnly && (
+          {replyMeta?.status && replyMeta.status !== "completed" && (
+            <p className="banner banner-warning" role="status">
+              Search {replyMeta.status}. {replyMeta.settlement?.uncertain_held_count ?? 0} requests have uncertain charges.
+            </p>
+          )}
+          {replyMeta?.persisted && !replyMeta.persisted.transient_only && (
             <p className="banner banner-info">
               Saved {replyMeta.persisted.created_count} new public lead(s) to Feed (deduped{" "}
               {replyMeta.persisted.deduped_count}; skipped {replyMeta.persisted.skipped_generic_pages}{" "}
@@ -239,8 +254,8 @@ export function IndiaJobShortlist({ onCompleted }: ShortlistProps = {}) {
             <details key={board.name} open={board.leads.length > 0}>
               <summary>
                 {board.name}:{" "}
-                {statuses[board.status] ?? "Search provider stopped"} (
-                {board.leads.length})
+                {statuses[board.status] ?? "Search provider stopped"}
+                {["ok", "no_public_results"].includes(board.status) && ` (${board.leads.length})`}
               </summary>
               {board.leads.length > 0 && (
                 <ul>

@@ -40,6 +40,14 @@ _PROVIDER_SECRET_KEYS = (
     "CALENDAR_READONLY_TOKEN",
     "GOOGLE_CLIENT_ID",
     "GOOGLE_CLIENT_SECRET",
+    "CAREEROS_SECRET_KEY",
+    "JOOBLE_API_KEY",
+    "USAJOBS_API_KEY",
+    "USAJOBS_USER_AGENT",
+    "NORWAY_NAV_TOKEN",
+    "REED_API_KEY",
+    "INTERNATIONAL_DISCOVERY_ENABLED",
+    "CAREEROS_INCREMENTAL_ENABLED",
 )
 
 
@@ -103,6 +111,7 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
             page = context.new_page()
 
             console_errors: list[str] = []
+            page.on("pageerror", lambda exc: console_errors.append(str(exc)))
             page.on(
                 "console",
                 lambda msg: console_errors.append(msg.text) if msg.type == "error" else None,
@@ -170,6 +179,20 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
             # Sources & Discovery tab check
             page.get_by_role("button", name=re.compile("Sources & Discovery", re.I)).click()
             page.get_by_text("Freehire (India & Global Direct Career Index)").wait_for()
+            page.get_by_text(re.compile(r"\d+ sources ready")).wait_for()
+            page.get_by_label("Workflow Scope").select_option("international")
+            page.get_by_text(re.compile("International discovery is off")).wait_for()
+            assert page.get_by_role("button", name="Run Live Discovery Now").is_disabled()
+            page.get_by_role("button", name="Career Profile").first.click()
+            page.get_by_role("button", name="Choose cities in 13 markets").click()
+            for city in ("Pune", "London"):
+                page.get_by_role("button", name=city, exact=True).click()
+            assert page.locator("#city").input_value() == "Navi Mumbai"
+            page.get_by_role("button", name="Confirm & Save Profile").click()
+            page.get_by_text(re.compile("Saved profile version")).wait_for()
+            page.reload(wait_until="networkidle")
+            page.get_by_role("button", name=re.compile("Sources & Discovery", re.I)).click()
+            page.get_by_text(re.compile("Local priority for this batch.*Pune")).wait_for()
 
             # Accessibility: keyboard tabbing & mobile viewport (390x844)
             page.set_viewport_size({"width": 390, "height": 844})
@@ -201,6 +224,11 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
                         menu_btn.click()
                     page.locator(".nav-btn").nth(i).click()
                     page.locator("main .card").first.wait_for()
+                    if key == "profile":
+                        page.get_by_role("button", name="Choose cities in 13 markets").click()
+                        for city in ("Pune", "London"):
+                            target = page.get_by_role("button", name=city, exact=True)
+                            assert target.get_attribute("aria-pressed") == "true"
                     page.evaluate("window.scrollTo(0,0)")
                     page.wait_for_timeout(320)
                     page.screenshot(path=str(SCREENSHOT_DIR / f"{mode}_{key}.png"), full_page=True)

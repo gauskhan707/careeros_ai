@@ -21,7 +21,8 @@ export const DiscoverySources: React.FC<Props> = ({
   const [lastRun, setLastRun] = useState<Record<string, unknown> | null>(null);
   const [budgets, setBudgets] = useState<Record<string, unknown> | null>(null);
   const [recentRuns, setRecentRuns] = useState<Array<Record<string, unknown>>>([]);
-  const [planPreview, setPlanPreview] = useState<Record<string, unknown> | null>(null);
+  const [planPreview, setPlanPreview] = useState<Awaited<ReturnType<typeof api.previewDiscoveryPlan>> | null>(null);
+  const [planFailed, setPlanFailed] = useState(false);
   const [inventory, setInventory] = useState<Array<Record<string, unknown>>>([]);
   const [inspectUrl, setInspectUrl] = useState("");
   const [inspectEmployer, setInspectEmployer] = useState("");
@@ -47,14 +48,20 @@ export const DiscoverySources: React.FC<Props> = ({
       .then(setRecentRuns)
       .catch(() => {});
     void api
-      .previewDiscoveryPlan(workflowScope === "all" ? "india" : workflowScope)
-      .then(setPlanPreview)
-      .catch(() => {});
-    void api
       .listSourceInventory()
       .then((res) => setInventory(res.items || []))
       .catch(() => {});
-  }, [sources.length, lastRun, workflowScope]);
+  }, [sources.length, lastRun]);
+
+  React.useEffect(() => {
+    let current = true;
+    setPlanPreview(null);
+    setPlanFailed(false);
+    void api.previewDiscoveryPlan(workflowScope)
+      .then((plan) => { if (current) setPlanPreview(plan); })
+      .catch(() => { if (current) setPlanFailed(true); });
+    return () => { current = false; };
+  }, [workflowScope, sources, lastRun]);
 
   const handleRunLive = async () => {
     setRunning(true);
@@ -145,6 +152,7 @@ export const DiscoverySources: React.FC<Props> = ({
               Workflow Scope
               <select
                 id="workflow-scope"
+                disabled={running}
                 value={workflowScope}
                 onChange={(e) =>
                   setWorkflowScope(
@@ -162,13 +170,47 @@ export const DiscoverySources: React.FC<Props> = ({
               type="button"
               className="btn btn-primary"
               onClick={handleRunLive}
-              disabled={running}
+              disabled={running || !planPreview?.workflow_enabled || !planPreview.active_sources_planned.length}
             >
               <Play size={16} />
               {running ? "Running Live Discovery..." : "Run Live Discovery Now"}
             </button>
           </div>
         </div>
+        <section className="search-targets" aria-live="polite" aria-label="Upcoming search">
+          {planFailed ? (
+            <div role="alert">Search preview unavailable. Refresh to retry.</div>
+          ) : !planPreview ? (
+            <span>Checking available sources…</span>
+          ) : !planPreview.workflow_enabled ? (
+            <strong>International discovery is off. No requests will be made.</strong>
+          ) : (
+            <>
+              <div className="target-heading">
+                <strong>{planPreview.active_sources_planned.length} sources ready</strong>
+                <span className="badge badge-live">Free public search · $0</span>
+              </div>
+              <p>
+                {planPreview.city_mode === "local_priority"
+                  ? `Local priority for this batch · ${planPreview.selected_cities.join(" · ")}`
+                  : planPreview.city_mode === "remote"
+                    ? "Worldwide remote search runs independently of your city choices."
+                    : "All available cities. Choose priorities in Career Profile."}
+              </p>
+              {planPreview.city_mode === "local_priority" && planPreview.next_batch_cities.length > 0 && (
+                <p>Next batch · {planPreview.next_batch_cities.join(" · ")}</p>
+              )}
+              <details>
+                <summary>About {planPreview.estimated_free_api_calls} initial requests · {planPreview.skipped_sources.length} skipped sources</summary>
+                <p>{planPreview.active_sources_planned.join(", ")}</p>
+                <p>Job detail requests and retries count toward your daily limit. Paid searches require separate approval.</p>
+                {planPreview.skipped_sources.map((s) => (
+                  <div key={s.adapter_key}>{s.adapter_key} · {s.reason.replaceAll("_", " ")}</div>
+                ))}
+              </details>
+            </>
+          )}
+        </section>
         {budgets && (
           <div
             style={{
@@ -280,22 +322,6 @@ export const DiscoverySources: React.FC<Props> = ({
           <h3 className="card-title" style={{ marginBottom: "8px" }}>
             Coverage Funnel & Recent Discovery Runs ({recentRuns.length})
           </h3>
-          {planPreview && (
-            <div
-              style={{
-                padding: "8px 10px",
-                marginBottom: "8px",
-                background: "var(--surface-muted)",
-                borderRadius: "8px",
-                fontSize: "0.83rem",
-              }}
-            >
-              <strong>Next Planned Rotation ({String(planPreview.workflow_scope)}):</strong>{" "}
-              Cities: {Array.isArray(planPreview.selected_cities) ? planPreview.selected_cities.join(", ") : ""} ·{" "}
-              Est. free calls: {String(planPreview.estimated_free_api_calls ?? 0)} ·{" "}
-              Pay-as-you-go: OFF
-            </div>
-          )}
           <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "0.84rem" }}>
             {recentRuns.slice(0, 4).map((run) => (
               <div
@@ -321,6 +347,9 @@ export const DiscoverySources: React.FC<Props> = ({
                           {String(f.invalid_rejected ?? 0)} → dup{" "}
                           {String(f.duplicates_merged ?? pr.items_deduped ?? 0)} → new{" "}
                           {String(f.new_created ?? pr.items_new ?? 0)} ({String(pr.duration_ms ?? 0)} ms)
+                          {f.city_hits && typeof f.city_hits === "object" && Object.keys(f.city_hits).length > 0 ? (
+                            <div>Local matches · {Object.entries(f.city_hits).map(([city, count]) => `${city} (${count})`).join(" · ")}</div>
+                          ) : null}
                         </li>
                       );
                     })}

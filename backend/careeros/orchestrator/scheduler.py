@@ -327,12 +327,14 @@ async def _scheduled_intl_rotation_job() -> None:
     factory = get_session_factory()
     with factory() as db:
         ref = datetime.now(IST)
-        await run_discovery_orchestration(
+        result = await run_discovery_orchestration(
             db,
             workflow_scope="international",
             trigger="scheduled_intl_rotation",
             window_key=f"{_ist_date_str(ref)}:intl_rotation",
         )
+        if result["status"] in {"completed", "partial"}:
+            run_matching_for_active_profile(db)
 
 
 async def _scheduled_verification_check() -> None:

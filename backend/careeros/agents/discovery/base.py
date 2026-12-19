@@ -18,6 +18,7 @@ class DiscoveryQuery:
     include_international_relocation: bool = True
     watchlist: dict[str, list[str]] = field(default_factory=dict)
     ats_boards_override: dict[str, list[str]] | None = None
+    search_cities: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)

@@ -196,6 +196,7 @@ def reserve_batch_budget(
         update(Budget)
         .where(
             Budget.id == monthly.id,
+            Budget.used_calls + planned_requests <= Budget.limit_calls,
             Budget.spent_usd + reserved_usd <= Budget.limit_usd + 1e-12,
         )
         .values(

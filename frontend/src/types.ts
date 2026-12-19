@@ -35,6 +35,7 @@ export interface PreferencesData {
   excluded_title_keywords?: string[];
   work_modes: string[];
   geo_priority_tiers: GeoTierConfig[];
+  search_cities: string[];
   mumbai_radius_km: number;
   salary_min: number | null;
   salary_max: number | null;

@@ -14,6 +14,7 @@ import defusedxml.ElementTree as ET
 import httpx
 
 from careeros.agents.discovery.base import AdapterResult, DiscoveryAdapter, DiscoveryQuery
+from careeros.agents.discovery.inventory import MARKET_CITY_PRESETS
 from careeros.agents.discovery.normalizer import (
     RawJobCandidate,
     classify_geo_and_remote,
@@ -72,6 +73,30 @@ def _matches_role_keywords(text: str, query: DiscoveryQuery) -> bool:
     )
 
 
+def matches_search_city(row: RawJobCandidate, target: str) -> bool:
+    """Match only location evidence. This is a retrieval hint, never a legal finding."""
+    city, _, market = target.rpartition(", ")
+    preset = MARKET_CITY_PRESETS.get(market)
+    if not preset or city not in preset["cities"]:
+        return False
+    names = [city, *(k for k, v in preset["aliases"].items() if v == city)]
+    location = row.location_raw.casefold()
+    if city == "Mumbai":
+        location = re.sub(r"\bnavi\s+mumbai\b", "", location)
+    if not any(re.search(r"\b" + re.escape(name.casefold()) + r"\b", location) for name in names):
+        return False
+    regions = {market.casefold(), preset["country_code"]}
+    regions.update({"UK": {"united kingdom", "england", "scotland"},
+                    "USA": {"united states", "united states of america"},
+                    "UAE": {"united arab emirates"}}.get(market, set()))
+    if row.countries:
+        return bool(regions.intersection(c.casefold() for c in row.countries))
+    if market == "India":
+        return True
+    # Avoid matching London, Ontario or Cambridge, MA to the UK on name alone.
+    return any(part.strip() in regions for part in re.split(r"[,|/()]", location))
+
+
 def _select(rows: list[RawJobCandidate], query: DiscoveryQuery) -> list[RawJobCandidate]:
     """Filter noise before applying a per-source display limit. Preserve new unknowns."""
     scored = []
@@ -118,6 +143,8 @@ def _select(rows: list[RawJobCandidate], query: DiscoveryQuery) -> list[RawJobCa
             and not re.search(r"visa sponsorship|relocation", row.description_html_or_text, re.I),
             bool(senior),
             not title_hit,
+            bool(query.search_cities) and scope not in {"india_remote", "global_remote_india_eligible"},
+            bool(query.search_cities) and not any(matches_search_city(row, t) for t in query.search_cities),
             not junior,
             -stamp,
             tier,
@@ -1126,7 +1153,7 @@ class SmartRecruitersDirectAdapter:
         # Index rows omit mandatory qualifications. Hydrate the strongest title
         # matches using only the documented public posting resource.
         selected = _select(candidates, query)
-        for row in selected[:8]:
+        for row in selected:
             slug = row.raw_payload["board"]
             pid = str(row.raw_payload["id"])
             if not re.fullmatch(r"[A-Za-z0-9_-]+", pid):

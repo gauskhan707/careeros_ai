@@ -61,18 +61,19 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
   const [evidence, setEvidence] = useState<SkillEvidenceItem[]>(profile.skill_evidence);
   const [pendingResume, setPendingResume] = useState<ResumeVersion | null>(null);
   const [conflicts, setConflicts] = useState<string[]>([]);
-  const [geoPresets, setGeoPresets] = useState<{
-    home_city: string;
-    radius_km: number;
-    india_nearby_cities: Array<Record<string, unknown>>;
-    india_remote_hubs: string[];
-    international_markets: Record<string, { label: string; cities: string[] }>;
-  } | null>(null);
+  const [geoPresets, setGeoPresets] = useState<Awaited<ReturnType<typeof api.getGeographyPresets>> | null>(null);
+  const [loadingCities, setLoadingCities] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string>('');
   const [error, setError] = useState<string>('');
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [selectedMarketCities, setSelectedMarketCities] = useState<string[]>([]);
+  const [selectedMarketCities, setSelectedMarketCities] = useState(profile.preferences.search_cities ?? []);
+
+  const toggleCity = (target: string) => {
+    setSelectedMarketCities((prev) =>
+      prev.includes(target) ? prev.filter((c) => c !== target) : [...prev, target],
+    );
+  };
 
   const syncFromProfile = (p: ProfileData) => {
     setForm({
@@ -101,6 +102,7 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
     setRelatedRoles(p.preferences.related_roles || []);
     setExcludedKeywordsCsv((p.preferences.excluded_title_keywords || []).join(', '));
     setTiers(p.preferences.geo_priority_tiers);
+    setSelectedMarketCities(p.preferences.search_cities ?? []);
     setSynonyms(p.preferences.role_synonyms.join(', '));
     setAvailable(p.available_from || '');
     setExtra({
@@ -265,6 +267,7 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
         excluded_title_keywords: csv(excludedKeywordsCsv),
         scoring_preset: scoringPreset,
         geo_priority_tiers: tiers,
+        search_cities: selectedMarketCities,
         weights,
         salary_period: extra.period,
         employment_types: csv(extra.types),
@@ -638,6 +641,73 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
             out of {String(presetPreview.total_jobs_evaluated ?? 0)} indexed jobs.
           </p>
         )}
+        <section className="search-targets" aria-labelledby="city-heading">
+          <div className="target-heading">
+            <h3 id="city-heading">Preferred search cities</h3>
+            <button
+              type="button"
+              className="btn"
+              disabled={loadingCities}
+              aria-expanded={!!geoPresets}
+              onClick={async () => {
+                if (geoPresets) {
+                  setGeoPresets(null);
+                  return;
+                }
+                setLoadingCities(true);
+                try {
+                  setGeoPresets(await api.getGeographyPresets());
+                } catch (err) {
+                  setError(String(err));
+                } finally {
+                  setLoadingCities(false);
+                }
+              }}
+            >
+              {loadingCities ? 'Loading cities…' : geoPresets ? 'Hide city list' : 'Choose cities in 13 markets'}
+            </button>
+          </div>
+          <p>
+            Searches give priority to groups of up to three cities in the order you choose.
+            Remote jobs stay in the search. Your home city and work authorization stay unchanged.
+          </p>
+          <div className="target-chips" aria-live="polite">
+            {selectedMarketCities.length === 0 && <span>All available cities</span>}
+            {selectedMarketCities.map((target) => (
+              <button key={target} type="button" className="chip-btn selected"
+                aria-label={`Remove ${target}`} onClick={() => toggleCity(target)}>
+                {target} ×
+              </button>
+            ))}
+          </div>
+          {geoPresets && (
+            <div className="grid-3 market-list">
+              {Object.entries(geoPresets.markets).map(([market, preset]) => (
+                <div key={market} role="group" aria-label={market}>
+                  <strong>{market}</strong>
+                  <div className="target-chips">
+                    {preset.cities.map((city) => {
+                      const target = `${city}, ${market}`;
+                      const selected = selectedMarketCities.includes(target);
+                      return (
+                        <button
+                          key={city}
+                          type="button"
+                          aria-pressed={selected}
+                          className={`chip-btn ${selected ? 'selected' : ''}`}
+                          onClick={() => toggleCity(target)}
+                        >
+                          {city}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <p>Save your profile to use these choices. International searches have a separate on/off setting.</p>
+        </section>
         <details style={{ marginTop: 14 }}>
           <summary>Search terms, location tiers & score weights</summary>
           <div className="grid-2 extended">
@@ -672,114 +742,6 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
               </label>
             ))}
           </div>
-          <div style={{ marginTop: 10, display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-            <button
-              type="button"
-              className="btn"
-              onClick={async () => {
-                try {
-                  setGeoPresets(await api.getGeographyPresets());
-                } catch (err) {
-                  setError(String(err));
-                }
-              }}
-            >
-              Load 13-Market Suggested Cities
-            </button>
-            {geoPresets && (
-              <span style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
-                Home hub: {geoPresets.home_city} (within {geoPresets.radius_km} km) · India hubs:{' '}
-                {geoPresets.india_remote_hubs.slice(0, 6).join(', ')} ·{' '}
-                {Object.keys(geoPresets.international_markets).length} international markets loaded
-              </span>
-            )}
-          </div>
-          {geoPresets && (
-            <div style={{ marginTop: 10 }}>
-              <div style={{ marginBottom: 8 }}>
-                <span style={{ fontSize: '0.82rem', fontWeight: 600, display: 'block', marginBottom: 4 }}>
-                  India Hubs (click to set home city):
-                </span>
-                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                  {geoPresets.india_remote_hubs.map((hub) => {
-                    const active = form.city.trim().toLowerCase() === hub.toLowerCase();
-                    return (
-                      <button
-                        key={hub}
-                        type="button"
-                        aria-pressed={active}
-                        className={`chip-btn ${active ? 'selected' : ''}`}
-                        onClick={() => {
-                          setForm((prev) => ({ ...prev, city: hub }));
-                          setTiers((prev) =>
-                            prev.map((item) =>
-                              item.tier === 3
-                                ? { ...item, enabled: true }
-                                : item,
-                            ),
-                          );
-                          setMessage(`Home hub set to ${hub}. Save profile to persist.`);
-                        }}
-                      >
-                        {hub}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-              <div className="grid-3">
-                {Object.entries(geoPresets.international_markets).map(([code, mkt]) => (
-                  <div
-                    key={code}
-                    style={{
-                      fontSize: '0.82rem',
-                      padding: '8px',
-                      border: '1px solid var(--border)',
-                      borderRadius: '8px',
-                    }}
-                  >
-                    <strong style={{ display: 'block', marginBottom: '6px' }}>{mkt.label}</strong>
-                    <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
-                      {mkt.cities.map((cityName) => {
-                        const selected = selectedMarketCities.includes(cityName);
-                        return (
-                          <button
-                            key={cityName}
-                            type="button"
-                            aria-pressed={selected}
-                            className={`chip-btn ${selected ? 'selected' : ''}`}
-                            onClick={() => {
-                              setSelectedMarketCities((prev) =>
-                                prev.includes(cityName)
-                                  ? prev.filter((c) => c !== cityName)
-                                  : [...prev, cityName],
-                              );
-                              setTiers((prev) =>
-                                prev.map((item) => {
-                                  const labelLow = item.label.toLowerCase();
-                                  const mktHead = mkt.label.toLowerCase().split(' ')[0];
-                                  return labelLow.includes(mktHead) ||
-                                    labelLow.includes(code.toLowerCase().replaceAll('_', ' '))
-                                    ? { ...item, enabled: true }
-                                    : item;
-                                }),
-                              );
-                            }}
-                          >
-                            {cityName}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: 6 }}>
-                Clicking an India hub sets your home city; international city chips highlight target regions
-                without altering work-authorization declarations.
-              </p>
-            </div>
-          )}
           <p>Weights are normalized to a total of 100%. They affect fit after eligibility checks.</p>
           <div className="grid-3">
             {Object.entries(weights || {}).map(([k, v]) => (

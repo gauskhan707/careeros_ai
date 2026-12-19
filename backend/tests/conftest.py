@@ -31,6 +31,14 @@ _SENSITIVE_ENV_VARS = (
     "CALENDAR_READONLY_TOKEN",
     "GOOGLE_CLIENT_ID",
     "GOOGLE_CLIENT_SECRET",
+    "JOOBLE_API_KEY",
+    "USAJOBS_API_KEY",
+    "USAJOBS_USER_AGENT",
+    "NORWAY_NAV_TOKEN",
+    "REED_API_KEY",
+    "INTERNATIONAL_DISCOVERY_ENABLED",
+    "CAREEROS_SECRET_KEY",
+    "CAREEROS_INCREMENTAL_ENABLED",
 )
 
 
@@ -42,6 +50,7 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[P
     for var in _SENSITIVE_ENV_VARS:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("CAREEROS_DATABASE_URL", f"sqlite:///{db_path.as_posix()}")
+    monkeypatch.setenv("DATA_DIR", str(data_dir))
     monkeypatch.setenv("CAREEROS_AUTH_TOKEN", "")
     monkeypatch.setenv("CAREEROS_SCHEDULER_ENABLED", "false")
     monkeypatch.setenv("CAREEROS_MAX_MONTHLY_USD_BUDGET", "0.0")

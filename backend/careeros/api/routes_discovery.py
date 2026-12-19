@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -119,9 +119,9 @@ def import_inventory_source(
 
 @router.get("/plan/preview")
 def preview_rotation_plan(
-    workflow_scope: str = "india",
-    max_cities: int = 3,
-    batch_index: int = 0,
+    workflow_scope: Literal["all", "india", "international", "remote_worldwide"] = "india",
+    max_cities: int = Query(default=3, ge=1, le=50),
+    batch_index: int | None = Query(default=None, ge=0),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     from careeros.orchestrator.planner import build_rotation_plan
@@ -358,7 +358,7 @@ class IndiaSearchRequest(BaseModel):
     role: str = Field(min_length=1, max_length=80, pattern=r"^[\w .#+/-]+$")
     location: str = Field(min_length=1, max_length=80, pattern=r"^[\w .,+/-]+$")
     approval_id: int | None = None
-    max_results: int | None = Field(default=None, ge=1, le=50)
+    max_results: int | None = Field(default=None, ge=1, le=20)
     page: int = Field(default=1, ge=1, le=5)
     transient_only: bool = False
 
@@ -401,7 +401,10 @@ async def run_india_shortlist(payload: IndiaSearchRequest, db: Session = Depends
     role, location = payload.role.strip(), payload.location.strip()
     if not role or not location:
         raise HTTPException(422, "Enter both a role and location.")
-    max_results = payload.max_results or settings.careeros_india_shortlist_max_results
+    if use_tavily and payload.page != 1:
+        raise HTTPException(422, "Tavily supports one page per query. Select page 1.")
+    max_results = min(20, payload.max_results or settings.careeros_india_shortlist_max_results)
+    transient_only = payload.transient_only or not use_tavily
     profile = get_or_create_active_profile(db)
     extra = {
         "role": role,
@@ -410,7 +413,7 @@ async def run_india_shortlist(payload: IndiaSearchRequest, db: Session = Depends
         "maximum_usd": maximum,
         "max_results": max_results,
         "page": payload.page,
-        "transient_only": payload.transient_only,
+        "transient_only": transient_only,
     }
     if payload.approval_id is None:
         approval = create_approval_request(
@@ -430,6 +433,7 @@ async def run_india_shortlist(payload: IndiaSearchRequest, db: Session = Depends
             "provider": provider,
             "credits": count if use_tavily else None,
             "max_results_per_query": max_results,
+            "transient_only": transient_only,
             "page": payload.page,
         }
 
@@ -497,7 +501,7 @@ async def run_india_shortlist(payload: IndiaSearchRequest, db: Session = Depends
         max_results=max_results,
         page=payload.page,
         reservation=reservation,
-        transient_only=payload.transient_only,
+        transient_only=transient_only,
     )
     if (orch.get("persisted") or {}).get("persisted_lead_ids"):
         run_matching_for_active_profile(db)

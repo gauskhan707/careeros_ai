@@ -923,7 +923,54 @@ tbody tr:hover {
   margin-top: 8px;
 }
 
+.search-targets {
+  margin-block: 14px;
+  padding: 16px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 0.89rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.search-targets p {
+  margin: 8px 0;
+  color: var(--text-muted);
+}
+
+.target-heading, .target-chips {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.target-heading {
+  justify-content: space-between;
+}
+
+.target-heading h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.market-list {
+  margin: 14px 0;
+}
+
+.market-list > div {
+  padding: 10px;
+  background: var(--surface);
+  border-radius: 8px;
+}
+
+.market-list .target-chips {
+  margin-top: 8px;
+}
+
 .chip-btn {
+  min-height: 34px;
   display: inline-flex;
   align-items: center;
   gap: 4px;
