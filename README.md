@@ -10,17 +10,25 @@ Install Python 3.12 with the Windows `py` launcher, Node 24 LTS and npm. From th
 .\scripts\start_windows.ps1
 ```
 
-The first run creates the virtual environment if needed, installs locked frontend packages and pinned Python dependencies, builds the UI and migrates the database. Open [CareerOS AI](http://127.0.0.1:8000). Leave the window running. Ctrl+C stops the server and scheduler. No environment file is needed for local use. Keep `data/` and any exported files private. See [operations](docs/OPERATIONS.md) before upgrading an existing database or enabling scheduling.
+Optional reversible Windows logon startup helper (never installed by default; requires explicit `-Consent`):
+
+```powershell
+.\scripts\manage_windows_task.ps1 -Action Install -Consent
+# Remove anytime:
+.\scripts\manage_windows_task.ps1 -Action Uninstall
+```
+
+The first run creates the virtual environment if needed, installs locked frontend packages and pinned Python dependencies, builds the UI and migrates the database across all 27 tables cleanly. Open [CareerOS AI](http://127.0.0.1:8000). Leave the window running. Ctrl+C stops the server and scheduler. No environment file is needed for local use (`$0` additional spend default, `dry_run_default=true`). Keep `data/` and any exported files private. See [operations](docs/OPERATIONS.md) before upgrading an existing database or enabling scheduling.
 
 ## First session
 
-1. Open **Career Profile**, upload a PDF, DOCX, TXT or Markdown résumé up to 10 MB and check each proposed fact. Enter the countries where you can work, dates, verified employment months, target roles, modes, salary units and notice period. Keep projects, education and internships separate. GitHub preview reads public repositories only when requested. Confirm each project before adding it. Use **Confirm & Save Profile** to make evidence available to matching.
+1. Open **Career Profile**, upload a PDF, DOCX, TXT or Markdown résumé up to 10 MB (scanned/image-only PDFs return actionable text-input guidance) and review each extracted section cleanly with per-item verification checkboxes and overlap-safe employment math. The default search preset targets **Junior Full-Time Data Scientist & Machine Learning Engineer** (0–2 years; excludes analyst/BI/MIS/reporting/internships/contract/senior by default, with configurable related roles and 13-market suggested cities). Keep projects, education and internships separate.
 2. For a trial, load the clearly labeled synthetic six-month sample in an empty profile. Delete the sample before using your own details. The sample is not a statement about your experience.
-3. Go to **Sources & Discovery** and choose **Run Live Discovery Now**. Check coverage warnings. Review proposed employer boards individually. For restricted portals, paste a job description that you are permitted to use together with its link.
-4. Open **Opportunity Feed**. The default target filter emphasizes your role families. Clear it to inspect adjacent roles. Review a posting, source dates, location restrictions, qualification gaps and evidence. Confirm availability with the employer. Shortlist individually or in a batch.
-5. In **Applications & Approvals**, prepare the package, inspect each file, compare the résumé, review answers and download the exports. Saving profile corrections requires regenerating the package. Request an approval, approve and execute a **dry run** to rehearse. Nothing is sent. To actually apply, use the employer portal yourself and record a receipt only after submitting there.
-6. In **Interviews & Comms**, prepare an interview, log a reply or rehearse a draft. In **Security & Ops**, set daily times, review budget usage, manage alerts and export a private profile backup. Scheduling is off by default.
+3. Go to **Sources & Discovery** and review separated **India Discovery**, **Worldwide Remote**, **India Shortlist** (Tavily/Brave index search with atomic budget ledger), and disabled-default **International Discovery** workflows, alongside the complete source inventory, manual portal links, 3-channel city rotation planner, and coverage funnel.
+4. Open **Opportunity Feed**. Filter by eligible/stretch/worldwide-remote queues, inspect structured 9-tier geo priority and legal axes (`India eligible`, payroll, residency, timezone, relocation, sponsorship), review evidence/blockers, and switch back anytime between `ds_ml_preset` (`30/25/20/15/10`) and `legacy_baseline`.
+5. In **Applications & Approvals**, prepare the truth-checked package (DOCX/PDF/TXT downloads, safe manual edits blocking unverified claims), resolve separated current vs expected compensation and country-scoped questions, review SHA-256 bindings and execute a **dry run** rehearsal (`DryRunConnector`), or follow the Manual Handoff Checklist before recording a confirmed receipt. Opening links or downloading exports never marks an application submitted.
+6. In **Interviews & Comms**, configure optional first-party Google PKCE OAuth (`gmail.metadata` or `gmail.readonly`, plus separate `calendar.readonly`), view 10-category email classification with Undo/Relink, separate Practice Prep from Confirmed Employer Invites with Asia/Kolkata **IST** conversion, and inspect Audit Events, 6-window IST Scheduling, Pause/Resume/Kill Switch, Full Encrypted Backup & Restore (v2.0 ZIP), and switchable F01–F03 toggles in **Security & Ops**.
 
 ## Evidence and limits
 
-Read the [independent audit](docs/INDEPENDENT_AUDIT.md), [acceptance results](docs/ACCEPTANCE.md), [provider comparison](docs/PROVIDER_AUDIT.md), [architecture](docs/ARCHITECTURE.md), [development tools](docs/TOOLING.md), [security](docs/SECURITY.md) and [operating guide](docs/OPERATIONS.md). [STATUS.md](STATUS.md) tracks the last verification. There is no autonomous external application, recruiter send, paid model use or deployed cloud worker.
+Read the [implementation matrix](docs/IMPLEMENTATION_MATRIX.md), [independent audit](docs/INDEPENDENT_AUDIT.md), [acceptance results](docs/ACCEPTANCE.md), [provider comparison](docs/PROVIDER_AUDIT.md), [architecture](docs/ARCHITECTURE.md), [development tools](docs/TOOLING.md), [security](docs/SECURITY.md) and [operating guide](docs/OPERATIONS.md). [STATUS.md](STATUS.md) tracks every verification run. All automated offline suites, E2E workflows, and simulation stress checks run with `$0` spend; live multi-day discovery benchmarks, live Google OAuth sign-in, and live employer portal writes remain unverified unless explicitly authorized by you.

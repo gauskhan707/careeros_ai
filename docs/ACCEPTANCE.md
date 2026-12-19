@@ -4,26 +4,28 @@ Verified locally on Windows with Python 3.12.10, Node 24.21.0, npm 11.19.0 and i
 
 ## Commands and observed results
 
-| Check | Result |
+| Command / Check | Observed Final Result (`19 December 2026`, Head `H01`) |
 | --- | --- |
-| Original `python -m pytest -q` in the workspace venv | 20 passed, 2 failed with restricted network and Edge startup. With network access 21 passed, one Edge launch failure. Original workflow passed separately after selecting installed Chrome. |
-| `.\scripts\start_windows.ps1 -CheckOnly` with isolated DATA_DIR and SQLite URL | Successful dependency validation, production build, both migrations and application import. Native failures stop the launcher. SQLite upgrade, metadata check, downgrade one revision and upgrade were also exercised separately. |
-| `.\.venv\Scripts\python.exe -m pytest -q -k "not live_discovery_smoke and not full_desktop"` | 45 passed, two deliberately deselected. |
-| `.\.venv\Scripts\python.exe -m pytest -q --tb=short` with CAREEROS_LIGHTHOUSE=1 and isolated directories | **47 passed in 33.36 seconds**, zero skips. Includes public Freehire, Himalayas and Ashby smoke workflow, and local browser test. Two upstream warnings concern Starlette TestClient/httpx and ReportLab ast.NameConstant. |
-| `npm.cmd test` and `npm.cmd run build` in frontend | Vitest 1 passed. TypeScript and Vite succeeded. Production JS 326.87 kB, 95.53 kB gzip. |
-| `.\.venv\Scripts\ruff.exe check backend scripts` and `python -m pip check` | Passed. Python and frontend files also formatted using Ruff and pinned Prettier. |
-| `npm.cmd audit` | Initially 7 advisories including 3 critical and 1 high, finally zero across the audited dependency tree. |
-| `.\.venv\Scripts\pip-audit.exe --progress-spinner off` | Zero known advisories for scanned packages. The local careeros-ai distribution has no PyPI entry and was skipped. |
-| Semgrep CE 1.189.0 `scan --config scripts/semgrep.yml --metrics=off --disable-version-check --error backend/careeros frontend/src --jobs 2 --no-git-ignore` | Three local rules, 61 scanned targets, zero findings, one ignored file reported. This is a narrow defensive scan. |
-| `python scripts/run_provider_benchmark.py` and `--active-only` | Temporary database, generic terms, actual provider calls. Final 213 canonical rows, 43 screened, 52 requests, USD 0. |
+| `.\.venv\Scripts\ruff.exe check --no-cache backend scripts` | **Passed** (`All checks passed!`, 0 warnings/errors). |
+| `.\.venv\Scripts\python.exe -B -m pytest -p no:cacheprovider -q -m "not live"` (isolated DB/env, `CAREEROS_DISABLE_DOTENV=1`, `CAREEROS_BROWSER=chrome`, `CAREEROS_LIGHTHOUSE=1`) | **78 passed, 1 deselected (`live`) in 59.11s** (covers M1–S2, M05, P01–P06, 30/30 docs `Q04.07`, tamper/replay `Q04.08`, 100 submission sims `Q04.09`, G01–G04 & 200-msg/100-invite `Q04.11`, O01–O03 & 100 scheduler sims `Q04.12`, F01–F03, Q02 restart journey, Q03 240-row corpus, and 14-combo Playwright E2E `Q04.13`). Deselected: 1 live smoke test (`$0` / no unattended live runs guard). |
+| Isolated Alembic migrations (`3ade01d47e5f` → `a1b2c3d4e5f6`) | **Passed** on fresh and seeded temporary SQLite DBs across all 7 revisions (`27` tables verified equal to ORM metadata, `downgrade -1` -> `upgrade head` verified). Personal `data/careeros.db` untouched at `214ebedb2f81`. |
+| `.\scripts\start_windows.ps1 -CheckOnly` (isolated temp `CAREEROS_DATABASE_URL`) | **Passed** (`No broken requirements found.`, `vite build` pass, isolated Alembic upgrade to `a1b2c3d4e5f6`, `CareerOS AI configuration valid`). |
+| `.\scripts\manage_windows_task.ps1 -Action Status` | Verified non-installed default (`Task 'CareerOS-AI-Local' is NOT installed`); `-Action Install` requires explicit `-Consent`. |
+| Frontend `Vitest` & `tsc -b && vite build` | **2 passed** (`IndiaJobShortlist.test.tsx`, `App.test.tsx`); Vite production build **1588 modules** (`dist/assets/index-*.js` `361.69 kB`). |
+| `python -m pip check` | **Passed** (`No broken requirements found.`). |
+| `.\.venv\Scripts\pip-audit.exe --progress-spinner off --skip-editable` | **Passed** (`No known vulnerabilities found`, editable `careeros-ai` skipped). |
+| `cd frontend; npm.cmd audit --audit-level=moderate` | **Passed** (`found 0 vulnerabilities`). |
+| `git diff --check` | **Passed** (0 whitespace errors). |
 
 ## Browser checks
 
-The Playwright workflow starts a local Uvicorn server on an available port and closes it after testing. It visits Daily Briefing, Opportunity Feed, Applications & Approvals, Interviews & Comms, Sources & Discovery, Career Profile and Security & Ops at 1440×900 and 390×844. It exercises the sample, empty search and clearing, job evidence, shortlist, preparation, answer edits, approval, receipt, file download, interview practice, outreach rehearsal, source registry and mobile drawer. No live application or email was sent.
+The Chrome Playwright workflow verified all 7 tabs (`Daily Briefing`, `Opportunity Feed`, `Applications & Approvals`, `Interviews & Comms`, `Sources & Discovery`, `Career Profile`, and `Security & Ops`) at both `1440x900` desktop and `390x844` mobile (`14/14` views).
+- `AXE_REPORT`: `{}` (**0** WCAG 2.0/2.1 A/AA violations, **0** horizontal overflows > 1px, **0** console errors).
+- `LIGHTHOUSE` (briefing route): **Performance `0.91` (`91`)**, **Accessibility `1.0` (`100`)**, **Best Practices `1.0` (`100`)**.
 
-The baseline matrix caught 141 px and 149 px mobile overflow and three non-focusable scroll regions. Final checks reported no horizontal overflow over one pixel, no console errors and no axe-core violations for selected WCAG 2.0/2.1 A and AA tags across all 14 combinations. Lighthouse on the local briefing measured 93 performance, 100 accessibility and 100 best practices. These are automated checks on local sample data. They cannot establish full WCAG conformance, screen-reader usability or field performance.
-
-Build first. Set CAREEROS_BROWSER=chrome, CAREEROS_SCREENSHOT_DIR to an ignored private directory and CAREEROS_LIGHTHOUSE=1 to repeat. This run's screenshots, accessibility.json and lighthouse.json are in `data/audit/screens/`, excluded from Git. The local [gallery](../data/audit/screens/index.html) accompanies this checkout only.
+## Explicit Unverified / Blocked Live Gates
+- Live multi-day discovery freshness & 48h verification checks (`Q04.02`, `Q04.03`, `Q03` live re-benchmark) remain unverified here because external live API runs are blocked by `$0` default spend / explicit live-run authorization guard.
+- Live Google OAuth user sign-in, live Gmail/Calendar sync (`Q04.11` live half), and live third-party portal write submissions remain disabled/unverified pending user-configured OAuth Client ID and consent.
 
 ## License review
 

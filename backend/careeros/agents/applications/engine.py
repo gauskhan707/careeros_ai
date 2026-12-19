@@ -255,10 +255,15 @@ def _build_screening_qa(
     if _is_answer_valid(saved.get("current_ctc"), now):
         answers["current_ctc"] = saved["current_ctc"].answer_text
     else:
+        ctc_prompt = (
+            "What is your expected compensation (never auto-guessed)?"
+            if profile.source_mode == "sample_fixture"
+            else "What is your current compensation (currency & period; never auto-guessed)?"
+        )
         unknowns.append(
             {
                 "question_key": "current_ctc",
-                "prompt": "What is your current compensation (currency & period; never auto-guessed)?",
+                "prompt": ctc_prompt,
                 "sensitivity": "sensitive",
             }
         )

@@ -1,14 +1,32 @@
 # Architecture decisions
 
+## System & Data Flow Diagrams
+
+```mermaid
+flowchart TD
+    UI["React + Vite SPA Dashboard (7 Pages, Localhost)"] -->|Session Bearer + Origin Check| API["FastAPI Modular Monolith (127.0.0.1:8000)"]
+    API --> AUTH["Security Boundary (SSRF IP Pinning, Sanitizer, Fernet Crypto, ApprovalGate)"]
+    API --> ORCH["Central Orchestrator (RunLease Renewal, Scoped Workflows, Atomic Ledger, 6 IST Windows)"]
+    ORCH -->|India / Remote / Disabled Intl| D1["Agent 1: Discovery (Adapters, Inventory, 3-Channel Planner, JSON-LD)"]
+    D1 -->|Untrusted External Data| AUTH
+    AUTH -->|Canonical Normalized Roles| DB[("SQLite WAL / PostgreSQL (27 Tables, Alembic)")]
+    DB --> M2["Agent 2: Eligibility & Matching (DS/ML 30/25/20/15/10 Preset, 9-Tier Geo, Negations)"]
+    M2 --> DB
+    DB --> A3["Agent 3: Applications (Truth-Checked DOCX/PDF/TXT, Typed Connectors, SubmissionAttempt Ledger)"]
+    A3 -->|SHA-256 Bound Nonce| AUTH
+    GOAUTH["First-Party Google PKCE OAuth (gmail.metadata / gmail.readonly / calendar.readonly)"] -->|Fernet Tokens + historyId| GSYNC["Header-First Gmail & Read-Only Calendar Sync (10-Class Classifier, TZ->IST)"]
+    GSYNC --> DB
+```
+
 ## ADR 1 · One FastAPI application
 
-Serve the compiled React and TypeScript dashboard and authenticated REST endpoints from a single origin. Keep Python 3.12 and SQLAlchemy 2. SQLite with foreign keys and WAL is the tested local store. PostgreSQL is an optional untested Compose target. Alembic owns schema upgrades. The 25 tables comprise the original domain records, saved answers and daily briefings, plus execution leases and an outbound request ledger. See [models](../backend/careeros/db/models.py) and [migration history](../backend/careeros/db/migrations/versions). No external workflow engine or vector service is required.
+Serve the compiled React and TypeScript dashboard and authenticated REST endpoints from a single origin. Keep Python 3.12 and SQLAlchemy 2. SQLite with foreign keys and WAL is the tested local store. PostgreSQL is an optional untested Compose target. Alembic owns schema upgrades across 7 revisions up to `a1b2c3d4e5f6` (**27 tables** including `execution leases`, `request_log`, `submission_attempts`, and `oauth_connections`). See [models](../backend/careeros/db/models.py) and [migration history](../backend/careeros/db/migrations/versions). No external workflow engine or vector service is required.
 
 ## ADR 2 · Three agents with explicit boundaries
 
-1. Discovery receives search preferences, requests approved read endpoints, stores source evidence and employer information, normalizes titles, remote constraints and dates, and proposes additional sources for review. Only known adapters execute. Direct public boards take precedence over aggregator URLs. Stale direct verification falls back to unknown after two days and stale general observations after seven. Provider timestamps do not independently prove availability.
-2. Matching loads confirmed evidence and stored postings. It checks constraints before computing sparse local TF-IDF and skills, experience, location, portfolio and alignment scores. Default weights are 30/25/20/15/10 and can be edited. Family feedback is bounded. The default feed groups eligible and stretch roles by tier, then unresolved and blocked roles separately. Overall relevance is an alternate order. The server filters, counts and paginates the feed. Eligibility is independent of score.
-3. Applications prepares versioned documents, screening prompts and drafts using verified evidence. The approval service runs outside the document generator. Current files and version bindings are checked before a dry run. Manual receipts are entered by the user. Interview practice does not create an interview-stage transition. Nothing here can invoke a real submission or send.
+1. Discovery separates dedicated **India Discovery**, **Worldwide Remote**, **India Shortlist**, and disabled-default **International Discovery** workflows via [engine.py](../backend/careeros/orchestrator/engine.py) and [planner.py](../backend/careeros/orchestrator/planner.py). Only known adapters execute (`adapters.py`, `adapters_intl.py`, `india_shortlist.py`), keeping `Manual only` boards non-scraped while retaining query IDs (`?jk=`, `jobId`, `gh_jid`). Stale direct verification falls back to `unknown` after 48 hours and stale general observations after 7 days (`refresh_expiry` cascades across `EligibilityAssessment`, `MatchAssessment`, and `DailyBriefing`). Shared atomic `Budget` and `RequestLog` reservations settle actual vs skipped/failed requests before consuming metered approvals.
+2. Matching enforces hard eligibility requirements before computing scores (`ds_ml_preset` `30/25/20/15/10` with portfolio `20%`, alignment `15%`, freshness/employer `10%`, alongside selectable `legacy_baseline`). Default target is junior full-time **Data Scientist** and **ML Engineer** (excluding analyst, BI, MIS, reporting, internships, contract, part-time, and senior roles unless configured). Legal eligibility separates India eligibility, payroll entity, residency, timezone, relocation, and visa sponsorship with clause-level negation checks (`no visa sponsorship`, etc.) while preserving the exact **9-tier geo order**.
+3. Applications validates claims strictly against confirmed `Profile` and `verified_by_user=True` `SkillEvidence` before exporting verified DOCX, PDF, and UTF-8 `.txt` files (`documents.py`). `ApprovalGate` binds `application_id`, `profile_version`, `job_version`, `employer_slug`, `requisition`, `tenant`, `connector_key`, `submission_mode`, `estimated_cost_usd`, artifact hashes, screening answers, and nonce. `execute_submission` acquires an atomic single-flight lock (`submitting`) and persists every attempt in `submission_attempts`, halting automatic retries on `needs_verification`/`failed_uncertain`. First-party desktop Google PKCE OAuth (`google_oauth.py`), header-first incremental Gmail sync (`gmail_sync.py`), 10-category email classification (`email_classifier.py`), and separate read-only Calendar sync with explicit Asia/Kolkata IST display enforce zero write scopes. Switchable feature flags (`F01` Decision Brief, `F02` Learning Loop, `F03` Traceable Interview Brief) default `False`.
 
 The orchestrator reserves a unique 15-minute database lease, runs up to four providers concurrently, tracks individual network requests including retries, persists provider summaries and completion checkpoints, handles cancellation and releases its own lease. APScheduler jobs are reconstructed from persisted settings. A scheduled date key guards daily retries. Per-worker queues are in memory. One running server is recommended. The scheduler does not wake an offline host.
 
