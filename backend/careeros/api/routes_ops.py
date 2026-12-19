@@ -34,6 +34,12 @@ from careeros.services.backup_service import (
     restore_from_snapshot,
     restore_full_encrypted_backup,
 )
+from careeros.services.product_improvements import (
+    build_daily_decision_brief,
+    get_feature_flags,
+    record_decision_brief_action,
+    set_feature_flags,
+)
 from careeros.services.profile_service import get_or_create_active_profile
 
 router = APIRouter(prefix="/api/ops", tags=["ops"], dependencies=[Depends(verify_api_access)])
@@ -229,3 +235,47 @@ def resume_scheduler(db: Session = Depends(get_db)) -> dict[str, Any]:
 def trigger_kill_switch(db: Session = Depends(get_db)) -> dict[str, Any]:
     res = cancel_all_running_discovery(db)
     return {**res, **scheduler_runtime_status()}
+
+
+class FeatureFlagsIn(BaseModel):
+    daily_decision_brief: bool | None = None
+    learning_loop: bool | None = None
+    interview_brief: bool | None = None
+
+
+class DecisionBriefActionIn(BaseModel):
+    job_canonical_id: int
+    action: Literal["snooze", "reject", "undo"]
+
+
+@router.get("/features")
+def read_features() -> dict[str, bool]:
+    return get_feature_flags()
+
+
+@router.put("/features")
+def update_features(payload: FeatureFlagsIn) -> dict[str, bool]:
+    return set_feature_flags(
+        daily_decision_brief=payload.daily_decision_brief,
+        learning_loop=payload.learning_loop,
+        interview_brief=payload.interview_brief,
+    )
+
+
+@router.get("/decision-brief")
+def get_decision_brief(
+    limit: int = 10, force: bool = False, db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    return build_daily_decision_brief(db, limit=limit, force=force)
+
+
+@router.post("/decision-brief/action")
+def act_decision_brief(
+    payload: DecisionBriefActionIn, db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    try:
+        return record_decision_brief_action(
+            db, job_canonical_id=payload.job_canonical_id, action=payload.action
+        )
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc

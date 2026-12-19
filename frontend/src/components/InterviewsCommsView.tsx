@@ -30,6 +30,7 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
     connections: OAuthConnectionData[];
   } | null>(null);
   const [oauthStartInfo, setOauthStartInfo] = useState<Record<string, unknown> | null>(null);
+  const [traceableBrief, setTraceableBrief] = useState<Record<string, unknown> | null>(null);
   const [preview, setPreview] = useState<Array<Record<string, string>> | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -526,7 +527,7 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
                   {iv.scheduled_at_ist ? ` (${iv.scheduled_at_ist})` : ''}
                 </div>
                 <span className={`badge ${iv.is_practice ? 'badge-warn' : 'badge-live'}`}>
-                  {iv.is_practice ? 'PRACTICE ONLY' : `CONFIRMED (${iv.invite_status || 'confirmed'})`}
+                  {iv.is_practice ? 'PRACTICE SESSION' : `CONFIRMED (${iv.invite_status || 'confirmed'})`}
                 </span>
               </div>
               <p>
@@ -545,8 +546,27 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
                   <li key={idx}>{q.question}</li>
                 ))}
               </ul>
+              {!iv.is_practice && (
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ marginTop: '6px' }}
+                  onClick={() =>
+                    void action(async () => {
+                      setTraceableBrief(await api.getTraceableInterviewBrief(iv.id));
+                    })
+                  }
+                >
+                  Load Traceable Interview Brief (F03)
+                </button>
+              )}
             </div>
           ))}
+        {traceableBrief && (
+          <pre tabIndex={0} style={{ fontSize: '0.78rem', background: 'var(--surface-muted)', padding: '10px', borderRadius: '8px' }}>
+            {JSON.stringify(traceableBrief, null, 2)}
+          </pre>
+        )}
         {communications.map((c) => (
           <div
             key={c.id}

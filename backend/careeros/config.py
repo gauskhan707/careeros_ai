@@ -93,6 +93,9 @@ class Settings(BaseSettings):
     careeros_timezone: str = Field(default="Asia/Kolkata")
     careeros_discovery_cron: str = Field(default="0 6 * * *")
     careeros_briefing_cron: str = Field(default="0 8 * * *")
+    careeros_feature_daily_decision_brief: bool = Field(default=False)
+    careeros_feature_learning_loop: bool = Field(default=False)
+    careeros_feature_interview_brief: bool = Field(default=False)
 
     data_dir: Path = Field(default=ROOT_DIR / "data")
 

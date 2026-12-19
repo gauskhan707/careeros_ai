@@ -391,4 +391,27 @@ export const api = {
       body: JSON.stringify({ snapshot }),
     }),
   getWeeklyInsights: () => request<Record<string, unknown>>('/api/ops/insights/weekly'),
+  getFeatures: () =>
+    request<{
+      daily_decision_brief: boolean;
+      learning_loop: boolean;
+      interview_brief: boolean;
+    }>('/api/ops/features'),
+  updateFeatures: (payload: {
+    daily_decision_brief?: boolean;
+    learning_loop?: boolean;
+    interview_brief?: boolean;
+  }) => post<Record<string, boolean>>('/api/ops/features', payload, 'PUT'),
+  getDecisionBrief: () => request<Record<string, unknown>>('/api/ops/decision-brief'),
+  actDecisionBrief: (jobId: number, action: 'snooze' | 'reject' | 'undo') =>
+    post<Record<string, unknown>>('/api/ops/decision-brief/action', {
+      job_canonical_id: jobId,
+      action,
+    }),
+  getLearningSuggestion: () => request<Record<string, unknown>>('/api/matching/learning/suggestion'),
+  applyLearningWeights: (weights?: Record<string, number>) =>
+    post<Record<string, unknown>>('/api/matching/learning/apply', { weights: weights ?? null }),
+  resetLearningWeights: () => post<Record<string, unknown>>('/api/matching/learning/reset', {}),
+  getTraceableInterviewBrief: (interviewId: number) =>
+    request<Record<string, unknown>>(`/api/applications/interviews/${interviewId}/brief`),
 };

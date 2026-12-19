@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowUpRight,
   Radar,
@@ -10,6 +10,7 @@ import {
   Briefcase,
   MapPin,
 } from 'lucide-react';
+import { api } from '../api';
 import type { ApplicationData, DailyBriefingData, JobItem, ProfileData, SystemStatus } from '../types';
 interface Props {
   metrics: Record<string, number>;
@@ -40,6 +41,20 @@ export const BriefingView: React.FC<Props> = ({
 }) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [decisionBrief, setDecisionBrief] = useState<Record<string, unknown> | null>(null);
+
+  const loadDecisionBrief = async () => {
+    try {
+      const db = await api.getDecisionBrief();
+      if (db.enabled) setDecisionBrief(db);
+      else setDecisionBrief(null);
+    } catch {
+      setDecisionBrief(null);
+    }
+  };
+  useEffect(() => {
+    void loadDecisionBrief();
+  }, [jobs.length, briefings.length]);
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
     setError('');
@@ -157,6 +172,57 @@ export const BriefingView: React.FC<Props> = ({
             ))}
           </section>
         )}
+      {decisionBrief && (
+        <section className="card" aria-label="Daily Decision Brief">
+          <div className="card-header">
+            <h2 className="card-title">
+              Daily Decision Brief (F01 · {String(decisionBrief.count ?? 0)} fresh actionable roles)
+            </h2>
+          </div>
+          {((decisionBrief.items as Array<Record<string, unknown>>) || []).map((item) => (
+            <div
+              key={String(item.job_id)}
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '8px',
+                borderBottom: '1px solid var(--border)',
+                padding: '8px 0',
+                fontSize: '0.84rem',
+              }}
+            >
+              <div>
+                <strong>{String(item.title)}</strong> · {String(item.employer)} (Tier {String(item.geo_tier)})
+                <div style={{ color: 'var(--text-muted)' }}>
+                  {String(item.strongest_evidence || '')} {item.biggest_blocker ? `· Gap: ${String(item.biggest_blocker)}` : ''}
+                </div>
+              </div>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() =>
+                    void api.actDecisionBrief(Number(item.job_id), 'snooze').then(() => loadDecisionBrief())
+                  }
+                >
+                  Snooze
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() =>
+                    void api.actDecisionBrief(Number(item.job_id), 'reject').then(() => loadDecisionBrief())
+                  }
+                >
+                  Reject
+                </button>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
       <div className="kpi-grid">
         {cards.map((c) => (
           <button

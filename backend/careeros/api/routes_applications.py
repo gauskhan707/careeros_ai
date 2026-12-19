@@ -565,3 +565,15 @@ def create_interview(
         }
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/interviews/{interview_id}/brief")
+def traceable_interview_brief(
+    interview_id: int, force: bool = False, db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    from careeros.services.product_improvements import generate_traceable_interview_brief
+
+    try:
+        return generate_traceable_interview_brief(db, interview_id=interview_id, force=force)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

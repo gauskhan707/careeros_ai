@@ -23,11 +23,17 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
       .catch((e) => setOpsErr(String(e)));
   }, [profile]);
   const [insights, setInsights] = useState<Record<string, unknown>>({});
+  const [features, setFeatures] = useState<Record<string, boolean>>({});
+  const [learning, setLearning] = useState<Record<string, unknown> | null>(null);
   React.useEffect(() => {
     api
       .getWeeklyInsights()
       .then(setInsights)
       .catch((e) => setOpsErr(String(e)));
+    api
+      .getFeatures()
+      .then(setFeatures)
+      .catch(() => {});
   }, [profile]);
   const clockTime = (cron: string | undefined) => {
     const parts = (cron || '0 6').split(' ');
@@ -406,6 +412,96 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
             </span>
           ))}
         </div>
+
+        <h3 className="card-title" style={{ marginTop: 16 }}>
+          Switchable Product Improvements (F01–F03 · Default OFF)
+        </h3>
+        <div className="actions" style={{ marginTop: 8 }}>
+          {(
+            [
+              ['daily_decision_brief', 'F01 Daily Decision Brief'],
+              ['learning_loop', 'F02 Learning Weight Suggestions'],
+              ['interview_brief', 'F03 Traceable Interview Brief'],
+            ] as const
+          ).map(([key, label]) => (
+            <label className="check" key={key}>
+              <input
+                type="checkbox"
+                checked={Boolean(features[key])}
+                disabled={busy}
+                onChange={(e) =>
+                  void api
+                    .updateFeatures({ [key]: e.target.checked })
+                    .then((next) => {
+                      setFeatures(next);
+                      setOpsMsg(`Updated ${label}: ${e.target.checked ? 'Enabled' : 'Disabled'}.`);
+                    })
+                    .catch((err) => setOpsErr(String(err)))
+                }
+              />
+              {label}
+            </label>
+          ))}
+        </div>
+        {features.learning_loop && (
+          <div style={{ marginTop: 8, padding: '8px 10px', background: 'var(--surface-muted)', borderRadius: '8px' }}>
+            <div className="actions">
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={() =>
+                  void api
+                    .getLearningSuggestion()
+                    .then(setLearning)
+                    .catch((e) => setOpsErr(String(e)))
+                }
+              >
+                Inspect Calibrated Weights
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={busy}
+                onClick={() =>
+                  void api
+                    .resetLearningWeights()
+                    .then(async () => {
+                      await onRefresh();
+                      setOpsMsg('Reset matching weights to default DS/ML preset.');
+                    })
+                    .catch((e) => setOpsErr(String(e)))
+                }
+              >
+                Reset Weights
+              </button>
+            </div>
+            {learning && (
+              <div style={{ fontSize: '0.8rem', marginTop: 6 }}>
+                Samples: {String(learning.sample_size)} ({String(learning.uncertainty)}) · Rationale:{' '}
+                {((learning.rationale as string[]) || []).join(' ')}
+                {Boolean(learning.enabled) && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ marginLeft: 8 }}
+                    onClick={() =>
+                      void api
+                        .applyLearningWeights()
+                        .then(async () => {
+                          await onRefresh();
+                          setOpsMsg('Applied calibrated weights (hard constraints preserved).');
+                        })
+                        .catch((e) => setOpsErr(String(e)))
+                    }
+                  >
+                    Apply Suggestion
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       <section className="card">

@@ -12,6 +12,11 @@ from careeros.agents.matching.engine import run_matching_for_active_profile
 from careeros.api.deps import verify_api_access
 from careeros.db.base import get_db
 from careeros.db.models import EligibilityAssessment, Feedback, JobCanonical, MatchAssessment
+from careeros.services.product_improvements import (
+    apply_calibrated_weights,
+    reset_calibrated_weights,
+    suggest_calibrated_weights,
+)
 from careeros.services.profile_service import get_or_create_active_profile
 
 router = APIRouter(prefix="/api/matching", tags=["matching"], dependencies=[Depends(verify_api_access)])
@@ -24,6 +29,8 @@ class FeedbackIn(BaseModel):
         "thumbs_down",
         "shortlist",
         "dismiss",
+        "snooze",
+        "undo",
         "applied",
         "interview",
         "rejected",
@@ -88,3 +95,26 @@ def matching_metrics(db: Session = Depends(get_db)) -> dict[str, Any]:
         "average_heuristic_score": avg_score,
         "feedback_count": len(fbs),
     }
+
+
+class ApplyWeightsIn(BaseModel):
+    weights: dict[str, float] | None = None
+    force: bool = False
+
+
+@router.get("/learning/suggestion")
+def learning_suggestion(force: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
+    return suggest_calibrated_weights(db, force=force)
+
+
+@router.post("/learning/apply")
+def learning_apply(payload: ApplyWeightsIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        return apply_calibrated_weights(db, custom_weights=payload.weights, force=payload.force)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/learning/reset")
+def learning_reset(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return reset_calibrated_weights(db)
