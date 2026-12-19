@@ -19,6 +19,8 @@ class DiscoveryQuery:
     watchlist: dict[str, list[str]] = field(default_factory=dict)
     ats_boards_override: dict[str, list[str]] | None = None
     search_cities: tuple[str, ...] = ()
+    employment_types: tuple[str, ...] = ("full_time",)
+    excluded_title_keywords: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)

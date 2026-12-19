@@ -19,11 +19,16 @@ export const DiscoverySources: React.FC<Props> = ({
     "all" | "india" | "remote_worldwide" | "international"
   >("all");
   const [lastRun, setLastRun] = useState<Record<string, unknown> | null>(null);
-  const [budgets, setBudgets] = useState<Record<string, unknown> | null>(null);
   const [recentRuns, setRecentRuns] = useState<Array<Record<string, unknown>>>([]);
   const [planPreview, setPlanPreview] = useState<Awaited<ReturnType<typeof api.previewDiscoveryPlan>> | null>(null);
   const [planFailed, setPlanFailed] = useState(false);
+  const budgets = planPreview?.current_budget;
   const [inventory, setInventory] = useState<Array<Record<string, unknown>>>([]);
+  const [sourceFilter, setSourceFilter] = useState("");
+  const visibleSources = sources.filter((source) =>
+    [source.name, source.access_method, source.status, source.adapter_key]
+      .some((s) => String(s ?? "").toLowerCase().includes(sourceFilter.trim().toLowerCase())),
+  );
   const [inspectUrl, setInspectUrl] = useState("");
   const [inspectEmployer, setInspectEmployer] = useState("");
   const [inspectTitle, setInspectTitle] = useState("");
@@ -39,10 +44,6 @@ export const DiscoverySources: React.FC<Props> = ({
   } | null>(null);
 
   React.useEffect(() => {
-    void api
-      .getDiscoveryBudgets()
-      .then(setBudgets)
-      .catch(() => {});
     void api
       .listDiscoveryRuns()
       .then(setRecentRuns)
@@ -503,9 +504,17 @@ export const DiscoverySources: React.FC<Props> = ({
           </label>
           <button className="btn">Add for review</button>
         </form>
-        <h3 className="card-title" style={{ marginBottom: "10px" }}>
-          Source Registry ({sources.length})
-        </h3>
+        <div className="target-heading" style={{ marginBottom: "12px" }}>
+          <h3 className="card-title" aria-live="polite">
+            Source registry ({visibleSources.length} of {sources.length})
+          </h3>
+          <label className="field">
+            Filter sources
+            <input type="search" value={sourceFilter} placeholder="Name, access or status"
+              onChange={(e) => setSourceFilter(e.target.value)} />
+          </label>
+        </div>
+        {!visibleSources.length && <p role="status">No sources match this filter.</p>}
         <div
           tabIndex={0}
           role="region"
@@ -513,9 +522,9 @@ export const DiscoverySources: React.FC<Props> = ({
           style={{ overflowX: "auto" }}
         >
           <table
+            className="source-registry"
             style={{
               width: "100%",
-              minWidth: "680px",
               borderCollapse: "collapse",
               fontSize: "0.85rem",
             }}
@@ -537,7 +546,7 @@ export const DiscoverySources: React.FC<Props> = ({
               </tr>
             </thead>
             <tbody>
-              {sources.map((s) => (
+              {visibleSources.map((s) => (
                 <tr
                   key={String(s.id)}
                   style={{ borderBottom: "1px solid var(--border)" }}
@@ -553,8 +562,8 @@ export const DiscoverySources: React.FC<Props> = ({
                       <Globe size={14} /> {String(s.name)}
                     </span>
                   </td>
-                  <td style={{ padding: "8px" }}>{String(s.access_method)}</td>
-                  <td style={{ padding: "8px" }}>
+                  <td data-label="Access" style={{ padding: "8px" }}>{String(s.access_method).replaceAll("_", " ")}</td>
+                  <td data-label="Status" style={{ padding: "8px" }}>
                     <span
                       className={`badge ${s.status === "active" ? "badge-live" : s.status === "quarantined" ? "badge-warn" : "badge-neutral"}`}
                     >
@@ -564,19 +573,19 @@ export const DiscoverySources: React.FC<Props> = ({
                         : String(s.status)}
                     </span>
                   </td>
-                  <td style={{ padding: "8px" }}>
-                    {String(s.yield_count ?? 0)}
+                  <td data-label="Yield" style={{ padding: "8px" }}>
+                    {s.last_successful_run_at || s.yield_count ? String(s.yield_count ?? 0) : "—"}
                   </td>
-                  <td style={{ padding: "8px" }}>
+                  <td data-label="Latency" style={{ padding: "8px" }}>
                     {s.last_successful_run_at
                       ? String(s.avg_latency_ms) + " ms"
                       : "—"}
                   </td>
                   <td
+                    className="source-notes"
                     style={{
                       padding: "8px",
                       color: "var(--text-muted)",
-                      maxWidth: "300px",
                     }}
                   >
                     {String(s.terms_notes || "")}
@@ -599,6 +608,7 @@ export const DiscoverySources: React.FC<Props> = ({
                       ].includes(String(s.access_method)) && (
                         <button
                           className="btn"
+                          aria-label={`${s.status === "active" ? "Disable" : "Enable"} ${s.name}`}
                           onClick={async () => {
                             try {
                               await api.updateSourceStatus(

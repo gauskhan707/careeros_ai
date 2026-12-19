@@ -269,6 +269,8 @@ async def _discover(
         watchlist=active_boards(sources),
         target_roles=active_roles,
         role_synonyms=pref.role_synonyms_json if pref else [],
+        employment_types=tuple(pref.employment_types_json) if pref else ("full_time",),
+        excluded_title_keywords=tuple(pref.excluded_title_keywords_json) if pref else (),
         max_per_source=max_per_source,
     )
 

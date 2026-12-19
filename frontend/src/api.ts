@@ -147,6 +147,7 @@ export const api = {
       active_sources_planned: string[];
       skipped_sources: Array<{ adapter_key: string; reason: string }>;
       estimated_free_api_calls: number;
+      current_budget: Record<string, unknown>;
     }>(`/api/discovery/plan/preview?workflow_scope=${encodeURIComponent(workflowScope)}`),
   listDiscoveryRuns: () => request<Array<Record<string, unknown>>>('/api/discovery/runs?limit=10'),
   getDiscoveryBudgets: () => request<Record<string, unknown>>('/api/discovery/budgets'),

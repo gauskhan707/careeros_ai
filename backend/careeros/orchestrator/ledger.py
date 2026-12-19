@@ -8,6 +8,8 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from careeros.config import get_settings
@@ -26,6 +28,15 @@ def _next_month_reset_ist(now_ist: datetime) -> datetime:
     month = 1 if now_ist.month == 12 else now_ist.month + 1
     nxt = now_ist.replace(year=year, month=month, day=1, hour=0, minute=0, second=0, microsecond=0)
     return nxt.astimezone(timezone.utc)
+
+
+def _open_budget(db: Session, **values: Any) -> Budget:
+    """Concurrent first previews must share one counter without resetting any usage."""
+    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else pg_insert
+    db.execute(
+        insert(Budget).values(**values).on_conflict_do_nothing(index_elements=["period_key", "scope"])
+    )
+    return db.query(Budget).filter_by(period_key=values["period_key"], scope=values["scope"]).one()
 
 
 def ensure_ledger_scopes(
@@ -49,7 +60,8 @@ def ensure_ledger_scopes(
         .first()
     )
     if monthly is None:
-        monthly = Budget(
+        monthly = _open_budget(
+            db,
             period_key=month_key,
             scope="global_monthly",
             limit_usd=settings.careeros_max_monthly_usd_budget,
@@ -60,7 +72,6 @@ def ensure_ledger_scopes(
             unit_kind="mixed",
             resets_at=_next_month_reset_ist(now_ist),
         )
-        db.add(monthly)
     else:
         monthly.limit_usd = settings.careeros_max_monthly_usd_budget
         if monthly.resets_at is None:
@@ -72,7 +83,8 @@ def ensure_ledger_scopes(
         .first()
     )
     if daily is None:
-        daily = Budget(
+        daily = _open_budget(
+            db,
             period_key=day_key,
             scope="daily_provider_calls",
             limit_usd=settings.careeros_max_monthly_usd_budget,
@@ -83,7 +95,6 @@ def ensure_ledger_scopes(
             unit_kind="requests",
             resets_at=_next_day_reset_ist(now_ist),
         )
-        db.add(daily)
     else:
         daily.limit_calls = settings.careeros_max_daily_provider_calls
         daily.limit_usd = settings.careeros_max_monthly_usd_budget
@@ -104,7 +115,8 @@ def ensure_ledger_scopes(
             else (0.0 if unit_kind == "free_credits" else settings.careeros_max_monthly_usd_budget)
         )
         if p_row is None:
-            p_row = Budget(
+            p_row = _open_budget(
+                db,
                 period_key=month_key,
                 scope=scope_key,
                 limit_usd=usd_cap,
@@ -115,7 +127,6 @@ def ensure_ledger_scopes(
                 unit_kind=unit_kind,
                 resets_at=_next_month_reset_ist(now_ist),
             )
-            db.add(p_row)
         else:
             p_row.limit_calls = provider_call_limit
             p_row.limit_usd = usd_cap

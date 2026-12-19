@@ -17,8 +17,10 @@ from careeros.agents.discovery.base import AdapterResult, DiscoveryAdapter, Disc
 from careeros.agents.discovery.inventory import MARKET_CITY_PRESETS
 from careeros.agents.discovery.normalizer import (
     RawJobCandidate,
+    classify_employment_type,
     classify_geo_and_remote,
     classify_role_family,
+    matches_preset_filters,
 )
 from careeros.config import Settings, get_settings
 from careeros.security.url_guard import UnsafeURLError, safe_fetch_bytes
@@ -136,13 +138,25 @@ def _select(rows: list[RawJobCandidate], query: DiscoveryQuery) -> list[RawJobCa
         junior = re.search(
             r"\b(intern|junior|associate|graduate|fresher|trainee|entry.level)\b", row.title, re.I
         )
+        # Do this before truncation. A recent internship must not displace a full-time vacancy.
+        employment = classify_employment_type(
+            row.title, row.employment_type_hint, row.description_html_or_text
+        )
+        in_preset, _ = matches_preset_filters(
+            title=row.title, family=classify_role_family(row.title), employment_type=employment,
+            target_roles=query.target_roles, allowed_employment_types=list(query.employment_types),
+            excluded_keywords=list(query.excluded_title_keywords),
+            description=row.description_html_or_text, skills=row.skills_hint,
+        )
         stamp = row.posted_at.timestamp() if row.posted_at else 0
         score = (
+            not in_preset,
             scope in {"country_restricted", "timezone_restricted"},
             tier == 9
             and not re.search(r"visa sponsorship|relocation", row.description_html_or_text, re.I),
             bool(senior),
             not title_hit,
+            bool(query.employment_types) and employment == "unknown",
             bool(query.search_cities) and scope not in {"india_remote", "global_remote_india_eligible"},
             bool(query.search_cities) and not any(matches_search_city(row, t) for t in query.search_cities),
             not junior,

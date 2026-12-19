@@ -1,17 +1,44 @@
 """Regression coverage for the city selector and the search boundary."""
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 from careeros.agents.discovery.adapters import _select, matches_search_city
-from careeros.agents.discovery.base import AdapterResult
+from careeros.agents.discovery.base import AdapterResult, DiscoveryQuery
 from careeros.agents.discovery.normalizer import RawJobCandidate
 from careeros.db.base import get_session_factory
 from careeros.orchestrator.engine import run_discovery_orchestration
+from careeros.orchestrator.ledger import ensure_ledger_scopes
+
+
+def test_simultaneous_first_budget_previews_share_counters(client):
+    factory = get_session_factory()
+    barrier = Barrier(4)
+
+    def preview(_):
+        with factory() as db:
+            barrier.wait(timeout=5)
+            return tuple(b.id for b in ensure_ledger_scopes(db, provider="tavily").values())
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert len(set(pool.map(preview, range(4)))) == 1
 
 
 def listing(identifier, location):
     url = f"https://example.org/{identifier}"
     return RawJobCandidate("freehire", identifier, url, url, "Junior ML Engineer", "Test", location)
+
+
+def test_full_time_target_survives_preselection_even_with_many_other_results():
+    rows = [listing(str(i), "Mumbai, India") for i in range(7)]
+    for row, hint in zip(rows, ("internship", "part_time", "contract", "freelance", "", "full_time", "full_time")):
+        row.employment_type_hint = hint
+    rows[-2].title = "Junior ML Engineer / Reporting Analyst"
+    query = DiscoveryQuery(["ML Engineer"], max_per_source=1, excluded_title_keywords=("analyst",))
+    assert _select(rows, query) == [rows[-1]]
+    query.employment_types = ("internship",)
+    assert _select(rows, query) == [rows[0]]
 
 
 def test_persisted_city_priority_applies_before_limit_and_rotates(client):

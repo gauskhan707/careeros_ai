@@ -799,7 +799,7 @@ def classify_employment_type_detailed(title: str, hint: str, text: str) -> tuple
         re.search(r"\b(?:contract(?:or)?|contract[- ]only|contract[- ]to[- ]hire|6[- ]month contract)\b", title_low + " " + hint_low + " " + desc_low[:800])
     )
     has_freelance = "freelance" in (title_low + " " + hint_low + " " + desc_low[:600])
-    has_part_time = bool(re.search(r"\bpart[- ]time\b", title_low + " " + hint_low + " " + desc_low[:600]))
+    has_part_time = bool(re.search(r"\bpart[-_ ]?time\b", title_low + " " + hint_low + " " + desc_low[:600]))
     has_full_time = bool(
         re.search(r"\b(?:full[- ]time|full_time|permanent(?:\s+role|\s+position|\s+employment)?)\b", f"{title_low} {hint_low} {desc_low}")
     )

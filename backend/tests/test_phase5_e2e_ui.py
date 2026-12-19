@@ -229,6 +229,13 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
                         for city in ("Pune", "London"):
                             target = page.get_by_role("button", name=city, exact=True)
                             assert target.get_attribute("aria-pressed") == "true"
+                    if key == "discovery":
+                        page.get_by_label("Filter sources").fill("Himalayas")
+                        table = page.locator(".source-registry")
+                        assert table.locator("tbody tr").count() == 1
+                        assert "Himalayas" in table.locator("tbody").inner_text()
+                        assert table.evaluate("t => t.scrollWidth <= t.parentElement.clientWidth + 1")
+                        page.get_by_label("Filter sources").clear()
                     page.evaluate("window.scrollTo(0,0)")
                     page.wait_for_timeout(320)
                     page.screenshot(path=str(SCREENSHOT_DIR / f"{mode}_{key}.png"), full_page=True)
