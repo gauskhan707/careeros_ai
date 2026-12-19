@@ -91,3 +91,56 @@ def test_render_blueprint_free_and_safe_defaults() -> None:
 
     df = dockerfile.read_text(encoding="utf-8")
     assert "${PORT:-8000}" in df
+
+
+def test_alembic_postgres_ddl_has_no_integer_boolean_defaults(capsys) -> None:
+    import os
+    import re
+    from alembic import command
+    from alembic.config import Config
+
+    prev_url = os.environ.get("CAREEROS_DATABASE_URL")
+    prev_disable = os.environ.get("CAREEROS_DISABLE_DOTENV")
+    try:
+        os.environ["CAREEROS_DISABLE_DOTENV"] = "1"
+        os.environ["CAREEROS_DATABASE_URL"] = "postgresql+psycopg://u:p@localhost:5432/careeros"
+        get_settings.cache_clear()
+        cfg = Config(str(Path(ROOT_DIR) / "alembic.ini"))
+        command.upgrade(cfg, "head", sql=True)
+    finally:
+        if prev_url is None:
+            os.environ.pop("CAREEROS_DATABASE_URL", None)
+        else:
+            os.environ["CAREEROS_DATABASE_URL"] = prev_url
+        if prev_disable is None:
+            os.environ.pop("CAREEROS_DISABLE_DOTENV", None)
+        else:
+            os.environ["CAREEROS_DISABLE_DOTENV"] = prev_disable
+        get_settings.cache_clear()
+
+    ddl = capsys.readouterr().out
+    assert not re.search(r"BOOLEAN\s+DEFAULT\s+[01]\b", ddl, re.IGNORECASE), ddl
+    assert "BOOLEAN DEFAULT true" in ddl
+    assert "BOOLEAN DEFAULT false" in ddl
+
+
+def test_frontend_relative_imports_match_exact_disk_case() -> None:
+    import os
+    import re
+
+    src = Path(ROOT_DIR) / "frontend" / "src"
+    bad: list[tuple[str, str]] = []
+    for p in src.rglob("*"):
+        if p.suffix not in {".ts", ".tsx"}:
+            continue
+        for m in re.findall(r"""from\s+['"](\.[^'"]+)['"]""", p.read_text(encoding="utf-8")):
+            base = p.parent / m
+            ok = False
+            for ext in ("", ".ts", ".tsx", ".css", ".js"):
+                cand = base.with_suffix(ext) if ext else base
+                if cand.exists() and os.path.realpath(cand).endswith(cand.name):
+                    ok = True
+                    break
+            if not ok:
+                bad.append((str(p), m))
+    assert bad == []

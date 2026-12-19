@@ -18,7 +18,7 @@ def upgrade() -> None:
             "claims_verified",
             sa.Boolean(),
             nullable=False,
-            server_default=sa.text("1"),
+            server_default=sa.true(),
         ),
     )
     op.add_column(
@@ -52,7 +52,7 @@ def upgrade() -> None:
         sa.Column("submission_mode", sa.String(32), nullable=False, server_default="dry_run"),
         sa.Column("idempotency_key", sa.String(120), nullable=False),
         sa.Column("attempt_status", sa.String(32), nullable=False, server_default="pending"),
-        sa.Column("dry_run", sa.Boolean(), nullable=False, server_default=sa.text("1")),
+        sa.Column("dry_run", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column("target_url", sa.String(1000), nullable=False, server_default=""),
         sa.Column("payload_hash", sa.String(128), nullable=False, server_default=""),
         sa.Column("external_reference", sa.String(240), nullable=False, server_default=""),

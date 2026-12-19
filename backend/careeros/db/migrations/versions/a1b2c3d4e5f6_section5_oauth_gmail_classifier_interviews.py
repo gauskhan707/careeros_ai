@@ -35,7 +35,7 @@ def upgrade() -> None:
     )
     op.add_column(
         "communications",
-        sa.Column("is_unread", sa.Boolean(), nullable=False, server_default=sa.text("1")),
+        sa.Column("is_unread", sa.Boolean(), nullable=False, server_default=sa.true()),
     )
     op.create_index(
         "ix_communications_external_message_id",
@@ -60,7 +60,7 @@ def upgrade() -> None:
     )
     op.add_column(
         "interviews",
-        sa.Column("is_practice", sa.Boolean(), nullable=False, server_default=sa.text("0")),
+        sa.Column("is_practice", sa.Boolean(), nullable=False, server_default=sa.false()),
     )
     op.add_column(
         "interviews",
@@ -92,7 +92,7 @@ def upgrade() -> None:
         sa.Column("history_id", sa.String(120), nullable=False, server_default=""),
         sa.Column("last_synced_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("status", sa.String(32), nullable=False, server_default="pending"),
-        sa.Column("sync_paused", sa.Boolean(), nullable=False, server_default=sa.text("0")),
+        sa.Column("sync_paused", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("error_message", sa.Text(), nullable=False, server_default=""),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
