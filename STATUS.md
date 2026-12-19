@@ -1,5 +1,11 @@
 # CareerOS AI implementation ledger
 
+## Final verification & Calendar-paused Google sync checkpoint · 19 December 2026
+
+- Finalized, tested, and committed the post-handoff Google OAuth verification & Calendar-paused UI/backend updates (`google_oauth.py` early empty-row guard & audit timestamps, `gmail_sync.py` inbox/exclusion query & `SERVICE_DISABLED` Calendar error distinction, `routes_system.py` live Gmail/Calendar capability detection, `InterviewsCommsView.tsx`, `SystemSettings.tsx`, `types.ts`, `InterviewsCommsView.test.tsx`, `ConfirmDialog.test.tsx` `act(...)` fix, and updated verification docs including `docs/LIVE_VERIFICATION.md`).
+- Post-edit offline verification (`CAREEROS_DISABLE_DOTENV=1`, `$0` spend): `.\.venv\Scripts\python.exe -B -m pytest -p no:cacheprovider -q -m "not live"` -> **104 passed, 1 deselected** (Chrome `14/14` desktop/mobile views, `accessibility.json: {}`, Lighthouse `0.90` perf / `1.0` a11y / `1.0` BP); `Vitest` -> **5 files / 8 passed**; `tsc -b && vite build` -> **1590 modules**; `ruff check`, `pip check`, `pip-audit --skip-editable`, and `npm audit --audit-level=moderate` clean with **0 vulnerabilities**.
+- Local service restart check (`manage_windows_task.ps1 -Action Stop` -> `-Action Start`): verified `CareerOS-AI-Local` (`Running` on `127.0.0.1:8000`) serves the freshly built bundle, keeps Gmail `#1`/`#2` `connected` (`sync_paused: false`, `25 checked · 0 saved`) and Calendar `#4` `paused` (`sync_paused: true`, `capabilities.calendar: false`), and preserves `requests_today` (`74/100`) cleanly.
+
 ## Live activation • 19 December 2026
 
 [Live verification](docs/LIVE_VERIFICATION.md) supersedes the offline findings below on startup and feed availability. Public searches reached 15 feeds, 14 in daily recovery and one separate check, with 58 new listings and zero fees. The Windows task is running. Its restarts did not repeat the daily run. A real Google sign-in, multi-day observation, actual PC sleep and a subsequent Windows logon remain unverified. No application or email was sent.

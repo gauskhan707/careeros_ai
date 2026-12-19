@@ -9,7 +9,7 @@ from careeros import __version__
 from careeros.api.deps import verify_api_access
 from careeros.config import get_settings
 from careeros.db.base import get_db
-from careeros.db.models import Application, AuditEvent, JobCanonical, Profile, Source, TaskRun
+from careeros.db.models import Application, AuditEvent, JobCanonical, OAuthConnection, Profile, Source, TaskRun
 from careeros.schemas import SystemStatusOut
 from careeros.services.profile_service import get_or_create_active_profile
 
@@ -26,6 +26,16 @@ def system_status(db: Session = Depends(get_db)) -> SystemStatusOut:
     settings = get_settings()
     profile = get_or_create_active_profile(db)
     pref = profile.preferences
+    capabilities = settings.capability_flags()
+    for (service,) in db.query(OAuthConnection.service).filter(
+        OAuthConnection.profile_id == profile.id,
+        OAuthConnection.provider == "google",
+        OAuthConnection.service.in_(("gmail", "calendar")),
+        OAuthConnection.status == "connected",
+        OAuthConnection.sync_paused.is_(False),
+        OAuthConnection.access_token_enc != "",
+    ).distinct():
+        capabilities[service] = True
     return SystemStatusOut(
         status="ok",
         version=__version__,
@@ -37,7 +47,7 @@ def system_status(db: Session = Depends(get_db)) -> SystemStatusOut:
         ),
         timezone=pref.timezone if pref else settings.careeros_timezone,
         monthly_budget_usd=settings.careeros_max_monthly_usd_budget,
-        capabilities=settings.capability_flags(),
+        capabilities=capabilities,
         active_profile_id=profile.id,
         active_profile_mode=profile.source_mode,
         counts={

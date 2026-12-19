@@ -94,8 +94,13 @@ def test_gmail_verification_refreshes_only_with_consent_and_does_not_read_mail(c
     assert not calls
     assert client.post(verify, json=payload).json() == {"verified": True}
     assert client.post(verify, json=payload).json() == {"verified": True}
+    account = client.get("/api/integrations/google/oauth/status").json()["connections"][0]
+    assert account["last_renewed_at"] and account["last_verified_at"]
+    assert not account["last_synced_at"] and not account["last_sync_counts"]
+    assert client.get("/api/system/status").json()["capabilities"]["gmail"] is True
     client.post(f"/api/integrations/google/oauth/{cid}/pause", json={"paused": True})
     assert client.post(verify, json=payload).status_code == 400
+    assert client.get("/api/system/status").json()["capabilities"]["gmail"] is False
     assert calls == ["refresh", "marker", "marker"]
     with get_session_factory()() as db:
         assert not db.get(OAuthConnection, cid).history_id
@@ -197,6 +202,8 @@ async def test_header_only_paginated_history_recovery_and_account_isolation(clie
             return 200, {"messages": [{"id": "first"}]}
         if url.endswith("/history"):
             assert params["startHistoryId"] == "10"
+            assert params["labelId"] == "INBOX"
+            assert "snippet" not in params["fields"]
             if params.get("pageToken"):
                 assert params["pageToken"] == "private-page"
                 ids, extra = ["last"], {}
@@ -250,3 +257,72 @@ async def test_header_only_paginated_history_recovery_and_account_isolation(clie
         with pytest.raises(ValueError, match="expired"):
             await sync(db, cid)
         assert len(calls) == before
+
+
+async def test_only_requested_google_renewal_and_no_calendar_read(client, monkeypatch):
+    from careeros.config import get_settings
+    from careeros.services import google_oauth
+    from careeros.agents.applications.gmail_sync import sync_calendar_connection
+
+    monkeypatch.setattr(get_settings(), "google_client_id", "test-client.apps.googleusercontent.com")
+    calls = []
+
+    async def renew(payload):
+        calls.append(payload["grant_type"])
+        return {"access_token": "test-only", "expires_in": 3600}
+
+    monkeypatch.setattr(google_oauth, "_request_token", renew)
+    with get_session_factory()() as db:
+        profile_id = get_or_create_active_profile(db).id
+        gmail = OAuthConnection(
+            profile_id=profile_id, service="gmail", scope_mode="gmail_metadata", status="connected",
+            refresh_token_enc=encrypt_secret("fake"), token_expires_at=utcnow() + timedelta(minutes=30),
+        )
+        calendar = OAuthConnection(
+            profile_id=profile_id, service="calendar", scope_mode="calendar_readonly",
+            status="paused", sync_paused=True, access_token_enc=encrypt_secret("fake"),
+        )
+        db.add_all([gmail, calendar])
+        db.commit()
+        await google_oauth.refresh_google_access(db, gmail)
+        assert not calls
+        await google_oauth.refresh_google_access(db, gmail, verify_renewal=True)
+        with pytest.raises(OAuthFlowError, match="paused"):
+            await google_oauth.refresh_google_access(db, calendar, verify_renewal=True)
+        with pytest.raises(ValueError, match="paused"):
+            await sync_calendar_connection(db, conn_id=calendar.id)
+        assert calls == ["refresh_token"]
+    caps = client.get("/api/system/status").json()["capabilities"]
+    assert caps["gmail"] and not caps["calendar"]
+
+
+async def test_sync_history_skips_outbound_and_status_shows_only_counts(client):
+    calls = []
+
+    async def history(url, params, token):
+        calls.append(url.rsplit("/", 1)[-1])
+        if url.endswith("/history"):
+            return 200, {"historyId": "92", "history": [{"messagesAdded": [
+                {"message": {"id": label, "labelIds": [label]}}
+                for label in ("DRAFT", "SENT", "TRASH", "SPAM", "INBOX")
+            ]}]}
+        return 200, {"id": "INBOX", "payload": {"headers": [
+            {"name": "Subject", "value": "Synthetic weekly newsletter"},
+        ]}}
+
+    with get_session_factory()() as db:
+        gmail = OAuthConnection(
+            profile_id=get_or_create_active_profile(db).id, service="gmail", scope_mode="gmail_metadata",
+            account_email="one@example.invalid", status="connected", history_id="91",
+            access_token_enc=encrypt_secret("not-real"),
+        )
+        db.add(gmail)
+        db.commit()
+        await sync_gmail_connection(db, conn_id=gmail.id, _http_fetcher=history)
+        assert calls == ["history", "INBOX"]
+        assert gmail.history_id == "92"
+    result = client.get("/api/integrations/google/oauth/status")
+    assert "Synthetic weekly newsletter" not in result.text
+    signed_in = result.json()["connections"][0]
+    assert signed_in["last_sync_counts"] == {"fetched": 1, "ingested": 0, "deduped": 0}
+    assert signed_in["last_synced_at"] and not signed_in["last_verified_at"]

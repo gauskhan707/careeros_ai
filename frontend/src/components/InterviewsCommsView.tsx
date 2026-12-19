@@ -2,6 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { Calendar, Link2, Mail, PauseCircle, PlayCircle, RefreshCw, Send, Shield, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import type { ApplicationData, CommunicationData, OAuthConnectionData } from '../types';
+import { ConfirmDialog } from './ConfirmDialog';
+
+function googleTime(value: string) {
+  return new Date(value).toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit',
+  }) + ' IST';
+}
 
 interface Props {
   applications: ApplicationData[];
@@ -33,6 +40,10 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
   const [traceableBrief, setTraceableBrief] = useState<Record<string, unknown> | null>(null);
   const [preview, setPreview] = useState<Array<Record<string, string>> | null>(null);
   const [busy, setBusy] = useState(false);
+  const [remove, setRemove] = useState<OAuthConnectionData | null>(null);
+  const inboxes = (oauthState?.connections ?? []).filter(c =>
+    c.status === 'connected' && c.service === 'gmail' && c.account_email && !c.sync_paused);
+  const sharedInbox = new Set(inboxes.map(c => c.account_email.toLowerCase())).size < inboxes.length;
 
   const loadOAuth = async () => {
     try {
@@ -143,11 +154,11 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
         <div className="card-header">
           <div>
             <h2 id="oauth-heading" className="card-title">
-              <Shield size={16} style={{ verticalAlign: 'middle' }} /> Google OAuth PKCE & Read-Only Scopes
+              <Shield size={16} style={{ verticalAlign: 'middle' }} /> Google connections
             </h2>
             <p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: '0.84rem' }}>
               Header access checks recent inbox subjects and senders. Read-only access can also
-              read relevant message text. Calendar access is separate. Nothing is sent or accepted.
+              read relevant message text. Sync runs only when you choose it. Nothing is sent or accepted.
             </p>
           </div>
           <span className={`badge ${oauthState?.google_client_configured ? 'badge-live' : 'badge-warn'}`}>
@@ -235,6 +246,10 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
             </div>
           </div>
         )}
+        {sharedInbox && (
+          <p>The same inbox is connected twice. Choose one Sync Gmail button per check. Use
+            headers only for more privacy, or read-only for details from recruiting messages.</p>
+        )}
         {(oauthState?.connections || []).length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '10px' }}>
             {(oauthState?.connections || []).map((conn) => (
@@ -254,9 +269,22 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
               >
                 <div>
                   <strong>
-                    #{conn.id} {conn.service} ({conn.scope_mode})
+                    {conn.scope_mode === 'gmail_metadata' ? 'Gmail · headers only'
+                      : conn.scope_mode === 'gmail_readonly' ? 'Gmail · read-only' : 'Calendar · read-only'}
+                    {' '}#{conn.id}
                   </strong>{' '}
-                  · <span className="badge badge-neutral">{conn.status}</span>
+                  · <span className="badge badge-neutral">{conn.sync_paused && conn.status === 'paused'
+                    ? 'Paused' : conn.status === 'connected' ? 'Signed in' : conn.status.replaceAll('_', ' ')}</span>
+                  {conn.status === 'connected' && <>
+                    {conn.last_verified_at && <div>Access verified · {googleTime(conn.last_verified_at)}</div>}
+                    {conn.last_renewed_at && <div>Access renewed · {googleTime(conn.last_renewed_at)}</div>}
+                    {conn.last_synced_at ? <div>Last sync · {googleTime(conn.last_synced_at)}</div>
+                      : <div>No successful sync yet</div>}
+                    {conn.last_sync_counts && (
+                      <div>{conn.last_sync_counts.fetched} checked · {conn.last_sync_counts.ingested} saved
+                        {' '}· {conn.last_sync_counts.deduped} duplicates</div>
+                    )}
+                  </>}
                   {conn.more_pending && ' · More messages available'}
                   {conn.status === 'paused' && !conn.has_access_token && ' · Sign in again to resume'}
                 </div>
@@ -281,7 +309,7 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
                           const res = await api.syncGmailConnection(conn.id);
                           await onRefresh();
                           await loadOAuth();
-                          setMsg(`Saved ${String(res.ingested)} messages and skipped ${String(res.deduped)} duplicates.${res.more_pending ? ' Sync again for the next batch.' : ''}`);
+                          setMsg(`Checked ${String(res.fetched)} messages. Saved ${String(res.ingested)} and skipped ${String(res.deduped)} duplicates.${res.more_pending ? ' Sync again for the next batch.' : ''}`);
                         })
                       }
                     >
@@ -325,17 +353,9 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
                     type="button"
                     className="btn btn-danger"
                     disabled={busy}
-                    onClick={() =>
-                      void action(async () => {
-                        const result = await api.revokeGoogleOAuth(conn.id, true);
-                        await loadOAuth();
-                        setMsg(result.remote_revoked
-                          ? 'Google access revoked and local credentials removed.'
-                          : 'Local credentials removed. Check connected apps in your Google account to confirm revocation.');
-                      })
-                    }
+                    onClick={() => setRemove(conn)}
                   >
-                    <Trash2 size={13} /> Revoke & Wipe
+                    <Trash2 size={13} /> Disconnect
                   </button>
                 </div>
               </div>
@@ -344,6 +364,21 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
         )}
       </section>
 
+      <ConfirmDialog open={remove !== null} title="Disconnect Google access?"
+        description="This removes the selected local credentials and asks Google to revoke access. Other connections for the same account may need to sign in again. Choose Pause to stop syncing without disconnecting."
+        confirmLabel="Disconnect access" tone="danger" onCancel={() => setRemove(null)}
+        onConfirm={async () => {
+          if (!remove) return;
+          await action(async () => {
+            const result = await api.revokeGoogleOAuth(remove.id, true);
+            await loadOAuth();
+            setMsg(result.remote_revoked
+              ? 'Google access revoked and local credentials removed.'
+              : 'Local credentials removed. Check connected apps in your Google account to confirm revocation.');
+          });
+          setRemove(null);
+        }}
+      />
       <details className="card">
         <summary>Read-only Gmail & calendar previews</summary>
         <p>

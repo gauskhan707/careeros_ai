@@ -12,11 +12,11 @@ from typing import Any, Awaitable, Callable
 from urllib.parse import urlencode
 
 import httpx
-from sqlalchemy import update
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
 from careeros.config import get_settings
-from careeros.db.models import OAuthConnection, utcnow
+from careeros.db.models import AuditEvent, OAuthConnection, utcnow
 from careeros.security.crypto import decrypt_secret, encrypt_secret
 from careeros.security.url_guard import validate_outbound_url
 from careeros.services.audit_service import log_audit_event
@@ -116,11 +116,14 @@ async def _request_token(payload: dict[str, str]) -> dict[str, Any]:
     return data
 
 
-async def refresh_google_access(db: Session, conn: OAuthConnection) -> None:
+async def refresh_google_access(db: Session, conn: OAuthConnection, *, verify_renewal: bool = False) -> None:
     """Refresh only while an explicit read is pending. Do not restart a paused connection."""
-    if conn.status != "connected" or conn.sync_paused:
+    if (conn.status != "connected" or conn.sync_paused
+            or conn.profile_id != get_or_create_active_profile(db).id):
         raise OAuthFlowError("Google connection is paused or disconnected.")
-    if not conn.token_expires_at or conn.token_expires_at.replace(tzinfo=timezone.utc) > utcnow() + timedelta(seconds=60):
+    if not verify_renewal and (
+        not conn.token_expires_at or conn.token_expires_at.replace(tzinfo=timezone.utc) > utcnow() + timedelta(seconds=60)
+    ):
         return
     client_id, secret = google_client()
     token = decrypt_secret(conn.refresh_token_enc)
@@ -144,6 +147,10 @@ async def refresh_google_access(db: Session, conn: OAuthConnection) -> None:
     if data.get("refresh_token"):
         conn.refresh_token_enc = encrypt_secret(data["refresh_token"])
     db.commit()
+    log_audit_event(db, event_type="oauth_renewed", actor="worker",
+                    action="refresh_google_access", outcome="allowed",
+                    entity_type="oauth_connection", entity_id=str(conn.id),
+                    details={"service": conn.service, "scope_mode": conn.scope_mode})
 
 
 def generate_pkce_pair() -> tuple[str, str]:
@@ -187,11 +194,51 @@ def list_oauth_connections(db: Session) -> dict[str, Any]:
         .order_by(OAuthConnection.id.desc())
         .all()
     )
+    if not rows:
+        return {
+            "google_client_configured": bool(google_client()[0]),
+            "redirect_uri": settings.google_redirect_uri,
+            "scope_options": SCOPE_MODES,
+            "connections": [],
+        }
+    # Use successful reads as evidence. A completed login by itself only proves consent.
+    recent_ids = db.query(func.max(AuditEvent.id)).filter(
+        AuditEvent.entity_type == "oauth_connection",
+        AuditEvent.entity_id.in_([str(row.id) for row in rows]),
+        AuditEvent.event_type.in_(("gmail_connection_verified", "gmail_sync", "oauth_renewed")),
+        AuditEvent.outcome == "allowed",
+    ).group_by(AuditEvent.entity_id, AuditEvent.event_type)
+    latest = {(event.entity_id, event.event_type): event for event in
+              db.query(AuditEvent).filter(AuditEvent.id.in_(recent_ids))}
+    connections = []
+    for row in rows:
+        def recent(kind: str, connection=row):
+            event = latest.get((str(connection.id), kind))
+            # SQLite may recycle the id of a deleted connection.
+            if (event and connection.status == "connected" and not connection.sync_paused
+                    and event.created_at.replace(tzinfo=timezone.utc) >= connection.created_at.replace(tzinfo=timezone.utc)):
+                return event
+            return None
+
+        verified = recent("gmail_connection_verified")
+        renewed = recent("oauth_renewed")
+        synced = recent("gmail_sync")
+        counts = {
+            name: value for name, value in ((synced.details_json if synced else {}) or {}).items()
+            if name in {"fetched", "ingested", "deduped"} and type(value) is int and value >= 0
+        }
+        connections.append({
+            **serialize_oauth_connection(row),
+            "last_verified_at": verified.created_at.replace(tzinfo=timezone.utc) if verified else None,
+            "last_renewed_at": renewed.created_at.replace(tzinfo=timezone.utc) if renewed else None,
+            "last_sync_counts": counts if len(counts) == 3 else None,
+            "last_synced_at": row.last_synced_at.replace(tzinfo=timezone.utc) if row.last_synced_at else None,
+        })
     return {
         "google_client_configured": bool(google_client()[0]),
         "redirect_uri": settings.google_redirect_uri,
         "scope_options": SCOPE_MODES,
-        "connections": [serialize_oauth_connection(r) for r in rows],
+        "connections": connections,
     }
 
 

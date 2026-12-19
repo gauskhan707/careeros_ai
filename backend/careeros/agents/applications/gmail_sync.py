@@ -144,7 +144,12 @@ async def sync_gmail_connection(
     new_history_id = resume.get("high_water", "")
     read_full_supported = conn.scope_mode == "gmail_readonly"
     if not message_ids and cursor:
-        params = {"startHistoryId": cursor, "historyTypes": "messageAdded", "maxResults": max_messages}
+        params = {
+            "startHistoryId": cursor, "historyTypes": "messageAdded", "maxResults": max_messages,
+            "fields": "historyId,nextPageToken,history(messagesAdded(message(id,labelIds)))",
+        }
+        if not read_full_supported:
+            params["labelId"] = "INBOX"
         if next_page:
             params["pageToken"] = next_page
         code, hdata = await _fetch(f"{_GMAIL_BASE}/history", params)
@@ -159,6 +164,7 @@ async def sync_gmail_connection(
             message_ids = list(dict.fromkeys(
                 str(added["message"]["id"])
                 for event in hdata.get("history", []) for added in event.get("messagesAdded", [])
+                if not {"SENT", "DRAFT", "SPAM", "TRASH"}.intersection(added["message"].get("labelIds") or [])
             ))
 
     if not cursor:
@@ -169,10 +175,10 @@ async def sync_gmail_connection(
         new_history_id = str(mailbox["historyId"])
         conn.account_email = str(mailbox["emailAddress"]).strip().casefold()
         db.commit()
-        params = {"maxResults": max_messages}
+        params = {"maxResults": max_messages, "fields": "messages(id)"}
         if read_full_supported:
             params["q"] = (
-                "newer_than:30d {subject:application subject:interview subject:assessment "
+                "-in:sent -in:drafts newer_than:30d {subject:application subject:interview subject:assessment "
                 "subject:recruiter subject:offer subject:hiring subject:shortlisted}"
             )
         else:
@@ -239,7 +245,9 @@ async def sync_gmail_connection(
             continue
         body_text = snippet
         if read_full_supported:
-            fcode, full_msg = await _fetch(f"{_GMAIL_BASE}/messages/{mid}", {"format": "full"})
+            fcode, full_msg = await _fetch(f"{_GMAIL_BASE}/messages/{mid}", {
+                "format": "full", "fields": "payload(mimeType,body/data,parts(mimeType,body/data,parts(mimeType,body/data)))",
+            })
             if fcode not in {200, 404}:
                 raise RuntimeError(f"Gmail message unavailable (HTTP {fcode}). Cursor retained.")
             if fcode == 200:
@@ -344,6 +352,20 @@ async def sync_calendar_connection(
                 headers={"Authorization": f"Bearer {token}"},
             )
             code = resp.status_code
+            if code == 403:
+                try:
+                    disabled = any(
+                        detail.get("reason") == "SERVICE_DISABLED"
+                        for detail in resp.json().get("error", {}).get("details", [])
+                        if isinstance(detail, dict)
+                    )
+                except (ValueError, AttributeError, TypeError):
+                    disabled = False
+                if disabled:
+                    raise RuntimeError(
+                        "Calendar API is disabled in this Google Cloud project. "
+                        "Keep Calendar paused or enable the API before syncing. Gmail is separate."
+                    )
             data = resp.json() if code == 200 else {}
     if code != 200:
         raise RuntimeError(f"Calendar read returned HTTP {code}")

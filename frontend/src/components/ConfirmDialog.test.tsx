@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ConfirmDialog } from './ConfirmDialog';
 
@@ -23,7 +23,7 @@ describe('ConfirmDialog', () => {
     expect(opener).toHaveFocus();
   });
 
-  it('validates required input and invokes onConfirm with trimmed text', () => {
+  it('validates required input and invokes onConfirm with trimmed text', async () => {
     const onConfirm = vi.fn();
     const onCancel = vi.fn();
     render(
@@ -52,7 +52,12 @@ describe('ConfirmDialog', () => {
       target: { value: '  Portal receipt #99  ' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Record Submission' }));
-    expect(onConfirm).toHaveBeenCalledWith('Portal receipt #99', '');
+    await waitFor(() => {
+      expect(onConfirm).toHaveBeenCalledWith('Portal receipt #99', '');
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Record Submission' })).not.toBeDisabled();
+    });
   });
 
   it('closes on Escape key press', () => {

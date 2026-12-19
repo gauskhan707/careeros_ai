@@ -298,6 +298,9 @@ export interface OAuthConnectionData {
   has_refresh_token: boolean;
   token_expires_at: string | null;
   last_synced_at: string | null;
+  last_verified_at?: string | null;
+  last_renewed_at?: string | null;
+  last_sync_counts?: { fetched: number; ingested: number; deduped: number } | null;
   error_message: string;
 }
 

@@ -445,7 +445,10 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
           {Object.entries(status.capabilities).map(([k, enabled]) => (
             <span key={k} className={`badge ${enabled ? 'badge-live' : 'badge-neutral'}`}>
-              {k}: {enabled ? 'Key present' : 'No key'}
+              {k === 'gmail' || k === 'calendar' || k === 'google_oauth'
+                ? (k === 'google_oauth' ? 'Google client' : k === 'gmail' ? 'Gmail' : 'Calendar')
+                  + (enabled ? ' · Configured' : ' · Off')
+                : k + (enabled ? ' · Key present' : ' · No key')}
             </span>
           ))}
         </div>
