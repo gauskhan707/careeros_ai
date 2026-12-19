@@ -1,5 +1,7 @@
 # Architecture decisions
 
+The dashboard and scheduler share the source allowlist and city planner in `orchestrator/workflows.py`. The selection is stored on the profile, and the current batch is checkpointed on its run. Adapters prioritize qualifying rows before their per-source limit. Local city matches never grant work authorization. A separate approval covers the optional public web index search. Google connections and their encrypted continuations belong to Applications. Discovery receives neither credentials nor private inbox data.
+
 ## System & Data Flow Diagrams
 
 ```mermaid

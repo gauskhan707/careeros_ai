@@ -253,13 +253,16 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
             (SCREENSHOT_DIR / "accessibility.json").write_text(
                 json.dumps(violations, indent=2), encoding="utf8"
             )
+            assert violations == {}, violations
+            assert console_errors == [], f"Unexpected browser console errors: {console_errors}"
+            browser.close()
             if os.getenv("CAREEROS_LIGHTHOUSE") == "1":
                 node_file = ROOT_DIR / "frontend/node_modules/lighthouse/cli/index.js"
                 subprocess.run(
                     [
                         "node",
                         str(node_file),
-                        base_url,
+                        base_url + "/",
                         "--quiet",
                         "--output=json",
                         "--output-path=" + str(SCREENSHOT_DIR / "lighthouse.json"),
@@ -269,9 +272,6 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
                     check=True,
                     timeout=120,
                 )
-            assert violations == {}, violations
-            assert console_errors == [], f"Unexpected browser console errors: {console_errors}"
-            browser.close()
     finally:
         proc.terminate()
         proc.wait(timeout=5)

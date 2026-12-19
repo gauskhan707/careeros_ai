@@ -1,5 +1,13 @@
 # CareerOS AI implementation ledger
 
+## Follow-up review • 19 December 2026
+
+The [follow-up report](docs/FOLLOW_UP_REVIEW.md) supersedes conflicting older completion claims. The current decision is supervised local use. Live provider benchmarking, live Google connections and unattended operation remain unverified. No personal database migration, live job search, email, application, scheduled task installation or remote push was performed during this review.
+
+Starting at `96ce516`, local checkpoints `d836c2a`, `a116de3` and `ff65b97` fix city persistence and preview scope, request accounting, encrypted file recovery, Google sync and mobile controls. The latest schema revision is `17c8d98564bf`. A temporary upgrade and launcher check succeeded in PowerShell 7.
+
+Offline pytest passed 93 tests with one live test deselected. Vitest passed 7 tests. Production build, Ruff, pip check, Chrome and 14 axe scans passed. A separate final Chrome test with Lighthouse passed after earlier launch and trace failures. Landing page performance measured 90 mobile and 100 desktop. Accessibility and best practices measured 100 on both. See the report for reproduction steps, limitations, next checks and the difference between historical and fresh evidence.
+
 ## Independent review • 15 December 2026
 
 Baseline commit e5ecab0. The previous completion ledger is available with `git show e5ecab0:STATUS.md`. Its all-pass assessment is superseded.

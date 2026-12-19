@@ -2,6 +2,8 @@
 
 ## Windows
 
+Before upgrading a populated installation, stop the app with Ctrl+C and keep a private copy of the entire data directory and encryption key. The launcher migrates to `17c8d98564bf` through the city and inbox revisions. If Windows PowerShell refuses the script, use the installed PowerShell 7 terminal. Keep the machine's script policy in place. For rollback, stop the app and restore the matching pre-upgrade code and private directory together. Avoid running older code against a newer schema.
+
 From the repository, run `.\scripts\start_windows.ps1`. Use `-CheckOnly` to run dependency checks, build, migrations and configuration validation without starting a listener (set isolated `CAREEROS_DATABASE_URL` when testing against a temporary database so your local DB is untouched). Use `-RefreshDependencies` to reinstall after dependency changes. The application binds to `127.0.0.1:8000`. Use one server process and one database. Optional reversible logon startup scheduling is available ONLY via explicit user consent using `.\scripts\manage_windows_task.ps1 -Action Install -Consent` (inspect with `-Action Status`, remove anytime with `-Action Uninstall`).
 
 ## Daily operation
@@ -10,6 +12,16 @@ From the repository, run `.\scripts\start_windows.ps1`. Use `-CheckOnly` to run 
 - Local automation runs **only while this Windows PC is awake and the server process is running**. Sleep recovery follows `missed_run_policy` (`run_once_on_startup` vs `skip_until_next_window`) cleanly without duplicating windows or alerts.
 
 ## Backups and recovery
+
+Both dashboard backup buttons download encrypted ZIP archives. Profile-only restore also accepts legacy JSON. JSON exports may contain readable personal data. Use the matching restore control for each ZIP. The application bundle includes saved briefings, feedback, linked files and application records. It omits operational logs, budgets, connector secrets and some provider history. Keep it under 50 MiB. Check the restored profile before confirming facts, enabling scheduling or reconnecting accounts.
+
+## Optional Google reads
+
+Use **Interviews & Comms** with a configured Google client and the configured callback address. The local default is `http://127.0.0.1:8000/api/integrations/google/callback`. The sign-in return path still enforces server authentication. A browser redirect cannot supply a custom bearer header on a token-protected installation. Keep authentication enabled on shared machines. Live login has not been certified.
+
+The first Gmail read is a bounded recent sample. Subsequent reads use history pages. If a page remains, choose Sync again. Reconnect when credentials expire. Header access uses the inbox label, as the [Google message list API](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/list) disallows search queries under metadata access. The [mailbox profile](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users/getProfile) supplies the account and baseline. [History pagination](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.history/list) advances the stored cursor after processing all pending changes.
+
+## Backup contents and key
 
 Security & Ops provides both lightweight encrypted profile snapshots (`POST /api/ops/backup`) and **Full Encrypted Backup & Restore (v2.0 ZIP)** (`POST /api/ops/backup/full`, `POST /api/ops/restore-full`) containing DB entities, uploaded résumés, and generated artifacts sealed with Fernet + SHA-256 manifest verification. Restoring a v2.0 bundle automatically forces `dry_run_default=True`, pauses scheduler & OAuth sync, and invalidates all prior pending/approved `Approval` records until manually reviewed. Keep `data/.local_fernet.key` (or `CAREEROS_SECRET_KEY`) backed up separately in private offline storage.
 
@@ -25,8 +37,8 @@ The Compose path is a deployment proposal. Docker, PostgreSQL and the hosted sch
 
 ## India shortlist search
 
-In Sources & Discovery, choose a role and one city (Mumbai, Pune, Hyderabad, Bengaluru, or Noida). Review Search prepares a cost preview. Approve & Search sends up to 16 queries to Brave Search: one per shortlist board and one for the wider public web. Only the role and city are sent, never your CV. Results are public leads, not verified vacancies. No portal is logged in and no job application is submitted.
+In Sources & Discovery, choose a role and one city. Review Search shows the provider, cost ceiling, retention and effective limit, up to 20 results per query. Approve & Search sends up to 16 queries, one per board plus the wider public web. Only public search terms and board identifiers are used. The output consists of unverified leads. Brave results are transient. Only Brave supports the page selector. With Tavily use page one. Saving Tavily leads keeps titles and links without the returned summaries. No job application is submitted.
 
-Configure BRAVE_SEARCH_API_KEY privately in the server environment or ignored .env, plus CAREEROS_BRAVE_MAX_COST_PER_REQUEST_USD (the upper unit cost for your Brave account) and CAREEROS_MAX_MONTHLY_USD_BUDGET (your chosen cap). A zero unit cost is only appropriate if your provider account enforces no billing. Keep the key out of Git and chat. Restart CareerOS after changing settings. The search is disabled without setup, requires approval for each run, and conservatively reserves the reviewed amount and all calls before sending requests. Failed or skipped requests do not refund the reserved amount automatically. No live search was used in automated tests.
+Configure BRAVE_SEARCH_API_KEY privately in the server environment or ignored .env, plus CAREEROS_BRAVE_MAX_COST_PER_REQUEST_USD (the upper unit cost for your Brave account) and CAREEROS_MAX_MONTHLY_USD_BUDGET (your chosen cap). A zero unit cost is only appropriate if your provider account enforces no billing. Keep the key out of Git and chat. Restart CareerOS after changing settings. Each search needs approval. Usage is reserved before the first request. Skipped requests are released when the batch settles. Uncertain charges stay reserved for review.
 
 For Tavily, set only `TAVILY_API_KEY` in the ignored local `.env` and keep pay-as-you-go disabled in Tavily. Restart CareerOS. Tavily takes priority when configured; CareerOS will not fall back to Brave on a Tavily error. One city uses up to 16 basic credits, with a conservative local monthly ceiling. The provider dashboard is authoritative for usage across other apps.
