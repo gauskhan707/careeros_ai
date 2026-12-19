@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { CheckCircle2, Download, ExternalLink, FileText, Lock, PlayCircle, XCircle } from 'lucide-react';
 import { api } from '../api';
 import type { ApplicationData } from '../types';
+import { safeHref } from '../utils/safeHref';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface Props {
   applications: ApplicationData[];
@@ -20,6 +22,14 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
   const [editingArtifactId, setEditingArtifactId] = useState<number | null>(null);
   const [artifactDraft, setArtifactDraft] = useState('');
   const [reuse, setReuse] = useState(false);
+  const [promptDialog, setPromptDialog] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    inputLabel: string;
+    inputPlaceholder: string;
+    onConfirm: (note: string) => Promise<void>;
+  } | null>(null);
   const show = (id: number) => {
     if (id !== selectedId) {
       setAnswerEdits({});
@@ -153,9 +163,21 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
             <aside className="card" aria-label="Application approval and artifacts">
               <div className="card-header">
                 <h3 className="card-title">{selected.job_title}</h3>
-                <a href={selected.official_apply_url} target="_blank" rel="noreferrer" className="btn">
-                  Apply URL <ExternalLink size={14} />
-                </a>
+                {(() => {
+                  const safeApplyUrl = safeHref(selected.official_apply_url);
+                  return safeApplyUrl ? (
+                    <a
+                      href={safeApplyUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn"
+                    >
+                      Apply URL <ExternalLink size={14} />
+                    </a>
+                  ) : (
+                    <span className="badge badge-danger">Unsafe link blocked</span>
+                  );
+                })()}
               </div>
 
               {selected.verification_status && selected.verification_status !== 'verified' && (
@@ -205,11 +227,20 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                       type="button"
                       className="btn btn-primary"
                       onClick={() => {
-                        const note = window.prompt('Enter confirmation receipt or portal evidence:');
-                        if (note?.trim())
-                          void runAction(async () => {
-                            await api.reconcileSubmission(selected.id, 'confirmed_submitted', note);
-                          }, 'Reconciled as submitted with confirmation note.');
+                        setPromptDialog({
+                          title: 'Confirm External Submission',
+                          description:
+                            'Enter confirmation receipt or portal evidence showing you submitted this application.',
+                          confirmLabel: 'Confirm Submitted',
+                          inputLabel: 'Confirmation receipt or portal evidence',
+                          inputPlaceholder:
+                            'e.g., Portal confirmation ID #ABC-123 or confirmation email summary',
+                          onConfirm: async (note) => {
+                            await runAction(async () => {
+                              await api.reconcileSubmission(selected.id, 'confirmed_submitted', note);
+                            }, 'Reconciled as submitted with confirmation note.');
+                          },
+                        });
                       }}
                     >
                       Confirm Submitted (With Receipt)
@@ -218,13 +249,19 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                       type="button"
                       className="btn"
                       onClick={() => {
-                        const note = window.prompt(
-                          'Confirm no submission was made and record the evidence:',
-                        );
-                        if (note?.trim())
-                          void runAction(async () => {
-                            await api.reconcileSubmission(selected.id, 'confirmed_not_submitted', note);
-                          }, 'Ready for review');
+                        setPromptDialog({
+                          title: 'Resolve Uncertain Submission',
+                          description:
+                            'Confirm no submission was made and record the verification evidence.',
+                          confirmLabel: 'Mark Not Submitted',
+                          inputLabel: 'Verification evidence',
+                          inputPlaceholder: 'e.g., Verified ATS portal still shows draft status',
+                          onConfirm: async (note) => {
+                            await runAction(async () => {
+                              await api.reconcileSubmission(selected.id, 'confirmed_not_submitted', note);
+                            }, 'Ready for review');
+                          },
+                        });
                       }}
                     >
                       Resolve uncertain submission
@@ -478,13 +515,19 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
                     className="btn"
                     disabled={busy || !['prepared', 'approved'].includes(selected.status)}
                     onClick={() => {
-                      const note = window.prompt(
-                        'Only record a submission you already made yourself. Enter a receipt or confirmation note.',
-                      );
-                      if (note?.trim())
-                        void runAction(async () => {
-                          await api.submitApplication(selected.id, 'manual_package', undefined, note);
-                        }, 'Recorded manual package submission.');
+                      setPromptDialog({
+                        title: 'Mark Submitted Manually',
+                        description:
+                          'Only record a submission you already made yourself outside CareerOS AI.',
+                        confirmLabel: 'Record Submission',
+                        inputLabel: 'Receipt or confirmation note',
+                        inputPlaceholder: 'e.g., Submitted via employer portal at 14:30 IST',
+                        onConfirm: async (note) => {
+                          await runAction(async () => {
+                            await api.submitApplication(selected.id, 'manual_package', undefined, note);
+                          }, 'Recorded manual package submission.');
+                        },
+                      });
                     }}
                   >
                     Mark Submitted Manually
@@ -621,6 +664,21 @@ export const ApplicationsView: React.FC<Props> = ({ applications, onRefresh }) =
           )}
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(promptDialog)}
+        title={promptDialog?.title ?? ''}
+        description={promptDialog?.description ?? ''}
+        confirmLabel={promptDialog?.confirmLabel ?? 'Confirm'}
+        inputLabel={promptDialog?.inputLabel}
+        inputPlaceholder={promptDialog?.inputPlaceholder}
+        requireInput
+        onCancel={() => setPromptDialog(null)}
+        onConfirm={async (note) => {
+          const action = promptDialog?.onConfirm;
+          setPromptDialog(null);
+          if (action) await action(note);
+        }}
+      />
     </div>
   );
 };

@@ -322,7 +322,7 @@ def edit_artifact(
             db, app_id=app_id, artifact_id=artifact_id, new_text=payload.content_text
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
 
 @router.post("/{app_id}/approval-request")

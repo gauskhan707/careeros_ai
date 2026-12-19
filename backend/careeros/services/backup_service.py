@@ -139,9 +139,18 @@ def create_backup_archive(db: Session) -> dict[str, Any]:
     }
 
 
+def _assert_safe_zip_entries(archive: zipfile.ZipFile) -> None:
+    for info in archive.infolist():
+        if ".." in Path(info.filename).parts or info.filename.startswith(("/", "\\")) or ":" in info.filename:
+            raise ValueError(f"Unsafe archive member path: {info.filename}")
+        if info.file_size > 102400 and (info.compress_size <= 0 or info.file_size / info.compress_size > 120):
+            raise ValueError(f"Blocked suspicious zip compression ratio in {info.filename}")
+
+
 def read_archive(payload: bytes) -> dict[str, Any]:
     """Read authenticated server snapshots without extracting any filesystem paths."""
     with zipfile.ZipFile(BytesIO(payload)) as archive:
+        _assert_safe_zip_entries(archive)
         if (
             archive.namelist() != ["snapshot.fernet"]
             or archive.getinfo("snapshot.fernet").file_size > 10 * 1024**2
@@ -546,6 +555,7 @@ def create_full_encrypted_backup(db: Session) -> dict[str, Any]:
 def read_full_encrypted_backup(raw_zip: bytes) -> dict[str, Any]:
     """Decrypt and integrity-verify a full v2.0 backup archive without touching disk/DB."""
     with zipfile.ZipFile(BytesIO(raw_zip)) as zf:
+        _assert_safe_zip_entries(zf)
         names = set(zf.namelist())
         if names != {"manifest.json", "full_bundle.fernet"}:
             raise ValueError("Invalid or incomplete full backup archive entries")

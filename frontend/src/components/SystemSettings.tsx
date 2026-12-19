@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { CalendarClock, Download, Play, ShieldCheck, Upload } from 'lucide-react';
 import { api } from '../api';
 import type { SystemStatus } from '../types';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface Props {
   profile: import('../types').ProfileData | null;
@@ -14,6 +15,13 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
   const [opsMsg, setOpsMsg] = useState('');
   const [opsErr, setOpsErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [restoreConfirm, setRestoreConfirm] = useState<{
+    mode: 'profile' | 'full';
+    file: File;
+    title: string;
+    description: string;
+    confirmLabel: string;
+  } | null>(null);
 
   const [scheduler, setScheduler] = useState<Record<string, unknown>>({});
   React.useEffect(() => {
@@ -81,30 +89,49 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
     }
   };
 
-  const handleRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (
-      !file ||
-      !window.confirm(
-        'Replace profile facts and answers with this snapshot? You will need to confirm the restored facts.',
-      )
-    )
-      return;
+  const executeRestore = async (req: { mode: 'profile' | 'full'; file: File }) => {
     setBusy(true);
     setOpsErr('');
     try {
-      const res = file.name.toLowerCase().endsWith('.zip')
-        ? await api.restoreEncrypted(file)
-        : await api.restoreBackup(JSON.parse(await file.text()));
-      await onRefresh();
-      setOpsMsg(
-        `Restored profile #${String(res.profile_id)} (${String(res.evidence_count)} evidence entries).`,
-      );
+      if (req.mode === 'profile') {
+        const res = req.file.name.toLowerCase().endsWith('.zip')
+          ? await api.restoreEncrypted(req.file)
+          : await api.restoreBackup(JSON.parse(await req.file.text()));
+        await onRefresh();
+        setOpsMsg(
+          `Restored profile #${String(res.profile_id)} (${String(res.evidence_count)} evidence entries).`,
+        );
+      } else {
+        const res = await api.restoreFullArchive(req.file);
+        await onRefresh();
+        setOpsMsg(
+          `Restored full encrypted bundle (apps: ${String(res.applications_restored)}, files: ${String(res.files_restored)} · dry-run forced ON).`,
+        );
+      }
     } catch (err) {
-      setOpsErr(err instanceof Error ? err.message : 'Invalid backup JSON file');
+      setOpsErr(
+        err instanceof Error
+          ? err.message
+          : req.mode === 'profile'
+            ? 'Invalid backup file'
+            : 'Invalid encrypted full backup archive',
+      );
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleRestoreFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setRestoreConfirm({
+      mode: 'profile',
+      file,
+      title: 'Restore Profile Snapshot',
+      description: `Replace profile facts and answers with "${file.name}"? You will need to confirm the restored facts.`,
+      confirmLabel: 'Restore Profile',
+    });
   };
 
   const handleFullBackupDownload = async () => {
@@ -121,28 +148,17 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
     }
   };
 
-  const handleFullRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFullRestoreFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (
-      !file ||
-      !window.confirm(
-        'Restore full encrypted bundle? Dry-run default will be enabled, approvals invalidated, and scheduler paused.',
-      )
-    )
-      return;
-    setBusy(true);
-    setOpsErr('');
-    try {
-      const res = await api.restoreFullArchive(file);
-      await onRefresh();
-      setOpsMsg(
-        `Restored full encrypted bundle (apps: ${String(res.applications_restored)}, files: ${String(res.files_restored)} · dry-run forced ON).`,
-      );
-    } catch (err) {
-      setOpsErr(err instanceof Error ? err.message : 'Invalid encrypted full backup archive');
-    } finally {
-      setBusy(false);
-    }
+    e.target.value = '';
+    if (!file) return;
+    setRestoreConfirm({
+      mode: 'full',
+      file,
+      title: 'Restore Full Encrypted Bundle',
+      description: `Restore full encrypted bundle "${file.name}"? Dry-run default will be enabled, approvals invalidated, and scheduler paused.`,
+      confirmLabel: 'Restore Full Bundle',
+    });
   };
 
   const handleRunDailyWindow = async () => {
@@ -542,6 +558,19 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
           </div>
         )}
       </section>
+      <ConfirmDialog
+        open={Boolean(restoreConfirm)}
+        title={restoreConfirm?.title ?? ''}
+        description={restoreConfirm?.description ?? ''}
+        confirmLabel={restoreConfirm?.confirmLabel ?? 'Restore'}
+        tone="danger"
+        onCancel={() => setRestoreConfirm(null)}
+        onConfirm={async () => {
+          const pending = restoreConfirm;
+          setRestoreConfirm(null);
+          if (pending) await executeRestore(pending);
+        }}
+      />
     </div>
   );
 };

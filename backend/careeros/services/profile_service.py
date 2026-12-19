@@ -17,6 +17,7 @@ from careeros.db.models import (
     DEFAULT_MATCH_WEIGHTS,
     DS_ML_MATCH_WEIGHTS,
     RELATED_ROLE_OPTIONS,
+    Application,
     Artifact,
     Approval,
     Employer,
@@ -946,6 +947,10 @@ def delete_profile_completely(db: Session, *, delete_demo_jobs: bool = False) ->
                 p.unlink(missing_ok=True)
                 removed_files += 1
 
+    db.expire(profile)
+    db.query(Application).filter(Application.profile_id == profile_id).delete(
+        synchronize_session=False
+    )
     db.delete(profile)
     if delete_demo_jobs:
         db.query(JobCanonical).filter(JobCanonical.is_demo.is_(True)).delete()

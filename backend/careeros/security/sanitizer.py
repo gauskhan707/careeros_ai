@@ -146,16 +146,46 @@ def validate_upload_file(filename: str, content: bytes) -> str:
     if ext == ".docx":
         try:
             with ZipFile(BytesIO(content)) as z:
+                infos = z.infolist()
                 if (
                     "word/document.xml" not in z.namelist()
-                    or len(z.infolist()) > 1000
-                    or sum(f.file_size for f in z.infolist()) > 40 * 1024 * 1024
-                    or any(
-                        f.flag_bits & 1 or f.filename.lower().endswith("vbaproject.bin")
-                        for f in z.infolist()
-                    )
+                    or len(infos) > 1000
+                    or sum(f.file_size for f in infos) > 40 * 1024 * 1024
                 ):
-                    raise UnsafeUploadError("Invalid, encrypted or oversized Word document")
+                    raise UnsafeUploadError("Invalid or oversized Word document")
+                for f in infos:
+                    if (
+                        f.flag_bits & 1
+                        or f.filename.lower().endswith("vbaproject.bin")
+                        or ".." in Path(f.filename).parts
+                        or f.filename.startswith(("/", "\\"))
+                        or ":" in f.filename
+                        or (f.file_size > 102400 and (f.compress_size <= 0 or f.file_size / f.compress_size > 120))
+                    ):
+                        raise UnsafeUploadError("Unsafe, encrypted, or compressed-bomb Word archive entry")
+                    low_name = f.filename.lower()
+                    if low_name.endswith((".xml", ".rels")):
+                        xml_bytes = z.read(f.filename)
+                        xml_low = xml_bytes[:4096].lower()
+                        if b"<!doctype" in xml_low or b"<!entity" in xml_low:
+                            raise UnsafeUploadError("Blocked external XML entity/DOCTYPE declaration in DOCX")
+                        if low_name.endswith(".rels"):
+                            from careeros.security.url_guard import UnsafeURLError, validate_link
+
+                            for match in re.finditer(
+                                rb'TargetMode=["\']External["\'][^>]*Target=["\']([^"\']+)["\']|Target=["\']([^"\']+)["\'][^>]*TargetMode=["\']External["\']',
+                                xml_bytes,
+                                re.IGNORECASE,
+                            ):
+                                ext_target = (match.group(1) or match.group(2) or b"").decode(
+                                    "utf-8", errors="ignore"
+                                )
+                                try:
+                                    validate_link(ext_target)
+                                except UnsafeURLError as exc:
+                                    raise UnsafeUploadError(
+                                        f"Blocked unsafe external relationship in DOCX: {ext_target[:80]}"
+                                    ) from exc
         except BadZipFile as exc:
             raise UnsafeUploadError("Invalid Word archive") from exc
     if ext in {".txt", ".md"}:

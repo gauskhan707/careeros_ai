@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { BookmarkPlus, ExternalLink, MapPin, ShieldAlert, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { api } from '../api';
 import type { JobItem } from '../types';
+import { safeHref } from '../utils/safeHref';
 
 interface Props {
   jobs: JobItem[];
@@ -514,16 +515,21 @@ export const OpportunityFeed: React.FC<Props> = ({
                 {selectedJob.employer_name} · {selectedJob.location_raw}
               </p>
 
-              {selectedJob.official_apply_url && !selectedJob.is_demo && (
-                <a
-                  className="btn btn-primary"
-                  target="_blank"
-                  rel="noreferrer"
-                  href={selectedJob.official_apply_url}
-                >
-                  Open application page <ExternalLink size={14} />
-                </a>
-              )}
+              {selectedJob.official_apply_url && !selectedJob.is_demo && (() => {
+                const safeApply = safeHref(selectedJob.official_apply_url);
+                return safeApply ? (
+                  <a
+                    className="btn btn-primary"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    href={safeApply}
+                  >
+                    Open application page <ExternalLink size={14} />
+                  </a>
+                ) : (
+                  <span className="badge badge-danger">Unsafe link blocked</span>
+                );
+              })()}
               <details style={{ margin: '12px 0' }}>
                 <summary>Read posting</summary>
                 <pre tabIndex={0}>
@@ -715,14 +721,21 @@ export const OpportunityFeed: React.FC<Props> = ({
               <div style={{ marginTop: '10px', fontSize: '0.84rem' }}>
                 <strong>Sources ({selectedJob.sources.length}):</strong>
                 <ul style={{ paddingLeft: '18px', margin: '4px 0' }}>
-                  {selectedJob.sources.map((s, i) => (
-                    <li key={i}>
-                      {s.source_name} —{' '}
-                      <a href={s.source_url} target="_blank" rel="noreferrer">
-                        Original Link <ExternalLink size={12} />
-                      </a>
-                    </li>
-                  ))}
+                  {selectedJob.sources.map((s, i) => {
+                    const safeSrc = safeHref(s.source_url);
+                    return (
+                      <li key={i}>
+                        {s.source_name} —{' '}
+                        {safeSrc ? (
+                          <a href={safeSrc} target="_blank" rel="noopener noreferrer">
+                            Original Link <ExternalLink size={12} />
+                          </a>
+                        ) : (
+                          <span>[Unsafe link blocked]</span>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             </aside>

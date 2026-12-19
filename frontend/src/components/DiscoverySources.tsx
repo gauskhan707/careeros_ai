@@ -1,6 +1,8 @@
 import React, { useState } from "react";
 import { Globe, Play, PlusCircle, AlertTriangle } from "lucide-react";
 import { api } from "../api";
+import { safeHref } from "../utils/safeHref";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { IndiaJobShortlist } from "./IndiaJobShortlist";
 
 interface Props {
@@ -28,6 +30,12 @@ export const DiscoverySources: React.FC<Props> = ({
   const [inspectJd, setInspectJd] = useState("");
   const [inspectMsg, setInspectMsg] = useState("");
   const [error, setError] = useState("");
+  const [sourceApprovalConfirm, setSourceApprovalConfirm] = useState<{
+    sourceId: number;
+    approvalId: number;
+    name: string;
+    accessMethod: string;
+  } | null>(null);
 
   React.useEffect(() => {
     void api
@@ -347,11 +355,21 @@ export const DiscoverySources: React.FC<Props> = ({
                     <span className="badge badge-neutral">{String(item.access_method)}</span>
                     <div style={{ color: "var(--text-muted)" }}>{String(item.status_reason || "")}</div>
                   </div>
-                  {Boolean(item.manual_search_url) && (
-                    <a href={String(item.manual_search_url)} target="_blank" rel="noopener noreferrer">
-                      Open manual / docs link
-                    </a>
-                  )}
+                  {(() => {
+                    const safeManualUrl = safeHref(
+                      typeof item.manual_search_url === "string"
+                        ? item.manual_search_url
+                        : "",
+                    );
+                    if (!item.manual_search_url) return null;
+                    return safeManualUrl ? (
+                      <a href={safeManualUrl} target="_blank" rel="noopener noreferrer">
+                        Open manual / docs link
+                      </a>
+                    ) : (
+                      <span className="badge badge-danger">Unsafe link blocked</span>
+                    );
+                  })()}
                 </div>
               ))}
             </div>
@@ -578,19 +596,13 @@ export const DiscoverySources: React.FC<Props> = ({
                               "approve_quarantined",
                             );
                             const apId = Number(req.approval_id);
-                            if (
-                              apId &&
-                              window.confirm(
-                                `Approve ${String(s.name)} in the registry? ${s.access_method === "board" ? "Include this board in future direct searches." : "Review only. No connector installed."}`,
-                              )
-                            ) {
-                              await api.decideSourceApproval(apId, true);
-                              await api.updateSourceStatus(
-                                Number(s.id),
-                                "approve_quarantined",
-                                apId,
-                              );
-                              await onDiscoveryCompleted();
+                            if (apId) {
+                              setSourceApprovalConfirm({
+                                sourceId: Number(s.id),
+                                approvalId: apId,
+                                name: String(s.name),
+                                accessMethod: String(s.access_method || ""),
+                              });
                             }
                           } catch (err) {
                             setError(String(err));
@@ -607,6 +619,33 @@ export const DiscoverySources: React.FC<Props> = ({
           </table>
         </div>
       </section>
+      <ConfirmDialog
+        open={Boolean(sourceApprovalConfirm)}
+        title={`Approve ${sourceApprovalConfirm?.name ?? "Source"}`}
+        description={
+          sourceApprovalConfirm?.accessMethod === "board"
+            ? `Approve ${sourceApprovalConfirm.name} in the discovery registry and include this board in future direct searches?`
+            : `Approve ${sourceApprovalConfirm?.name ?? ""} in the discovery registry? Review only — no connector will be installed.`
+        }
+        confirmLabel="Approve Source"
+        onCancel={() => setSourceApprovalConfirm(null)}
+        onConfirm={async () => {
+          const target = sourceApprovalConfirm;
+          setSourceApprovalConfirm(null);
+          if (!target) return;
+          try {
+            await api.decideSourceApproval(target.approvalId, true);
+            await api.updateSourceStatus(
+              target.sourceId,
+              "approve_quarantined",
+              target.approvalId,
+            );
+            await onDiscoveryCompleted();
+          } catch (err) {
+            setError(String(err));
+          }
+        }}
+      />
     </div>
   );
 };

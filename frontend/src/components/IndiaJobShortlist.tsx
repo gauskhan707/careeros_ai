@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api } from "../api";
+import { safeHref } from "../utils/safeHref";
 
 const cities = ["Mumbai", "Pune", "Hyderabad", "Bengaluru", "Noida"];
 const statuses: Record<string, string> = {
@@ -243,19 +244,26 @@ export function IndiaJobShortlist({ onCompleted }: ShortlistProps = {}) {
               </summary>
               {board.leads.length > 0 && (
                 <ul>
-                  {board.leads.map((lead) => (
-                    <li key={lead.url}>
-                      <a
-                        href={lead.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        {lead.title}
-                      </a>
-                      {lead.is_generic_page && " [Generic Hub · Not Imported]"}
-                      {lead.summary && <div>{lead.summary}</div>}
-                    </li>
-                  ))}
+                  {board.leads.map((lead) => {
+                    const safeLeadUrl = safeHref(lead.url);
+                    return (
+                      <li key={lead.url}>
+                        {safeLeadUrl ? (
+                          <a
+                            href={safeLeadUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            {lead.title}
+                          </a>
+                        ) : (
+                          <span>{lead.title} [Unsafe link blocked]</span>
+                        )}
+                        {lead.is_generic_page && " [Generic Hub · Not Imported]"}
+                        {lead.summary && <div>{lead.summary}</div>}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </details>

@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { CheckCircle2, Download, FileUp, Plus, Sparkles, Trash2 } from 'lucide-react';
 import type { ProfileData, ResumeVersion, SkillEvidenceItem } from '../types';
 import { api } from '../api';
+import { safeHref } from '../utils/safeHref';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface Props {
   profile: ProfileData;
@@ -69,6 +71,8 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string>('');
   const [error, setError] = useState<string>('');
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [selectedMarketCities, setSelectedMarketCities] = useState<string[]>([]);
 
   const syncFromProfile = (p: ProfileData) => {
     setForm({
@@ -332,8 +336,12 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
     URL.revokeObjectURL(url);
   };
 
-  const handleDelete = async () => {
-    if (!window.confirm('Delete your saved profile, uploaded resumes, and personal records?')) return;
+  const handleDelete = () => {
+    setDeleteDialogOpen(true);
+  };
+
+  const executeDelete = async () => {
+    setDeleteDialogOpen(false);
     setBusy(true);
     try {
       await api.deleteProfile(false);
@@ -687,12 +695,89 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
             )}
           </div>
           {geoPresets && (
-            <div className="grid-3" style={{ marginTop: 8 }}>
-              {Object.entries(geoPresets.international_markets).map(([code, mkt]) => (
-                <div key={code} style={{ fontSize: '0.82rem', padding: '6px 8px', border: '1px solid var(--border)', borderRadius: '6px' }}>
-                  <strong>{mkt.label}</strong>: {mkt.cities.join(', ')}
+            <div style={{ marginTop: 10 }}>
+              <div style={{ marginBottom: 8 }}>
+                <span style={{ fontSize: '0.82rem', fontWeight: 600, display: 'block', marginBottom: 4 }}>
+                  India Hubs (click to set home city):
+                </span>
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                  {geoPresets.india_remote_hubs.map((hub) => {
+                    const active = form.city.trim().toLowerCase() === hub.toLowerCase();
+                    return (
+                      <button
+                        key={hub}
+                        type="button"
+                        aria-pressed={active}
+                        className={`chip-btn ${active ? 'selected' : ''}`}
+                        onClick={() => {
+                          setForm((prev) => ({ ...prev, city: hub }));
+                          setTiers((prev) =>
+                            prev.map((item) =>
+                              item.tier === 3
+                                ? { ...item, enabled: true }
+                                : item,
+                            ),
+                          );
+                          setMessage(`Home hub set to ${hub}. Save profile to persist.`);
+                        }}
+                      >
+                        {hub}
+                      </button>
+                    );
+                  })}
                 </div>
-              ))}
+              </div>
+              <div className="grid-3">
+                {Object.entries(geoPresets.international_markets).map(([code, mkt]) => (
+                  <div
+                    key={code}
+                    style={{
+                      fontSize: '0.82rem',
+                      padding: '8px',
+                      border: '1px solid var(--border)',
+                      borderRadius: '8px',
+                    }}
+                  >
+                    <strong style={{ display: 'block', marginBottom: '6px' }}>{mkt.label}</strong>
+                    <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
+                      {mkt.cities.map((cityName) => {
+                        const selected = selectedMarketCities.includes(cityName);
+                        return (
+                          <button
+                            key={cityName}
+                            type="button"
+                            aria-pressed={selected}
+                            className={`chip-btn ${selected ? 'selected' : ''}`}
+                            onClick={() => {
+                              setSelectedMarketCities((prev) =>
+                                prev.includes(cityName)
+                                  ? prev.filter((c) => c !== cityName)
+                                  : [...prev, cityName],
+                              );
+                              setTiers((prev) =>
+                                prev.map((item) => {
+                                  const labelLow = item.label.toLowerCase();
+                                  const mktHead = mkt.label.toLowerCase().split(' ')[0];
+                                  return labelLow.includes(mktHead) ||
+                                    labelLow.includes(code.toLowerCase().replaceAll('_', ' '))
+                                    ? { ...item, enabled: true }
+                                    : item;
+                                }),
+                              );
+                            }}
+                          >
+                            {cityName}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: 6 }}>
+                Clicking an India hub sets your home city; international city chips highlight target regions
+                without altering work-authorization declarations.
+              </p>
             </div>
           )}
           <p>Weights are normalized to a total of 100%. They affect fit after eligibility checks.</p>
@@ -782,12 +867,18 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
             >
               Read public repositories from GitHub
             </button>
-            {repos.map((r) => (
-              <div className="actions" key={r.evidence_url}>
-                <a href={r.evidence_url} rel="noreferrer" target="_blank">
-                  {r.title}
-                </a>{' '}
-                {r.language} · {r.description}
+            {repos.map((r) => {
+              const safeRepoUrl = safeHref(r.evidence_url);
+              return (
+                <div className="actions" key={r.evidence_url}>
+                  {safeRepoUrl ? (
+                    <a href={safeRepoUrl} rel="noopener noreferrer" target="_blank">
+                      {r.title}
+                    </a>
+                  ) : (
+                    <span>{r.title}</span>
+                  )}{' '}
+                  {r.language} · {r.description}
                 <button
                   className="btn"
                   disabled={evidence.some((e) => e.evidence_url === r.evidence_url)}
@@ -812,7 +903,8 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
                   Add as project for review
                 </button>
               </div>
-            ))}
+              );
+            })}
           </>
         )}
       </section>
@@ -973,6 +1065,15 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
           </button>
         </div>
       </section>
+      <ConfirmDialog
+        open={deleteDialogOpen}
+        title="Delete Saved Profile"
+        description="Delete your saved profile, uploaded resumes, and personal records from this local workspace? This cannot be undone."
+        confirmLabel="Confirm Delete"
+        tone="danger"
+        onCancel={() => setDeleteDialogOpen(false)}
+        onConfirm={executeDelete}
+      />
     </div>
   );
 };
