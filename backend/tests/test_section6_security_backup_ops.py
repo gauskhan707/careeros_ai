@@ -22,6 +22,8 @@ from careeros.db.models import (
     Application,
     Approval,
     Artifact,
+    DailyBriefing,
+    Feedback,
     JobCanonical,
     RunLease,
     TaskRun,
@@ -143,6 +145,14 @@ def test_o02_full_encrypted_backup_restore_and_negative_validation(
     with factory() as db:
         job = db.query(JobCanonical).filter_by(is_demo=True).first()
         assert job is not None
+        job.experience_min_years = 1.5
+        job.experience_strict = True
+        job.injection_flags_json = ["review"]
+        db.add(Feedback(profile_id=1, job_canonical_id=job.id, signal="save", expected_eligibility="stretch"))
+        db.add(DailyBriefing(
+            profile_id=1, briefing_date="2026-12-01", notified_job_ids_json=[job.id],
+            highlights_json={"top_matches": [{"job_id": job.id}]},
+        ))
         app = Application(
             profile_id=1,
             job_canonical_id=job.id,
@@ -210,6 +220,48 @@ def test_o02_full_encrypted_backup_restore_and_negative_validation(
         assert db.query(Approval).filter(Approval.status.in_(["pending", "approved"])).count() == 0
         art = db.query(Artifact).first()
         assert art is not None and Path(art.file_path).is_file()
+        restored_app = db.query(Application).one()
+        assert restored_app.cover_letter_artifact_id and restored_app.tailored_resume_artifact_id
+        target_id = restored_app.job_canonical_id
+        restored_job = db.get(JobCanonical, target_id)
+        assert restored_job.experience_min_years == 1.5 and restored_job.experience_strict
+        assert restored_job.injection_flags_json == ["review"]
+        assert db.query(Feedback).filter_by(job_canonical_id=target_id, expected_eligibility="stretch").one()
+        restored = db.query(DailyBriefing).filter_by(briefing_date="2026-12-01").one()
+        assert restored.highlights_json["top_matches"][0]["job_id"] == target_id
+        assert restored.notified_job_ids_json == [target_id]
+
+
+def test_private_file_restore_collision_and_late_rollback(client, monkeypatch):
+    from careeros.services import backup_service
+    from careeros.db.models import ResumeVersion
+
+    data = b"Test Candidate\nData Science\nSkills: Python, SQL"
+    upload = client.post("/api/profile/resume/upload", files={"file": ("test.txt", data, "text/plain")})
+    assert upload.status_code == 200
+    with get_session_factory()() as db:
+        path = Path(db.query(ResumeVersion).one().stored_path)
+        other = path.parent / "unrelated.txt"
+        other.write_bytes(b"unrelated")
+        raw = Path(backup_service.create_full_encrypted_backup(db)["path"]).read_bytes()
+        bundle = backup_service.read_full_encrypted_backup(raw)
+        assert len(bundle["files"]["uploads"]) == 1
+        path.write_bytes(b"new, different local file")
+        assert client.post("/api/ops/backup/full").status_code == 409
+        original_files = set(path.parent.iterdir())
+        # Simulate a late, invalid reference after writing a restored file.
+        bundle["feedback"] = [{"old_job_id": 999999, "signal": "save", "reason": "", "notes": ""}]
+        with monkeypatch.context() as m:
+            m.setattr(backup_service, "read_full_encrypted_backup", lambda _: bundle)
+            with pytest.raises(KeyError):
+                backup_service.restore_full_encrypted_backup(db, raw)
+        assert set(path.parent.iterdir()) == original_files
+        assert path.read_bytes() == b"new, different local file"
+        assert db.query(ResumeVersion).count() == 1
+        backup_service.restore_full_encrypted_backup(db, raw)
+        assert path.read_bytes() == b"new, different local file"
+        assert Path(db.query(ResumeVersion).one().stored_path).read_bytes() == data
+        assert other.read_bytes() == b"unrelated"
 
 
 @pytest.mark.asyncio

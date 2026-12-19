@@ -74,13 +74,7 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
     setOpsErr('');
     try {
       const res = await api.createBackup();
-      const blob = new Blob([JSON.stringify(res.snapshot, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `careeros-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      await api.downloadFullBackup(String(res.filename));
       setOpsMsg(`Created backup archive (${String(res.filename)} · ${String(res.bytes)} bytes).`);
     } catch (err) {
       setOpsErr(err instanceof Error ? err.message : 'Backup failed');
@@ -309,7 +303,7 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
             disabled={busy}
             onClick={() => void handleBackupDownload()}
           >
-            <Download size={14} /> Export profile backup
+            <Download size={14} /> Encrypted profile backup (.zip)
           </button>
           <button
             type="button"
@@ -317,7 +311,7 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
             disabled={busy}
             onClick={() => void handleFullBackupDownload()}
           >
-            <Download size={14} /> Full Encrypted Backup (.zip)
+            <Download size={14} /> Encrypted profile, applications &amp; files (.zip)
           </button>
           <label className="btn" style={{ cursor: 'pointer' }}>
             <Upload size={14} /> Restore JSON or encrypted ZIP

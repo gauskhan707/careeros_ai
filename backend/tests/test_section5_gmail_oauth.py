@@ -179,7 +179,10 @@ async def test_g02_g04_incremental_gmail_cursor_reset_relink_and_calendar_ist(
         assert token == "tok-gmail"
         if url.endswith("/history"):
             return 404, {"error": {"message": "Start history id too old"}}
+        if url.endswith("/profile"):
+            return 200, {"emailAddress": "test@example.invalid", "historyId": "9007"}
         if url.endswith("/messages"):
+            assert "subject:interview" in params["q"]
             return 200, {"messages": [{"id": "msg_001"}, {"id": "msg_002"}]}
         if url.endswith("/msg_001"):
             if params.get("format") == "metadata":
@@ -212,14 +215,15 @@ async def test_g02_g04_incremental_gmail_cursor_reset_relink_and_calendar_ist(
     with factory() as db:
         res1 = await sync_gmail_connection(db, conn_id=conn_id, _http_fetcher=fake_gmail_fetch)
         assert res1["cursor_reset"] is True
-        assert res1["history_id"] == "9005"
+        assert res1["history_id"] == "9007"
         assert res1["ingested"] >= 1
 
         # Running again with new cursor deduplicates msg_001 cleanly
         res2 = await sync_gmail_connection(db, conn_id=conn_id, _http_fetcher=fake_gmail_fetch)
-        assert res2["ingested"] >= 0
+        assert res2["ingested"] == 0 and res2["deduped"] == 1
 
-        linked = db.query(Communication).filter_by(external_message_id="msg_001").one()
+        linked = db.query(Communication).filter(Communication.external_message_id.endswith(":msg_001")).one()
+        assert db.query(Communication).filter(Communication.external_message_id.endswith(":msg_002")).count() == 0
         assert linked.application_id == app_id
         assert linked.classification == "interview_invite"
         comm_id = linked.id

@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import re
+from email.utils import parseaddr
 from typing import Any
 from urllib.parse import urlparse
 
 from sqlalchemy.orm import Session
 
-from careeros.agents.discovery.normalizer import normalize_employer_slug
 from careeros.db.models import Application, Communication, JobCanonical, utcnow
 
 EMAIL_CATEGORIES: tuple[str, ...] = (
@@ -202,8 +202,10 @@ def classify_email(*, subject: str, body_text: str, sender: str = "") -> dict[st
 
 
 def _extract_sender_domain(sender: str) -> str:
-    m = re.search(r"@([A-Za-z0-9.-]+\.[A-Za-z]{2,})", sender or "")
-    return m.group(1).lower() if m else ""
+    # Ignore display-name text, including fake addresses before angle brackets.
+    _, address = parseaddr(sender or "")
+    domain = address.rpartition("@")[2].lower()
+    return domain if re.fullmatch(r"[a-z0-9.-]+\.[a-z]{2,}", domain) else ""
 
 
 def _employer_tokens(employer_name: str) -> list[str]:
@@ -228,6 +230,7 @@ def link_email_to_application(
     external_thread_id: str = "",
 ) -> tuple[int | None, str, float]:
     """Match email cleanly to one Application using thread, requisition, domain, or employer+title."""
+    prior_id = None
     if external_thread_id:
         prev = (
             db.query(Communication)
@@ -240,16 +243,15 @@ def link_email_to_application(
             .first()
         )
         if prev and prev.application_id:
-            return prev.application_id, "thread_id", 1.0
+            prior_id = prev.application_id
 
     apps = db.query(Application).filter(Application.profile_id == profile_id).all()
     if not apps:
         return None, "", 0.0
 
     subj_low = (subject or "").lower()
-    cp_low = (counterparty or "").lower()
     body_low = (body_text or "").lower()
-    haystack = f"{subj_low}\n{cp_low}\n{body_low[:1500]}"
+    haystack = f"{subj_low}\n{body_low[:1500]}"
     sender_domain = _extract_sender_domain(counterparty)
 
     scored: list[tuple[float, str, int]] = []
@@ -257,46 +259,39 @@ def link_email_to_application(
         job = db.get(JobCanonical, app.job_canonical_id)
         if job is None:
             continue
-        score = 0.0
-        method = ""
         req = (job.requisition_id or "").strip().lower()
-        if len(req) >= 4 and re.search(r"(?<!\w)" + re.escape(req) + r"(?!\w)", haystack):
-            score = max(score, 0.98)
-            method = "requisition_id"
-
-        emp_name_low = (job.employer_name or "").strip().lower()
-        emp_slug = normalize_employer_slug(job.employer_name)
+        has_req = len(req) >= 4 and bool(re.search(r"(?<!\w)" + re.escape(req) + r"(?!\w)", haystack))
+        name = job.employer_name.strip().lower()
+        named = bool(name and re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", haystack))
         apply_host = (urlparse(job.official_apply_url or job.canonical_url or "").hostname or "").lower()
-
-        if sender_domain and sender_domain not in _ATS_RELAY_DOMAINS:
-            sender_base = sender_domain.split(".")[0]
-            if apply_host and (sender_domain in apply_host or sender_base in apply_host):
-                score = max(score, 0.95)
-                method = method or "sender_domain"
-            elif emp_slug and len(sender_base) >= 3 and sender_base in emp_slug.replace("-", ""):
-                score = max(score, 0.92)
-                method = method or "sender_employer_domain"
-
-        if emp_name_low and re.search(r"(?<!\w)" + re.escape(emp_name_low) + r"(?!\w)", haystack):
-            score = max(score, 0.90)
-            method = method or "employer_exact"
-        else:
-            toks = _employer_tokens(job.employer_name)
-            if toks and all(re.search(r"\b" + re.escape(t) + r"\b", haystack) for t in toks):
-                title_toks = [t for t in re.split(r"[^a-z0-9]+", job.canonical_title.lower()) if len(t) >= 3]
-                title_overlap = sum(1 for t in title_toks if t in haystack)
-                score = max(score, 0.88 if title_overlap else 0.82)
-                method = method or "employer_tokens"
-
-        if score >= 0.80:
-            scored.append((score, method, app.id))
+        shared = any(
+            sender_domain == domain or sender_domain.endswith("." + domain)
+            for domain in _ATS_RELAY_DOMAINS
+        )
+        # Compare complete DNS labels only. A shared recruiting service is not employer evidence.
+        direct = bool(sender_domain and not shared and (
+            apply_host == sender_domain or apply_host.endswith("." + sender_domain)
+        ))
+        sender_label = sender_domain.partition(".")[0].replace("-", "")
+        brand = "".join(_employer_tokens(name))
+        plausible_brand = not shared and len(brand) >= 4 and brand == sender_label
+        if has_req and direct:
+            scored.append((1.0, "requisition_and_domain", app.id))
+        elif has_req and named and (shared or plausible_brand):
+            scored.append((0.94, "requisition_and_employer", app.id))
+        elif prior_id == app.id and direct:
+            scored.append((0.91, "thread_and_domain", app.id))
+        elif named and (direct or plausible_brand):
+            scored.append((0.82, "employer_and_sender", app.id))
 
     if not scored:
-        return None, "", 0.0
+        return None, "needs_review", 0.0
     scored.sort(key=lambda x: x[0], reverse=True)
     if len(scored) > 1 and abs(scored[0][0] - scored[1][0]) < 0.05:
         # Ambiguous tie across multiple applications of the same employer unless req/thread disambiguated
         return None, "ambiguous_tie", scored[0][0]
+    if prior_id and prior_id != scored[0][2]:
+        return None, "conflicting_thread", 0.0
     return scored[0][2], scored[0][1], scored[0][0]
 
 
@@ -309,18 +304,23 @@ def apply_classification_to_application(db: Session, *, comm: Communication) -> 
         return None
 
     cat = comm.classification
-    if app.status in {"withdrawn", "offer"}:
+    if (
+        app.profile_id != comm.profile_id
+        or app.status not in {"submitted", "awaiting", "awaiting_response", "interview"}
+        or comm.linkage_method != "requisition_and_domain"
+        or not comm.external_message_id.startswith("gmail:")
+    ):
         return None
 
     target_status: str | None = None
-    if cat == "interview_invite" and app.status in {"submitted", "awaiting", "awaiting_response", "prepared", "approved"}:
+    if cat == "interview_invite" and app.status in {"submitted", "awaiting", "awaiting_response"}:
         target_status = "interview"
     elif cat in {"recruiter_outreach", "assessment_coding_test", "follow_up_needed"} and app.status in {
         "submitted",
         "awaiting",
     }:
         target_status = "awaiting_response"
-    elif cat in {"rejection", "role_closed_hold"} and app.status not in {"rejected", "offer", "withdrawn"}:
+    elif cat == "rejection":
         if comm.classification_confidence >= 0.80:
             target_status = "rejected"
     elif cat == "offer" and comm.classification_confidence >= 0.85 and app.status in {

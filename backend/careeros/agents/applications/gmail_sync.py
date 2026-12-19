@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable
@@ -15,9 +17,10 @@ from careeros.agents.applications.comms_interviews import (
     record_inbound_communication,
     translate_to_ist,
 )
-from careeros.agents.applications.email_classifier import EMAIL_CATEGORIES
-from careeros.db.models import Communication, Interview, OAuthConnection, utcnow
-from careeros.security.crypto import decrypt_secret
+from careeros.agents.applications.email_classifier import EMAIL_CATEGORIES, classify_email
+from careeros.db.models import Application, Communication, Interview, OAuthConnection, utcnow
+from careeros.security.crypto import decrypt_secret, encrypt_secret
+from careeros.services.profile_service import get_or_create_active_profile
 from careeros.security.sanitizer import sanitize_untrusted_text
 from careeros.services.audit_service import log_audit_event
 
@@ -47,6 +50,17 @@ def _decode_b64_body(payload: dict[str, Any]) -> str:
     return ""
 
 
+def _check_access(db: Session, conn: OAuthConnection, *, live: bool) -> None:
+    profile = get_or_create_active_profile(db)
+    if profile.id != conn.profile_id or (live and profile.source_mode == "sample_fixture"):
+        raise ValueError("Connect Google only from your own active profile")
+    if conn.status != "connected" or conn.sync_paused:
+        raise ValueError("Google connection is paused or disconnected")
+    expiry = conn.token_expires_at
+    if expiry and expiry.replace(tzinfo=timezone.utc) <= utcnow():
+        raise ValueError("Google authorization expired. Reconnect before syncing.")
+
+
 async def sync_gmail_connection(
     db: Session,
     *,
@@ -62,11 +76,15 @@ async def sync_gmail_connection(
     if conn.status != "connected" or conn.sync_paused:
         raise ValueError("Gmail sync is paused, revoked, or not connected")
 
+    _check_access(db, conn, live=_http_fetcher is None)
+    max_messages = max(1, min(max_messages, 50))
     token = decrypt_secret(conn.access_token_enc)
     if not token:
         raise ValueError("No access token available; reconnect Google OAuth")
 
     async def _fetch(url: str, params: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        db.refresh(conn)
+        _check_access(db, conn, live=_http_fetcher is None)
         if _http_fetcher is not None:
             return await _http_fetcher(url, params, token)
         async with httpx.AsyncClient(trust_env=False, timeout=15.0) as client:
@@ -75,63 +93,78 @@ async def sync_gmail_connection(
             )
             try:
                 body = resp.json()
-            except ValueError:
-                body = {}
+            except ValueError as exc:
+                raise RuntimeError("Invalid Gmail response. Sync progress retained.") from exc
             return resp.status_code, body
 
+    # Request one bounded page per user action. Never commit the mailbox high-water
+    # mark while a page or a group of added messages is still outstanding.
+    resume = json.loads(decrypt_secret(conn.sync_resume_enc)) if conn.sync_resume_enc else {}
     cursor_reset = False
-    message_ids: list[str] = []
-    new_history_id = conn.history_id
-
-    if conn.history_id:
-        code, hdata = await _fetch(
-            f"{_GMAIL_BASE}/history",
-            {"startHistoryId": conn.history_id, "historyTypes": "messageAdded", "maxResults": max_messages},
-        )
+    cursor = conn.history_id
+    next_page = resume.get("page", "")
+    message_ids = list(resume.get("pending", []))
+    new_history_id = resume.get("high_water", "")
+    read_full_supported = conn.scope_mode == "gmail_readonly"
+    if not message_ids and cursor:
+        params = {"startHistoryId": cursor, "historyTypes": "messageAdded", "maxResults": max_messages}
+        if next_page:
+            params["pageToken"] = next_page
+        code, hdata = await _fetch(f"{_GMAIL_BASE}/history", params)
         if code in {404, 410}:
             cursor_reset = True
-            conn.history_id = ""
-            new_history_id = ""
-        elif code == 200:
-            new_history_id = str(hdata.get("historyId") or new_history_id)
-            for h in hdata.get("history", []) or []:
-                for added in h.get("messagesAdded", []) or []:
-                    mid = str((added.get("message") or {}).get("id") or "")
-                    if mid and mid not in message_ids:
-                        message_ids.append(mid)
+            cursor, next_page = "", ""
+        elif code != 200 or not hdata.get("historyId"):
+            raise RuntimeError(f"Gmail history unavailable (HTTP {code}). Cursor retained.")
         else:
-            conn.error_message = f"Gmail history error HTTP {code}"
-            db.commit()
-            raise RuntimeError(conn.error_message)
+            next_page = hdata.get("nextPageToken", "")
+            new_history_id = str(hdata["historyId"])
+            message_ids = list(dict.fromkeys(
+                str(added["message"]["id"])
+                for event in hdata.get("history", []) for added in event.get("messagesAdded", [])
+            ))
 
-    if not conn.history_id or cursor_reset:
-        code, ldata = await _fetch(
-            f"{_GMAIL_BASE}/messages",
-            {
-                "q": "newer_than:30d -category:promotions -category:social",
-                "maxResults": min(max_messages, 50),
-            },
-        )
+    if not cursor:
+        # Capture a baseline BEFORE listing so newly arriving messages will be seen next time.
+        code, mailbox = await _fetch(f"{_GMAIL_BASE}/profile", {"fields": "emailAddress,historyId"})
+        if code != 200 or not mailbox.get("historyId") or not mailbox.get("emailAddress"):
+            raise RuntimeError(f"Cannot initialize Gmail history (HTTP {code})")
+        new_history_id = str(mailbox["historyId"])
+        conn.account_email = str(mailbox["emailAddress"]).strip().casefold()
+        db.commit()
+        params = {"maxResults": max_messages}
+        if read_full_supported:
+            params["q"] = (
+                "newer_than:30d {subject:application subject:interview subject:assessment "
+                "subject:recruiter subject:offer subject:hiring subject:shortlisted}"
+            )
+        else:
+            # Gmail metadata access forbids the q parameter.
+            params["labelIds"] = "INBOX"
+        code, ldata = await _fetch(f"{_GMAIL_BASE}/messages", params)
         if code != 200:
-            conn.error_message = f"Gmail list error HTTP {code}"
-            db.commit()
-            raise RuntimeError(conn.error_message)
-        for m in (ldata.get("messages") or [])[:max_messages]:
-            mid = str(m.get("id") or "")
-            if mid and mid not in message_ids:
-                message_ids.append(mid)
+            raise RuntimeError(f"Gmail list error HTTP {code}")
+        message_ids = [str(m["id"]) for m in ldata.get("messages", [])][:max_messages]
 
+    # Old connections may predate collection of the account identity.
+    if not conn.account_email:
+        code, mailbox = await _fetch(f"{_GMAIL_BASE}/profile", {"fields": "emailAddress"})
+        if code != 200 or not mailbox.get("emailAddress"):
+            raise RuntimeError("Cannot verify Gmail account")
+        conn.account_email = str(mailbox["emailAddress"]).strip().casefold()
+        db.commit()
+    account = hashlib.sha256(conn.account_email.casefold().encode()).hexdigest()[:24]
+    prefix = f"gmail:{account}:"
     ingested = 0
     deduped = 0
     skipped_unmatched = 0
-    read_full_supported = conn.scope_mode == "gmail_readonly"
-
-    for mid in message_ids[:max_messages]:
+    batch = message_ids[:max_messages]
+    for mid in batch:
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", mid):
             continue
         existing = (
             db.query(Communication)
-            .filter_by(profile_id=conn.profile_id, external_message_id=mid)
+            .filter_by(profile_id=conn.profile_id, external_message_id=prefix + mid)
             .first()
         )
         if existing is not None:
@@ -140,12 +173,13 @@ async def sync_gmail_connection(
 
         code, meta = await _fetch(
             f"{_GMAIL_BASE}/messages/{mid}",
-            {"format": "metadata", "metadataHeaders": "From,Subject,Date,Message-ID"},
+            {"format": "metadata", "metadataHeaders": ["From", "Subject", "Date", "Message-ID"],
+             "fields": "id,threadId,payload(headers)" + (",snippet" if read_full_supported else "")},
         )
-        if code != 200:
+        if code == 404:
             continue
-        if meta.get("historyId") and not new_history_id:
-            new_history_id = str(meta["historyId"])
+        if code != 200 or meta.get("id") != mid or not meta.get("payload"):
+            raise RuntimeError(f"Gmail headers unavailable (HTTP {code}). Cursor retained.")
 
         headers = {
             h.get("name", "").lower(): str(h.get("value") or "")
@@ -154,7 +188,7 @@ async def sync_gmail_connection(
         subject = headers.get("subject", "")
         counterparty = headers.get("from", "")
         thread_id = str(meta.get("threadId") or "")
-        snippet = sanitize_untrusted_text(str(meta.get("snippet") or ""), max_chars=500).clean_text
+        snippet = sanitize_untrusted_text(str(meta.get("snippet") or ""), max_chars=500).clean_text if read_full_supported else ""
 
         is_candidate = bool(
             _HIRING_SUBJECT_HINT_RE.search(f"{subject} {counterparty} {snippet}")
@@ -163,29 +197,45 @@ async def sync_gmail_connection(
                 for ats in ("greenhouse", "lever.co", "ashby", "workable", "myworkday", "hackerrank", "codility")
             )
         )
+        if not is_candidate:
+            skipped_unmatched += 1
+            continue
         body_text = snippet
-        if read_full_supported and is_candidate:
+        if read_full_supported:
             fcode, full_msg = await _fetch(f"{_GMAIL_BASE}/messages/{mid}", {"format": "full"})
+            if fcode not in {200, 404}:
+                raise RuntimeError(f"Gmail message unavailable (HTTP {fcode}). Cursor retained.")
             if fcode == 200:
                 extracted = _decode_b64_body(full_msg.get("payload", {}))
                 if extracted.strip():
                     body_text = extracted
 
-        comm = record_inbound_communication(
+        if classify_email(subject=subject, body_text=body_text, sender=counterparty)["category"] == "unrelated_spam":
+            skipped_unmatched += 1
+            continue
+        db.refresh(conn)
+        _check_access(db, conn, live=_http_fetcher is None)
+        record_inbound_communication(
             db,
             subject=subject,
             counterparty=counterparty,
             body_text=body_text or subject,
-            external_thread_id=thread_id,
-            external_message_id=mid,
+            external_thread_id=prefix + thread_id if thread_id else "",
+            external_message_id=prefix + mid,
             snippet=snippet,
         )
-        if comm.classification == "unrelated_spam" and comm.application_id is None:
-            skipped_unmatched += 1
-        else:
-            ingested += 1
+        ingested += 1
 
-    conn.history_id = new_history_id or conn.history_id
+    remaining = message_ids[max_messages:]
+    db.refresh(conn)
+    _check_access(db, conn, live=_http_fetcher is None)
+    if remaining or next_page:
+        conn.sync_resume_enc = encrypt_secret(json.dumps({
+            "pending": remaining, "page": next_page, "high_water": new_history_id,
+        }))
+    else:
+        conn.sync_resume_enc = ""
+        conn.history_id = new_history_id
     conn.last_synced_at = utcnow()
     conn.error_message = ""
     db.commit()
@@ -199,7 +249,7 @@ async def sync_gmail_connection(
         entity_type="oauth_connection",
         entity_id=str(conn.id),
         details={
-            "fetched": len(message_ids),
+            "fetched": len(batch),
             "ingested": ingested,
             "deduped": deduped,
             "cursor_reset": cursor_reset,
@@ -211,7 +261,8 @@ async def sync_gmail_connection(
         "scope_mode": conn.scope_mode,
         "cursor_reset": cursor_reset,
         "history_id": conn.history_id,
-        "fetched": len(message_ids),
+        "fetched": len(batch),
+        "more_pending": bool(conn.sync_resume_enc),
         "ingested": ingested,
         "deduped": deduped,
         "skipped_unrelated": skipped_unmatched,
@@ -232,6 +283,7 @@ async def sync_calendar_connection(
     if conn.status != "connected" or conn.sync_paused:
         raise ValueError("Calendar sync is paused, revoked, or not connected")
 
+    _check_access(db, conn, live=_http_fetcher is None)
     token = decrypt_secret(conn.access_token_enc)
     if not token:
         raise ValueError("Missing calendar read token")
@@ -241,6 +293,7 @@ async def sync_calendar_connection(
         "timeMin": start.isoformat(),
         "timeMax": (start + timedelta(days=30)).isoformat(),
         "q": "interview",
+        "showDeleted": "true",
         "singleEvents": "true",
         "maxResults": 20,
     }
@@ -258,6 +311,8 @@ async def sync_calendar_connection(
     if code != 200:
         raise RuntimeError(f"Calendar read returned HTTP {code}")
 
+    db.refresh(conn)
+    _check_access(db, conn, live=_http_fetcher is None)
     events: list[dict[str, Any]] = []
     updated_interviews = 0
     for ev in data.get("items", []) or []:
@@ -290,12 +345,17 @@ async def sync_calendar_connection(
             }
         )
         if ev_id:
-            iv = db.query(Interview).filter(Interview.calendar_event_id == ev_id).first()
-            if iv is not None and dt_utc is not None:
-                iv.scheduled_at = dt_utc
-                iv.source_timezone = tz_name
-                iv.scheduled_at_ist = ist_str
-                iv.invite_status = "cancelled" if status_ev == "cancelled" else "confirmed"
+            iv = db.query(Interview).join(Application, Application.id == Interview.application_id).filter(
+                Interview.calendar_event_id == ev_id,
+                Application.profile_id == conn.profile_id,
+                Interview.is_practice.is_(False),
+            ).first()
+            if iv is not None and (dt_utc is not None or status_ev == "cancelled"):
+                if dt_utc is not None:
+                    iv.scheduled_at = dt_utc
+                    iv.source_timezone = tz_name
+                    iv.scheduled_at_ist = ist_str
+                iv.invite_status = status_ev if status_ev in {"cancelled", "confirmed", "tentative"} else "unconfirmed"
                 updated_interviews += 1
 
     conn.last_synced_at = utcnow()

@@ -43,7 +43,14 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
   };
   useEffect(() => {
     void loadOAuth();
+    const refresh = () => { void loadOAuth(); };
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
   }, []);
+
+  const signInUrl = typeof oauthStartInfo?.authorization_url === 'string' &&
+    oauthStartInfo.authorization_url.startsWith('https://accounts.google.com/o/oauth2/v2/auth?')
+    ? oauthStartInfo.authorization_url : null;
 
   const action = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -139,8 +146,8 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
               <Shield size={16} style={{ verticalAlign: 'middle' }} /> Google OAuth PKCE & Read-Only Scopes
             </h2>
             <p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: '0.84rem' }}>
-              Narrow read-only authorization (`gmail.metadata` or `gmail.readonly`, plus separate
-              `calendar.readonly`). Never grants send, delete, or auto-RSVP write scopes.
+              Header access checks recent inbox subjects and senders. Read-only access can also
+              read relevant message text. Calendar access is separate. Nothing is sent or accepted.
             </p>
           </div>
           <span className={`badge ${oauthState?.google_client_configured ? 'badge-live' : 'badge-warn'}`}>
@@ -192,10 +199,13 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
           <div style={{ marginTop: '8px', fontSize: '0.82rem', padding: '8px', background: 'var(--surface-muted)', borderRadius: '8px' }}>
             <strong>Scope Note:</strong> {String(oauthStartInfo.tradeoff_note || '')}
             <div style={{ wordBreak: 'break-all', marginTop: '4px' }}>
-              PKCE Challenge Ready ({String(oauthStartInfo.service)} · {String(oauthStartInfo.scope_mode)}).
-              {oauthStartInfo.requires_live_credentials
-                ? ' Configure GOOGLE_CLIENT_ID to open Google consent screen.'
-                : ' Open authorization URL to complete login.'}
+              {oauthStartInfo.requires_live_credentials || !signInUrl
+                ? 'Configure GOOGLE_CLIENT_ID in your local settings before signing in.'
+                : oauthState?.connections.some((c) => c.id === oauthStartInfo.connection_id && c.status === 'pending') && (
+                  <a className="btn btn-primary" href={signInUrl} target="_blank" rel="noopener noreferrer">
+                    Continue to Google
+                  </a>
+                )}
             </div>
           </div>
         )}
@@ -221,7 +231,8 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
                     #{conn.id} {conn.service} ({conn.scope_mode})
                   </strong>{' '}
                   · <span className="badge badge-neutral">{conn.status}</span>
-                  {conn.history_id && ` · Cursor ${conn.history_id}`}
+                  {conn.more_pending && ' · More messages available'}
+                  {conn.status === 'paused' && !conn.has_access_token && ' · Sign in again to resume'}
                 </div>
                 <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                   {conn.status === 'connected' && conn.service === 'gmail' && (
@@ -234,7 +245,7 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
                           const res = await api.syncGmailConnection(conn.id);
                           await onRefresh();
                           await loadOAuth();
-                          setMsg(`Synced Gmail: ${String(res.ingested)} ingested, ${String(res.deduped)} deduped.`);
+                          setMsg(`Saved ${String(res.ingested)} messages and skipped ${String(res.deduped)} duplicates.${res.more_pending ? ' Sync again for the next batch.' : ''}`);
                         })
                       }
                     >
@@ -258,7 +269,7 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
                       <RefreshCw size={13} /> Sync Calendar
                     </button>
                   )}
-                  {conn.status !== 'revoked' && (
+                  {conn.has_access_token && ['connected', 'paused'].includes(conn.status) && (
                     <button
                       type="button"
                       className="btn"
@@ -280,9 +291,11 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
                     disabled={busy}
                     onClick={() =>
                       void action(async () => {
-                        await api.revokeGoogleOAuth(conn.id, true);
+                        const result = await api.revokeGoogleOAuth(conn.id, true);
                         await loadOAuth();
-                        setMsg(`Revoked and wiped OAuth connection #${conn.id}.`);
+                        setMsg(result.remote_revoked
+                          ? 'Google access revoked and local credentials removed.'
+                          : 'Local credentials removed. Check connected apps in your Google account to confirm revocation.');
                       })
                     }
                   >

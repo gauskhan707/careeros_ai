@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import re
 from typing import Any
 
 from pathlib import Path
@@ -29,6 +30,7 @@ from careeros.orchestrator.scheduler import (
     weekly_source_insights,
 )
 from careeros.services.backup_service import (
+    ArchiveCompressionError,
     create_backup_archive,
     create_full_encrypted_backup,
     restore_from_snapshot,
@@ -131,13 +133,16 @@ def create_backup(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 @router.post("/backup/full")
 def create_full_backup(db: Session = Depends(get_db)) -> dict[str, Any]:
-    return create_full_encrypted_backup(db)
+    try:
+        return create_full_encrypted_backup(db)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.get("/backup/full/{filename}/download")
 def download_full_backup(filename: str) -> FileResponse:
     safe_name = Path(filename).name
-    if safe_name != filename or not safe_name.endswith(".zip"):
+    if safe_name != filename or not re.fullmatch(r"careeros_(?:full_)?backup_\d{8}_\d{6}_\d{6}\.zip", safe_name):
         raise HTTPException(400, "Invalid backup filename")
     settings = get_settings()
     path = (settings.backups_dir / safe_name).resolve()
@@ -153,10 +158,12 @@ async def restore_full_backup(file: UploadFile, db: Session = Depends(get_db)) -
         if len(raw) > 50 * 1024**2:
             raise ValueError("Archive exceeds maximum size")
         return restore_full_encrypted_backup(db, raw)
+    except ArchiveCompressionError as exc:
+        raise HTTPException(400, "Archive blocked due to an unsafe compression ratio.") from exc
     except (BadZipFile, ValueError, TypeError, KeyError, RuntimeError, zlib_error) as exc:
         raise HTTPException(
             400,
-            f"Full backup restore rejected: {exc}",
+            "Restore failed. Check the archive, encryption key and profile mode, then wait for active work to finish.",
         ) from exc
 
 

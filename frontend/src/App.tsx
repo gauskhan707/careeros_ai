@@ -32,7 +32,9 @@ import type {
 type Tab = 'briefing' | 'feed' | 'applications' | 'comms' | 'discovery' | 'profile' | 'settings';
 
 export function App() {
-  const [tab, setTab] = useState<Tab>('briefing');
+  const [tab, setTab] = useState<Tab>(() =>
+    new URLSearchParams(window.location.search).get('connected') === 'google' ? 'comms' : 'briefing',
+  );
   const [mobileOpen, setMobileOpen] = useState(false);
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [profile, setProfile] = useState<ProfileData | null>(null);

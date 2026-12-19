@@ -3,6 +3,26 @@ import { describe, expect, it, vi } from 'vitest';
 import { ConfirmDialog } from './ConfirmDialog';
 
 describe('ConfirmDialog', () => {
+  it('focuses the safe action, cycles keyboard focus and restores focus when closed', () => {
+    const props = { title: 'Remove profile', tone: 'danger' as const, description: 'Remove saved data.',
+      onCancel: vi.fn(), onConfirm: vi.fn() };
+    const content = (open: boolean) => (
+      <><button>Open</button><ConfirmDialog {...props} open={open} /></>
+    );
+    const { rerender } = render(content(false));
+    const opener = screen.getByRole('button', { name: 'Open' });
+    opener.focus();
+    rerender(content(true));
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    expect(cancel).toHaveFocus();
+    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+    expect(screen.getByRole('button', { name: 'Confirm' })).toHaveFocus();
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(cancel).toHaveFocus();
+    rerender(content(false));
+    expect(opener).toHaveFocus();
+  });
+
   it('validates required input and invokes onConfirm with trimmed text', () => {
     const onConfirm = vi.fn();
     const onCancel = vi.fn();

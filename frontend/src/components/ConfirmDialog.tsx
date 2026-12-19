@@ -32,8 +32,13 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   onCancel,
 }) => {
   const titleId = useId();
+  const descriptionId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const pendingRef = useRef(false);
+  const [pending, setPending] = useState(false);
   const onCancelRef = useRef(onCancel);
   onCancelRef.current = onCancel;
   const [value, setValue] = useState('');
@@ -47,32 +52,56 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       setValidationErr('');
       return;
     }
-    const timer = window.setTimeout(() => {
-      if (inputLabel) inputRef.current?.focus();
-      else btnRef.current?.focus();
-    }, 10);
+    const previous = document.activeElement;
+    const initial = inputLabel ? inputRef : tone === 'danger' ? cancelRef : btnRef;
+    initial.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onCancelRef.current();
+        if (!pendingRef.current) onCancelRef.current();
+      }
+      if (e.key === 'Tab') {
+        const controls = dialogRef.current?.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), textarea:not([disabled])',
+        );
+        if (!controls?.length) {
+          e.preventDefault();
+          return;
+        }
+        const first = controls[0], last = controls[controls.length - 1];
+        if (!dialogRef.current?.contains(document.activeElement) ||
+            document.activeElement === (e.shiftKey ? first : last)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => {
-      window.clearTimeout(timer);
       window.removeEventListener('keydown', onKey);
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
     };
-  }, [open, inputLabel]);
+  }, [open, inputLabel, tone]);
 
   if (!open) return null;
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (pendingRef.current) return;
     if (inputLabel && requireInput && !value.trim()) {
       setValidationErr('Please enter the required confirmation details.');
       return;
     }
-    void onConfirm(value.trim(), secondary.trim());
+    pendingRef.current = true;
+    setPending(true);
+    try {
+      await onConfirm(value.trim(), secondary.trim());
+    } catch {
+      setValidationErr('The action could not be confirmed. Check its status before retrying.');
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+    }
   };
 
   return (
@@ -80,19 +109,22 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       className="modal-backdrop"
       role="presentation"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onCancel();
+        if (!pendingRef.current && e.target === e.currentTarget) onCancel();
       }}
     >
       <div
+        ref={dialogRef}
         className="modal-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        aria-describedby={descriptionId}
+        aria-busy={pending}
       >
         <h3 id={titleId} className="modal-title">
           {title}
         </h3>
-        <p className="modal-desc">{description}</p>
+        <p className="modal-desc" id={descriptionId}>{description}</p>
         <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
           {inputLabel && (
             <label className="field">
@@ -125,12 +157,13 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             </div>
           )}
           <div className="modal-actions">
-            <button type="button" className="btn" onClick={onCancel}>
+            <button ref={cancelRef} type="button" className="btn" onClick={onCancel} disabled={pending}>
               {cancelLabel}
             </button>
             <button
               ref={btnRef}
               type="submit"
+              disabled={pending}
               className={`btn ${tone === 'danger' ? 'btn-danger' : 'btn-primary'}`}
             >
               {confirmLabel}

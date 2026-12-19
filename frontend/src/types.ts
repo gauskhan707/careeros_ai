@@ -294,6 +294,7 @@ export interface OAuthConnectionData {
   sync_paused: boolean;
   history_id: string;
   has_access_token: boolean;
+  more_pending?: boolean;
   has_refresh_token: boolean;
   token_expires_at: string | null;
   last_synced_at: string | null;

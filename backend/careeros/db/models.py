@@ -964,6 +964,7 @@ class OAuthConnection(Base):
         DateTime(timezone=True), nullable=True
     )
     history_id: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    sync_resume_enc: Mapped[str] = mapped_column(Text, default="", nullable=False)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False, index=True)
     sync_paused: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

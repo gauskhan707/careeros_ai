@@ -38,9 +38,21 @@ def _configure_logging() -> None:
     redactor = SecretRedactingFilter()
     logging.getLogger("httpx").setLevel(logging.WARNING)
     root_logger = logging.getLogger()
+    # Uvicorn formats access records separately. Remove query parameters before formatting.
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, _AccessPathFilter) for f in access.filters):
+        access.addFilter(_AccessPathFilter())
     root_logger.addFilter(redactor)
     for handler in root_logger.handlers:
         handler.addFilter(redactor)
+
+
+class _AccessPathFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple) and len(record.args) == 5:
+            client, method, path, protocol, status = record.args
+            record.args = (client, method, str(path).partition("?")[0], protocol, status)
+        return True
 
 
 @asynccontextmanager
@@ -109,7 +121,9 @@ def create_app() -> FastAPI:
             return JSONResponse({"detail": "Invalid length"}, status_code=400)
         if request.method in {"POST", "PUT", "PATCH"} and "transfer-encoding" in request.headers:
             return JSONResponse({"detail": "Send a body with a known size"}, status_code=411)
-        if int(length) > 12 * 1024 * 1024:
+        # The multipart envelope adds a small overhead to the 50 MiB restore limit.
+        limit_mib = 51 if request.url.path == "/api/ops/restore-full" else 12
+        if int(length) > limit_mib * 1024 * 1024:
             return JSONResponse({"detail": "Request too large"}, status_code=413)
         response = await call_next(request)
         if not request.url.path.startswith(("/docs", "/redoc")):

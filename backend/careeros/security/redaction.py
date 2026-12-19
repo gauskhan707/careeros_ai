@@ -7,6 +7,7 @@ import re
 from typing import Any
 
 _SECRET_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"(?i)([?&](?:code|state|code_verifier)=)[^&\s]+"), r"\1[REDACTED]"),
     (re.compile(r"(?i)\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b"), "[EMAIL]"),
     (re.compile(r"(?i)(app_key|access_token|refresh_token)=[^&\s]+"), r"\1=[REDACTED]"),
     (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9\-._~+/]+=*"), r"\1[REDACTED]"),
@@ -48,6 +49,7 @@ _SENSITIVE_DICT_KEYS = {
     "calendar_readonly_token",
     "pkce_verifier",
     "pkce_verifier_enc",
+    "sync_resume_enc",
     "access_token_enc",
     "refresh_token_enc",
     "careeros_auth_token",

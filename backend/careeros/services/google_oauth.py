@@ -10,6 +10,7 @@ from typing import Any, Awaitable, Callable
 from urllib.parse import urlencode
 
 import httpx
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from careeros.config import get_settings
@@ -77,6 +78,7 @@ def serialize_oauth_connection(conn: OAuthConnection) -> dict[str, Any]:
         "status": conn.status,
         "sync_paused": conn.sync_paused,
         "history_id": conn.history_id,
+        "more_pending": bool(conn.sync_resume_enc),
         "has_access_token": bool(conn.access_token_enc),
         "has_refresh_token": bool(conn.refresh_token_enc),
         "token_expires_at": conn.token_expires_at,
@@ -179,8 +181,6 @@ async def complete_google_oauth_callback(
     account_email: str = "",
     _token_exchanger: Callable[[dict[str, str]], Awaitable[dict[str, Any]]] | None = None,
 ) -> OAuthConnection:
-    if error:
-        raise OAuthFlowError(f"OAuth provider denied or returned error: {error}")
     if not state.strip():
         raise OAuthFlowError("Missing OAuth CSRF state parameter")
 
@@ -191,6 +191,27 @@ async def complete_google_oauth_callback(
     )
     if conn is None:
         raise OAuthFlowError("Invalid, expired, or already-used OAuth state")
+    if conn.profile_id != get_or_create_active_profile(db).id:
+        raise OAuthFlowError("OAuth profile changed")
+
+    # Claim before awaiting the token endpoint. Concurrent callbacks must never exchange twice.
+    verifier = decrypt_secret(conn.pkce_verifier_enc)
+    claim = db.execute(
+        update(OAuthConnection)
+        .where(
+            OAuthConnection.id == conn.id, OAuthConnection.state_token == state.strip(),
+            OAuthConnection.status == "pending",
+        )
+        .values(status="authorization_required", state_token="", pkce_verifier_enc="", sync_paused=True)
+    )
+    if claim.rowcount != 1:
+        db.rollback()
+        raise OAuthFlowError("Invalid, expired, or already-used OAuth state")
+    db.commit()
+    if error:
+        conn.status = "revoked"
+        db.commit()
+        raise OAuthFlowError("Google authorization declined. Start a new connection to retry.")
 
     created = conn.created_at
     if created.tzinfo is None:
@@ -224,7 +245,6 @@ async def complete_google_oauth_callback(
                 f"Unauthorized or mismatched scopes granted: {sorted(granted)} vs requested {sorted(requested)}"
             )
 
-    verifier = decrypt_secret(conn.pkce_verifier_enc)
     if not verifier:
         raise OAuthFlowError("Missing PKCE verifier")
 
@@ -264,6 +284,9 @@ async def complete_google_oauth_callback(
         if not resp_scopes.issubset(requested):
             raise OAuthFlowError("Token response contained unrequested scopes")
 
+    db.refresh(conn)
+    if conn.status != "authorization_required":
+        raise OAuthFlowError("OAuth connection is no longer active")
     conn.access_token_enc = encrypt_secret(access_token)
     if refresh_token:
         conn.refresh_token_enc = encrypt_secret(refresh_token)
@@ -295,8 +318,8 @@ def set_oauth_pause(db: Session, *, conn_id: int, paused: bool) -> OAuthConnecti
     conn = db.get(OAuthConnection, conn_id)
     if conn is None or conn.profile_id != profile.id:
         raise OAuthFlowError("OAuth connection not found")
-    if conn.status == "revoked":
-        raise OAuthFlowError("Revoked connection cannot be unpaused")
+    if conn.status not in {"paused", "connected"} or not conn.access_token_enc:
+        raise OAuthFlowError("Sign in to Google before resuming this connection")
     conn.sync_paused = paused
     conn.status = "paused" if paused else "connected"
     db.commit()
@@ -332,8 +355,8 @@ async def revoke_oauth_connection(
         elif get_settings().google_client_id.strip():
             try:
                 async with httpx.AsyncClient(trust_env=False, timeout=8.0) as client:
-                    r = await client.post(GOOGLE_REVOKE_URL, params={"token": token_to_revoke})
-                    remote_revoked = r.status_code in {200, 400}
+                    r = await client.post(GOOGLE_REVOKE_URL, data={"token": token_to_revoke})
+                    remote_revoked = r.status_code == 200
             except Exception:
                 remote_revoked = False
 
@@ -346,6 +369,7 @@ async def revoke_oauth_connection(
         conn.pkce_verifier_enc = ""
         conn.state_token = ""
         conn.history_id = ""
+        conn.sync_resume_enc = ""
         conn.sync_paused = True
         conn.status = "revoked"
         conn.token_expires_at = None

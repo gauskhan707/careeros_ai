@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from email.utils import parseaddr
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -60,13 +61,18 @@ def record_inbound_communication(
 
     sanitized = sanitize_untrusted_text(body_text)
     clean_subj = sanitize_untrusted_text(subject, max_chars=300).clean_text
-    clean_cp = sanitize_untrusted_text(counterparty, max_chars=240).clean_text
+    # Parse address syntax before removing markup. Otherwise a real address inside
+    # angle brackets can disappear, leaving an attacker-controlled display name.
+    _, address = parseaddr(counterparty[:1000])
+    clean_cp = sanitize_untrusted_text(
+        address if "@" in address else counterparty, max_chars=240
+    ).clean_text
 
     matched_app_id, link_method, _ = link_email_to_application(
         db,
         profile_id=profile.id,
         subject=clean_subj,
-        counterparty=clean_cp,
+        counterparty=address if "@" in address and len(address) <= 240 else "",
         body_text=sanitized.clean_text,
         external_thread_id=external_thread_id,
     )

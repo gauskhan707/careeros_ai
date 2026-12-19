@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -221,6 +222,7 @@ async def oauth_callback_post(payload: OAuthCallbackIn, db: Session = Depends(ge
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
+@router.get("/google/callback")
 @router.get("/google/oauth/callback")
 async def oauth_callback_get(
     state: str = Query(default=""),
@@ -228,12 +230,12 @@ async def oauth_callback_get(
     scope: str = Query(default=""),
     error: str = Query(default=""),
     db: Session = Depends(get_db),
-) -> dict[str, Any]:
+) -> RedirectResponse:
     try:
-        conn = await complete_google_oauth_callback(
+        await complete_google_oauth_callback(
             db, state=state, code=code, granted_scopes=scope, error=error
         )
-        return serialize_oauth_connection(conn)
+        return RedirectResponse("/?connected=google", status_code=303)
     except OAuthFlowError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 

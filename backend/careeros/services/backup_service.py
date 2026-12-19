@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import secrets
 import zipfile
 from datetime import datetime, timezone
 from io import BytesIO
@@ -30,6 +31,8 @@ from careeros.db.models import (
     SkillEvidence,
     Source,
     SubmissionAttempt,
+    TaskRun,
+    utcnow,
 )
 from careeros.security.crypto import decrypt_secret, encrypt_secret
 from careeros.services.audit_service import log_audit_event
@@ -139,12 +142,21 @@ def create_backup_archive(db: Session) -> dict[str, Any]:
     }
 
 
+class ArchiveCompressionError(ValueError):
+    """An archive member has an unsafe expansion ratio."""
+
+
 def _assert_safe_zip_entries(archive: zipfile.ZipFile) -> None:
+    names = archive.namelist()
+    if len(names) > 2 or len(names) != len(set(names)):
+        raise ValueError("Unexpected or duplicate backup entries")
     for info in archive.infolist():
+        if info.filename == "manifest.json" and info.file_size > 65536:
+            raise ValueError("Archive manifest too large")
         if ".." in Path(info.filename).parts or info.filename.startswith(("/", "\\")) or ":" in info.filename:
             raise ValueError(f"Unsafe archive member path: {info.filename}")
         if info.file_size > 102400 and (info.compress_size <= 0 or info.file_size / info.compress_size > 120):
-            raise ValueError(f"Blocked suspicious zip compression ratio in {info.filename}")
+            raise ArchiveCompressionError("Blocked suspicious ZIP compression ratio")
 
 
 def read_archive(payload: bytes) -> dict[str, Any]:
@@ -232,6 +244,9 @@ def restore_from_snapshot(db: Session, snapshot: dict[str, Any]) -> dict[str, An
                 sensitivity="sensitive",
             )
         )
+    from careeros.orchestrator.scheduler import stop_scheduler
+
+    stop_scheduler()
     db.commit()
     log_audit_event(
         db,
@@ -246,24 +261,55 @@ def restore_from_snapshot(db: Session, snapshot: dict[str, Any]) -> dict[str, An
     return {"restored": True, "profile_id": profile.id, "evidence_count": len(ev_list)}
 
 
-def _pack_dir_files(directory: Path) -> list[dict[str, Any]]:
-    items: list[dict[str, Any]] = []
-    if not directory.is_dir():
-        return items
-    for p in sorted(directory.iterdir()):
-        if not p.is_file() or p.name.startswith("."):
+def _pack_files(directory: Path, references: list[tuple[str, str]]) -> list[dict[str, Any]]:
+    """Only archive the active profile's referenced files. Fail on missing or altered bytes."""
+    items = {}
+    total = 0
+    for path, expected in references:
+        if not path:
             continue
+        p = Path(path)
+        if p.is_symlink() or not p.is_file() or p.resolve().parent != directory.resolve():
+            raise ValueError("A referenced file is missing or outside the profile directory")
+        total += p.stat().st_size
+        if total > 30 * 1024**2:
+            raise ValueError("Profile files exceed the backup size limit")
         raw = p.read_bytes()
-        if len(raw) > 5 * 1024 * 1024:
-            continue
-        items.append(
-            {
-                "name": p.name,
-                "sha256": hashlib.sha256(raw).hexdigest(),
-                "b64": base64.b64encode(raw).decode("ascii"),
-            }
-        )
-    return items
+        if hashlib.sha256(raw).hexdigest() != expected:
+            raise ValueError("A stored file differs from its recorded checksum")
+        items[p.name] = {"name": p.name, "sha256": expected, "b64": base64.b64encode(raw).decode("ascii")}
+    return list(items.values())
+
+
+def _verified_files(bundle: dict) -> dict[tuple[str, str], bytes]:
+    """Validate all references and all bytes before the first change on disk."""
+    verified = {}
+    for kind, records, name_key, hash_key in (
+        ("uploads", "resumes", "stored_name", "file_hash_sha256"),
+        ("exports", "artifacts", "file_name", "sha256"),
+    ):
+        names = set()
+        for entry in bundle["files"][kind]:
+            name = entry["name"]
+            if (
+                not isinstance(name, str) or not name or name.startswith(".")
+                or any(c in name for c in ("/", chr(92), ":", chr(0)))
+                or name.rstrip(" .") != name or name.casefold() in names
+            ):
+                raise ValueError("Unsafe or duplicate backup file name")
+            names.add(name.casefold())
+            raw = base64.b64decode(entry["b64"], validate=True)
+            if hashlib.sha256(raw).hexdigest() != entry["sha256"]:
+                raise ValueError("Corrupt backup file")
+            verified[kind, name] = raw
+        for record in bundle[records]:
+            name = record[name_key]
+            if not name:
+                continue
+            raw = verified.get((kind, name))
+            if raw is None or hashlib.sha256(raw).hexdigest() != record[hash_key]:
+                raise ValueError("Missing or mismatched backup file")
+    return verified
 
 
 def create_full_encrypted_backup(db: Session) -> dict[str, Any]:
@@ -383,6 +429,24 @@ def create_full_encrypted_backup(db: Session) -> dict[str, Any]:
                 "work_mode": j.work_mode,
                 "remote_scope": j.remote_scope,
                 "employment_type": j.employment_type,
+                "remote_restrictions_text": j.remote_restrictions_text,
+                "experience_min_years": j.experience_min_years,
+                "experience_max_years": j.experience_max_years,
+                "experience_strict": j.experience_strict,
+                "salary_min": j.salary_min,
+                "salary_max": j.salary_max,
+                "salary_currency": j.salary_currency,
+                "salary_period": j.salary_period,
+                "salary_known": j.salary_known,
+                "required_degree": j.required_degree,
+                "degree_strict": j.degree_strict,
+                "injection_flags": j.injection_flags_json,
+                "posted_at": _iso(j.posted_at),
+                "verified_at": _iso(j.verified_at),
+                "expires_at": _iso(j.expires_at),
+                "first_seen_at": _iso(j.first_seen_at),
+                "last_seen_at": _iso(j.last_seen_at),
+                "content_version": j.content_version,
                 "required_skills": j.required_skills_json,
                 "preferred_skills": j.preferred_skills_json,
                 "description_sanitized": j.description_sanitized,
@@ -495,6 +559,7 @@ def create_full_encrypted_backup(db: Session) -> dict[str, Any]:
                 "old_job_id": f.job_canonical_id,
                 "signal": f.signal,
                 "reason": f.reason,
+                "expected_eligibility": f.expected_eligibility,
                 "notes": f.notes,
             }
             for f in feedbacks
@@ -511,8 +576,8 @@ def create_full_encrypted_backup(db: Session) -> dict[str, Any]:
             for oc in oauth_conns
         ],
         "files": {
-            "uploads": _pack_dir_files(settings.uploads_dir),
-            "exports": _pack_dir_files(settings.exports_dir),
+            "uploads": _pack_files(settings.uploads_dir, [(r.stored_path, r.file_hash_sha256) for r in resumes]),
+            "exports": _pack_files(settings.exports_dir, [(a.file_path, a.sha256) for a in arts]),
         },
     }
 
@@ -532,6 +597,8 @@ def create_full_encrypted_backup(db: Session) -> dict[str, Any]:
         },
     }
     encrypted = encrypt_secret(inner_json)
+    if len(encrypted) > 50 * 1024**2 - 65536:
+        raise ValueError("Backup exceeds the restore size limit")
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("manifest.json", json.dumps(manifest, indent=2))
         zf.writestr("full_bundle.fernet", encrypted)
@@ -562,14 +629,22 @@ def read_full_encrypted_backup(raw_zip: bytes) -> dict[str, Any]:
         if zf.getinfo("full_bundle.fernet").file_size > 50 * 1024 * 1024:
             raise ValueError("Full backup payload exceeds safety limit")
         manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-        if manifest.get("schema_version") != "2.0" or not manifest.get("payload_sha256"):
+        if not isinstance(manifest, dict) or manifest.get("schema_version") != "2.0" or not manifest.get("payload_sha256"):
             raise ValueError("Unsupported or incomplete backup manifest")
         decrypted = decrypt_secret(zf.read("full_bundle.fernet").decode("ascii"))
     if hashlib.sha256(decrypted.encode("utf-8")).hexdigest() != manifest["payload_sha256"]:
         raise ValueError("Full backup integrity checksum mismatch")
     bundle = json.loads(decrypted)
-    required_keys = {"schema_version", "profile", "preferences", "jobs_canonical", "applications", "files"}
-    if not isinstance(bundle, dict) or not required_keys.issubset(bundle.keys()):
+    collections = (
+        "skill_evidence", "resumes", "jobs_canonical", "applications", "artifacts", "submission_attempts",
+        "communications", "interviews", "saved_answers", "briefings", "feedback", "oauth_connections",
+    )
+    if (
+        not isinstance(bundle, dict) or bundle.get("schema_version") != "2.0"
+        or not all(isinstance(bundle.get(k), dict) for k in ("profile", "preferences", "files"))
+        or not all(isinstance(bundle.get(k), list) for k in collections)
+        or not all(isinstance(bundle["files"].get(k), list) for k in ("uploads", "exports"))
+    ):
         raise ValueError("Incomplete decrypted backup bundle")
     return bundle
 
@@ -582,20 +657,53 @@ def restore_full_encrypted_backup(db: Session, raw_zip: bytes) -> dict[str, Any]
 
     from careeros.orchestrator.scheduler import stop_scheduler
     from careeros.schemas import PreferenceUpdateIn, ProfileUpdateIn, SkillEvidenceIn
-    from careeros.services.profile_service import _apply_preference_update, _replace_skill_evidence
+    from careeros.services.profile_service import (
+        _apply_preference_update, _replace_skill_evidence, clear_assessments,
+    )
 
-    stop_scheduler()
+    verified = _verified_files(bundle)
+    created_files: list[Path] = []
+    file_paths: dict[tuple[str, str], str] = {}
     data = ProfileUpdateIn.model_validate(bundle["profile"])
     prefs = PreferenceUpdateIn.model_validate(bundle["preferences"])
     ev_list = [SkillEvidenceIn.model_validate(ev) for ev in bundle.get("skill_evidence", [])]
 
+    profile = get_or_create_active_profile(db)
+    mode = bundle["profile"].get("source_mode")
+    if mode not in {"live", "sample_fixture"} or (
+        mode != profile.source_mode and (profile.version > 1 or profile.confirmed_by_user_at)
+    ):
+        raise ValueError("Cannot mix live and demo records")
+    if db.query(RunLease).filter(RunLease.expires_at > utcnow()).first() or db.query(TaskRun).filter(
+        TaskRun.status == "running", TaskRun.lease_expires_at > utcnow()
+    ).first():
+        raise ValueError("Wait for active work to finish before restoring")
+
+    def restore_file(kind: str, name: str) -> str:
+        if not name:
+            return ""
+        key = (kind, name)
+        if key not in file_paths:
+            folder = settings.uploads_dir if kind == "uploads" else settings.exports_dir
+            raw = verified[key]
+            # Reuse identical local bytes. Never overwrite an existing file, even on a late SQL error.
+            dest = folder / name
+            if dest.is_symlink() or not dest.is_file() or dest.stat().st_size != len(raw) or dest.read_bytes() != raw:
+                dest = folder / f"restored_{secrets.token_hex(16)}{Path(name).suffix}"
+                with dest.open("xb") as handle:
+                    created_files.append(dest)
+                    handle.write(raw)
+            file_paths[key] = str(dest.resolve())
+        return file_paths[key]
+
+    stop_scheduler()
     try:
-        profile = get_or_create_active_profile(db)
-        db.query(RunLease).delete()
+        clear_assessments(db, profile.id)
+        app_ids = db.query(Application.id).filter_by(profile_id=profile.id)
         db.query(Approval).filter(Approval.profile_id == profile.id).update({"status": "invalidated"})
-        db.query(SubmissionAttempt).delete()
+        db.query(SubmissionAttempt).filter(SubmissionAttempt.application_id.in_(app_ids)).delete(synchronize_session=False)
         db.query(Artifact).filter_by(profile_id=profile.id).delete()
-        db.query(Interview).delete()
+        db.query(Interview).filter(Interview.application_id.in_(app_ids)).delete(synchronize_session=False)
         db.query(Communication).filter_by(profile_id=profile.id).delete()
         db.query(Application).filter_by(profile_id=profile.id).delete()
         db.query(ResumeVersion).filter_by(profile_id=profile.id).delete()
@@ -617,6 +725,7 @@ def restore_full_encrypted_backup(db: Session, raw_zip: bytes) -> dict[str, Any]
             "sample_fixture" if bundle["profile"].get("source_mode") == "sample_fixture" else "live"
         )
         profile.version += 1
+        profile.confirmed_by_user_at = None
 
         # Mandatory safety invariants on restore: dry-run ON, scheduler paused, approvals invalidated!
         prefs.scheduler_enabled = False
@@ -624,27 +733,8 @@ def restore_full_encrypted_backup(db: Session, raw_zip: bytes) -> dict[str, Any]
         _apply_preference_update(profile.preferences, prefs)
         _replace_skill_evidence(db, profile.id, ev_list)
 
-        # Restore binary files safely after verifying SHA-256
-        files_restored = 0
-        for kind, target_dir in (
-            ("uploads", settings.uploads_dir.resolve()),
-            ("exports", settings.exports_dir.resolve()),
-        ):
-            for entry in bundle["files"].get(kind, []):
-                fname = Path(str(entry.get("name") or "")).name
-                if not fname or fname != entry.get("name"):
-                    raise ValueError(f"Unsafe filename in backup: {entry.get('name')}")
-                raw = base64.b64decode(entry["b64"].encode("ascii"))
-                if hashlib.sha256(raw).hexdigest() != entry["sha256"]:
-                    raise ValueError(f"Corrupt file payload for {fname}")
-                dest = (target_dir / fname).resolve()
-                if not dest.is_relative_to(target_dir):
-                    raise ValueError("Path traversal blocked in backup restore")
-                dest.write_bytes(raw)
-                files_restored += 1
-
-        for r in bundle.get("resumes", []):
-            stored = str((settings.uploads_dir.resolve() / Path(r["stored_name"]).name).resolve()) if r.get("stored_name") else ""
+        for r in bundle["resumes"]:
+            stored = restore_file("uploads", r["stored_name"])
             db.add(
                 ResumeVersion(
                     profile_id=profile.id,
@@ -665,6 +755,8 @@ def restore_full_encrypted_backup(db: Session, raw_zip: bytes) -> dict[str, Any]
         job_id_map: dict[int, int] = {}
         for j in bundle.get("jobs_canonical", []):
             existing = db.query(JobCanonical).filter_by(dedup_fingerprint=j["dedup_fingerprint"]).first()
+            if existing is not None and existing.is_demo != j["is_demo"]:
+                raise ValueError("Cannot merge sample and live jobs")
             if existing is None:
                 existing = JobCanonical(
                     employer_name=j["employer_name"],
@@ -681,6 +773,24 @@ def restore_full_encrypted_backup(db: Session, raw_zip: bytes) -> dict[str, Any]
                     work_mode=j["work_mode"],
                     remote_scope=j["remote_scope"],
                     employment_type=j["employment_type"],
+                    remote_restrictions_text=j.get("remote_restrictions_text", ""),
+                    experience_min_years=j.get("experience_min_years"),
+                    experience_max_years=j.get("experience_max_years"),
+                    experience_strict=j.get("experience_strict", False),
+                    salary_min=j.get("salary_min"),
+                    salary_max=j.get("salary_max"),
+                    salary_currency=j.get("salary_currency", ""),
+                    salary_period=j.get("salary_period", ""),
+                    salary_known=j.get("salary_known", False),
+                    required_degree=j.get("required_degree", ""),
+                    degree_strict=j.get("degree_strict", False),
+                    injection_flags_json=j.get("injection_flags", []),
+                    posted_at=_parse_iso(j.get("posted_at")),
+                    expires_at=_parse_iso(j.get("expires_at")),
+                    verified_at=_parse_iso(j.get("verified_at")),
+                    first_seen_at=_parse_iso(j.get("first_seen_at")) or utcnow(),
+                    last_seen_at=_parse_iso(j.get("last_seen_at")) or utcnow(),
+                    content_version=j.get("content_version", 1),
                     required_skills_json=j["required_skills"],
                     preferred_skills_json=j["preferred_skills"],
                     description_sanitized=j["description_sanitized"],
@@ -699,11 +809,11 @@ def restore_full_encrypted_backup(db: Session, raw_zip: bytes) -> dict[str, Any]
         for a in bundle.get("applications", []):
             mapped_job = job_id_map.get(a["old_job_id"])
             if mapped_job is None:
-                continue
+                raise ValueError("Missing job for application")
             new_app = Application(
                 profile_id=profile.id,
                 job_canonical_id=mapped_job,
-                status=a["status"],
+                status="needs_verification" if a["status"] == "submitting" else a["status"],
                 submission_mode="dry_run",
                 screening_answers_json=a["screening_answers"],
                 unknown_questions_json=a["unknown_questions"],
@@ -722,7 +832,7 @@ def restore_full_encrypted_backup(db: Session, raw_zip: bytes) -> dict[str, Any]
 
         for art in bundle.get("artifacts", []):
             mapped_app = app_id_map.get(art["old_app_id"]) if art.get("old_app_id") else None
-            fpath = str((settings.exports_dir.resolve() / Path(art["file_name"]).name).resolve()) if art.get("file_name") else ""
+            fpath = restore_file("exports", art["file_name"])
             db.add(
                 Artifact(
                     profile_id=profile.id,
@@ -738,6 +848,15 @@ def restore_full_encrypted_backup(db: Session, raw_zip: bytes) -> dict[str, Any]
                 )
             )
 
+        db.flush()
+        for artifact in db.query(Artifact).filter_by(profile_id=profile.id).order_by(Artifact.id):
+            if artifact.application_id:
+                app = db.get(Application, artifact.application_id)
+                if artifact.artifact_type == "tailored_resume_pdf":
+                    app.tailored_resume_artifact_id = artifact.id
+                elif artifact.artifact_type == "cover_letter_pdf":
+                    app.cover_letter_artifact_id = artifact.id
+
         for sa in bundle.get("submission_attempts", []):
             mapped_app = app_id_map.get(sa["old_app_id"])
             if mapped_app:
@@ -748,7 +867,7 @@ def restore_full_encrypted_backup(db: Session, raw_zip: bytes) -> dict[str, Any]
                         submission_mode=sa["submission_mode"],
                         idempotency_key=sa["idempotency_key"],
                         attempt_status=sa["attempt_status"],
-                        dry_run=True,
+                        dry_run=sa["dry_run"],
                         target_url=sa["target_url"],
                         payload_hash=sa["payload_hash"],
                         external_reference=sa["external_reference"],
@@ -810,6 +929,24 @@ def restore_full_encrypted_backup(db: Session, raw_zip: bytes) -> dict[str, Any]
                 )
             )
 
+        for feedback in bundle["feedback"]:
+            db.add(Feedback(
+                profile_id=profile.id, job_canonical_id=job_id_map[feedback["old_job_id"]],
+                signal=feedback["signal"], reason=feedback["reason"], notes=feedback["notes"],
+                expected_eligibility=feedback.get("expected_eligibility", ""),
+            ))
+
+        for briefing in bundle["briefings"]:
+            highlights = briefing["highlights"]
+            for match in highlights.get("top_matches", []):
+                match["job_id"] = job_id_map[match["job_id"]]
+            db.add(DailyBriefing(
+                profile_id=profile.id, briefing_date=briefing["briefing_date"],
+                status=briefing["status"], summary_text=briefing["summary_text"],
+                highlights_json=highlights, partial_warnings_json=briefing["partial_warnings"],
+                notified_job_ids_json=[job_id_map[i] for i in briefing["notified_job_ids"] if i in job_id_map],
+            ))
+
         for oc in bundle.get("oauth_connections", []):
             db.add(
                 OAuthConnection(
@@ -825,9 +962,12 @@ def restore_full_encrypted_backup(db: Session, raw_zip: bytes) -> dict[str, Any]
                 )
             )
 
+        files_restored = len(file_paths)
         db.commit()
     except Exception:
         db.rollback()
+        for path in created_files:
+            path.unlink(missing_ok=True)
         raise
 
     log_audit_event(
