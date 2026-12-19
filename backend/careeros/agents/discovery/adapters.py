@@ -58,11 +58,15 @@ def _matches_role_keywords(text: str, query: DiscoveryQuery) -> bool:
     families = {classify_role_family(t) for t in terms} - {"other"}
     if classify_role_family(low) in families:
         return True
+    if "data_analyst" in families and re.search(
+        r"\b(?:data analytics|analytics (?:associate|analyst|intern)|bi developer|mis analyst|business intelligence)\b",
+        low,
+    ):
+        return True
     return bool(
         families
         and re.search(
-            r"\b(?:data analytics|analytics (?:associate|analyst|intern)|bi developer|"
-            r"mis analyst|decision science|machine learning|ai/ml|ml/ai|nlp|business intelligence)\b",
+            r"\b(?:machine learning|ai/ml|ml/ai|nlp|deep learning|decision science)\b",
             low,
         )
     )
@@ -125,7 +129,7 @@ def _select(rows: list[RawJobCandidate], query: DiscoveryQuery) -> list[RawJobCa
 def _terms(query: DiscoveryQuery) -> list[str]:
     return list(
         dict.fromkeys(t.split(" / ")[0].strip() for t in query.target_roles if t.strip())
-    ) or ["Data Analyst"]
+    ) or ["Data Scientist", "ML Engineer"]
 
 
 class JobsForceIndiaAdapter:
@@ -805,6 +809,7 @@ DEFAULT_BOARDS = {
     "lever": DEFAULT_LEVER_BOARDS,
     "ashby": DEFAULT_ASHBY_BOARDS,
     "smartrecruiters": DEFAULT_SMARTRECRUITERS_BOARDS,
+    "workable": [],
 }
 
 
@@ -1283,57 +1288,81 @@ class OptionalKeyedAdapter:
             )
 
         if self.source_key == "adzuna":
+            currency_by_country = {
+                "in": "INR",
+                "gb": "GBP",
+                "de": "EUR",
+                "nl": "EUR",
+                "fr": "EUR",
+                "ca": "CAD",
+                "au": "AUD",
+                "sg": "SGD",
+                "us": "USD",
+                "ch": "CHF",
+            }
+            countries = [
+                c.strip().lower()
+                for c in (self.settings.careeros_adzuna_countries or "in").split(",")
+                if c.strip().lower() in currency_by_country
+            ][:4] or ["in"]
             try:
                 q_str = " ".join(query.target_roles[:2]) or "Data Scientist"
-                status_code, final_url, raw, _ = await safe_fetch_bytes(
-                    client,
-                    "https://api.adzuna.com/v1/api/jobs/in/search/1",
-                    params={
-                        "app_id": self.settings.adzuna_app_id,
-                        "app_key": self.settings.adzuna_app_key,
-                        "what": q_str,
-                        "results_per_page": min(25, query.max_per_source),
-                    },
-                    timeout=15.0,
-                )
-                if status_code >= 400:
+                candidates = []
+                last_code = 200
+                for cc in countries:
+                    status_code, final_url, raw, _ = await safe_fetch_bytes(
+                        client,
+                        f"https://api.adzuna.com/v1/api/jobs/{cc}/search/1",
+                        params={
+                            "app_id": self.settings.adzuna_app_id,
+                            "app_key": self.settings.adzuna_app_key,
+                            "what": q_str,
+                            "results_per_page": min(25, query.max_per_source),
+                        },
+                        timeout=15.0,
+                    )
+                    last_code = status_code
+                    if status_code >= 400:
+                        continue
+                    data = json.loads(raw.decode("utf-8", errors="replace"))
+                    curr = currency_by_country[cc]
+                    for item in data.get("results", []):
+                        candidates.append(
+                            RawJobCandidate(
+                                source_key=self.source_key,
+                                external_id=f"{cc}:{item.get('id')}",
+                                source_url=str(item.get("redirect_url") or final_url),
+                                apply_url=str(item.get("redirect_url") or final_url),
+                                title=str(item.get("title") or ""),
+                                employer_name=str(
+                                    (item.get("company") or {}).get("display_name") or "Unknown"
+                                ),
+                                location_raw=str(
+                                    (item.get("location") or {}).get("display_name") or cc.upper()
+                                ),
+                                countries=[cc],
+                                description_html_or_text=str(item.get("description") or ""),
+                                salary_min=item.get("salary_min"),
+                                salary_max=item.get("salary_max"),
+                                salary_currency=curr if item.get("salary_min") else "",
+                                salary_period="annual" if item.get("salary_min") else "",
+                                posted_at=_parse_iso_dt(item.get("created")),
+                                attribution_text=f"Adzuna {cc.upper()} API",
+                            )
+                        )
+                if not candidates and last_code >= 400:
                     return AdapterResult(
                         source_key=self.source_key,
                         status="failed",
-                        http_status=status_code,
+                        http_status=last_code,
                         duration_ms=int((time.perf_counter() - t0) * 1000),
-                        error_message=f"Adzuna HTTP {status_code}",
+                        error_message=f"Adzuna HTTP {last_code}",
                     )
-                data = json.loads(raw.decode("utf-8", errors="replace"))
-                candidates = [
-                    RawJobCandidate(
-                        source_key=self.source_key,
-                        external_id=str(item.get("id")),
-                        source_url=str(item.get("redirect_url") or final_url),
-                        apply_url=str(item.get("redirect_url") or final_url),
-                        title=str(item.get("title") or ""),
-                        employer_name=str(
-                            (item.get("company") or {}).get("display_name") or "Unknown"
-                        ),
-                        location_raw=str(
-                            (item.get("location") or {}).get("display_name") or "India"
-                        ),
-                        countries=["in"],
-                        description_html_or_text=str(item.get("description") or ""),
-                        salary_min=item.get("salary_min"),
-                        salary_max=item.get("salary_max"),
-                        salary_currency="INR" if item.get("salary_min") else "",
-                        salary_period="annual" if item.get("salary_min") else "",
-                        posted_at=_parse_iso_dt(item.get("created")),
-                        attribution_text="Adzuna India API",
-                    )
-                    for item in data.get("results", [])
-                ]
                 return AdapterResult(
                     source_key=self.source_key,
                     status="success",
                     candidates=candidates,
-                    http_status=status_code,
+                    http_status=last_code,
                     duration_ms=int((time.perf_counter() - t0) * 1000),
                 )
             except Exception as exc:
@@ -1354,6 +1383,15 @@ class OptionalKeyedAdapter:
 
 
 def build_adapter_registry(settings: Settings | None = None) -> dict[str, DiscoveryAdapter]:
+    from careeros.agents.discovery.adapters_intl import (
+        JoobleAdapter,
+        NorwayNAVAdapter,
+        ReedUKAdapter,
+        SwedenJobSearchAdapter,
+        USAJOBSAdapter,
+        WorkableDirectAdapter,
+    )
+
     cfg = settings or get_settings()
     return {
         "freehire": FreehireIndiaAdapter(),
@@ -1366,12 +1404,18 @@ def build_adapter_registry(settings: Settings | None = None) -> dict[str, Discov
         "workingnomads": WorkingNomadsAdapter(),
         "weworkremotely": WeWorkRemotelyRSSAdapter(),
         "arbeitnow": ArbeitnowAdapter(),
+        "sweden_jobsearch": SwedenJobSearchAdapter(),
+        "norway_nav": NorwayNAVAdapter(cfg),
         "greenhouse_direct": GreenhouseDirectAdapter(),
         "lever_direct": LeverDirectAdapter(),
         "ashby_direct": AshbyDirectAdapter(),
         "smartrecruiters_direct": SmartRecruitersDirectAdapter(),
+        "workable_direct": WorkableDirectAdapter(),
         "hn_hiring": HNHiringAdapter(),
         "adzuna": OptionalKeyedAdapter("adzuna", cfg),
+        "jooble": JoobleAdapter(cfg),
+        "usajobs": USAJOBSAdapter(cfg),
+        "reed_uk": ReedUKAdapter(cfg),
         "exa": OptionalKeyedAdapter("exa", cfg),
         "brave_search": OptionalKeyedAdapter("brave_search", cfg),
         "jsearch": OptionalKeyedAdapter("jsearch", cfg),

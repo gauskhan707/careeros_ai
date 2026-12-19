@@ -330,6 +330,111 @@ DEFAULT_SOURCES_CATALOG.extend(
             "terms_notes": "Public read-only search. Preserve JobsForce attribution, listing and apply URLs.",
             "capabilities_json": ["regional_jobs", "monthly_pay", "fresher"],
         },
+        {
+            "name": "Sweden JobSearch (Arbetsförmedlingen)",
+            "adapter_key": "sweden_jobsearch",
+            "category": "international_portal",
+            "base_url": "https://jobsearch.api.jobtechdev.se/search",
+            "regions_json": ["SE"],
+            "capabilities_json": ["open_country_api", "cc0_public_domain"],
+            "access_method": "public_api",
+            "status": "disabled",
+            "requires_credentials": False,
+            "cost_per_call_usd": 0.0,
+            "rate_limit_rpm": 30,
+            "attribution_required": False,
+            "terms_notes": "CC0 open public domain API. Starts disabled until International Discovery is checked.",
+        },
+        {
+            "name": "Workable Direct Employer Boards",
+            "adapter_key": "workable_direct",
+            "category": "ats_direct",
+            "base_url": "https://apply.workable.com/api/v1/widget/accounts",
+            "regions_json": ["IN", "GLOBAL"],
+            "capabilities_json": ["direct_ats", "verified_open"],
+            "access_method": "public_api",
+            "status": "active",
+            "requires_credentials": False,
+            "cost_per_call_usd": 0.0,
+            "rate_limit_rpm": 20,
+            "attribution_required": False,
+            "terms_notes": "Permitted public Workable widget GET API for approved tenant boards.",
+        },
+        {
+            "name": "Norway NAV Arbeidsplassen (Keyed)",
+            "adapter_key": "norway_nav",
+            "category": "international_portal",
+            "base_url": "https://arbeidsplassen.nav.no/public-feed/api/v1/ads",
+            "regions_json": ["NO"],
+            "capabilities_json": ["open_country_api", "deep_link_required"],
+            "access_method": "keyed_api",
+            "status": "disabled",
+            "requires_credentials": True,
+            "cost_per_call_usd": 0.0,
+            "rate_limit_rpm": 20,
+            "attribution_required": True,
+            "terms_notes": "Free NAV token required (NORWAY_NAV_TOKEN); sync deletions & deep-link outward.",
+        },
+        {
+            "name": "Jooble Multi-Country API (Keyed)",
+            "adapter_key": "jooble",
+            "category": "international_portal",
+            "base_url": "https://jooble.org/api",
+            "regions_json": ["IN", "GLOBAL"],
+            "capabilities_json": ["multi_country", "city_search"],
+            "access_method": "keyed_api",
+            "status": "disabled",
+            "requires_credentials": True,
+            "cost_per_call_usd": 0.0,
+            "rate_limit_rpm": 20,
+            "attribution_required": True,
+            "terms_notes": "Disabled until JOOBLE_API_KEY configured.",
+        },
+        {
+            "name": "USAJOBS Federal API (Keyed)",
+            "adapter_key": "usajobs",
+            "category": "international_portal",
+            "base_url": "https://data.usajobs.gov/api/search",
+            "regions_json": ["US"],
+            "capabilities_json": ["us_citizenship_flagged"],
+            "access_method": "keyed_api",
+            "status": "disabled",
+            "requires_credentials": True,
+            "cost_per_call_usd": 0.0,
+            "rate_limit_rpm": 20,
+            "attribution_required": True,
+            "terms_notes": "Disabled until USAJOBS_API_KEY + USAJOBS_USER_AGENT set; federal US citizenship required.",
+        },
+        {
+            "name": "Reed UK API (Keyed)",
+            "adapter_key": "reed_uk",
+            "category": "international_portal",
+            "base_url": "https://www.reed.co.uk/api/1.0/search",
+            "regions_json": ["GB"],
+            "capabilities_json": ["uk_jobs", "gbp_salary"],
+            "access_method": "keyed_api",
+            "status": "disabled",
+            "requires_credentials": True,
+            "cost_per_call_usd": 0.0,
+            "rate_limit_rpm": 20,
+            "attribution_required": True,
+            "terms_notes": "Disabled until REED_API_KEY set.",
+        },
+        {
+            "name": "Youth4work India (Evaluated · Manual only)",
+            "adapter_key": "youth4work",
+            "category": "india_portal",
+            "base_url": "https://www.youth4work.com/jobs",
+            "regions_json": ["IN"],
+            "capabilities_json": ["manual_only"],
+            "access_method": "disabled_restricted",
+            "status": "disabled",
+            "requires_credentials": False,
+            "cost_per_call_usd": 0.0,
+            "rate_limit_rpm": 0,
+            "attribution_required": True,
+            "terms_notes": "No public unauthenticated bulk REST job API verified; keep Manual only.",
+        },
     ]
 )
 
@@ -396,6 +501,8 @@ def enrich_employer_from_candidate(db: Session, cand: RawJobCandidate) -> Employ
         ats_platform = "ashby"
     elif "smartrecruiters.com/" in url_low:
         ats_platform = "smartrecruiters"
+    elif "workable.com/" in url_low:
+        ats_platform = "workable"
 
     india_present = "in" in [c.lower() for c in cand.countries] or any(
         k in cand.location_raw.lower()
@@ -421,6 +528,7 @@ def enrich_employer_from_candidate(db: Session, cand: RawJobCandidate) -> Employ
         "job-boards.greenhouse.io",
         "jobs.ashbyhq.com",
         "jobs.smartrecruiters.com",
+        "apply.workable.com",
     } and re.fullmatch(r"[a-zA-Z0-9_-]{1,90}", parts[0]):
         ats_slug = parts[0]
     if emp is None:
@@ -453,6 +561,7 @@ BOARD_HOSTS = {
     "jobs.smartrecruiters.com": "smartrecruiters",
     "boards.greenhouse.io": "greenhouse",
     "job-boards.greenhouse.io": "greenhouse",
+    "apply.workable.com": "workable",
 }
 
 
@@ -480,9 +589,38 @@ def propose_board(db: Session, url: str) -> Source | None:
 
     board = board_identity(url)
     if not board:
+        # Handle Workday links as quarantined manual/reviewed-only domain records (never auto-scraped)
+        try:
+            parsed = urlparse(url)
+            host = (parsed.hostname or "").lower()
+            if parsed.scheme == "https" and host.endswith(".myworkdayjobs.com"):
+                key = "watch_workday_" + hashlib.sha256(host.encode()).hexdigest()[:24]
+                if not db.query(Source).filter_by(adapter_key=key).first():
+                    src = Source(
+                        name=f"Workday Careers · {host}",
+                        adapter_key=key,
+                        category="watchlist",
+                        base_url=f"https://{host}",
+                        regions_json=["UNKNOWN"],
+                        capabilities_json=["manual_only", "workday_reviewed_only"],
+                        access_method="quarantined",
+                        status="quarantined",
+                        approved_by_user=False,
+                        requires_credentials=False,
+                        credentials_configured=False,
+                        rate_limit_rpm=0,
+                        cost_per_call_usd=0.0,
+                        attribution_required=True,
+                        terms_notes="Workday career tenant held as reviewed-only / Manual only without tenant API credentials.",
+                    )
+                    db.add(src)
+                    db.flush()
+                    return src
+        except ValueError:
+            pass
         return None
     platform, slug = board
-    if any(key.casefold() == slug.casefold() for key, _ in DEFAULT_BOARDS[platform]):
+    if any(key.casefold() == slug.casefold() for key, _ in DEFAULT_BOARDS.get(platform, [])):
         return None
     key = "watch_" + platform + "_" + hashlib.sha256(slug.casefold().encode()).hexdigest()[:24]
     if db.query(Source).filter_by(adapter_key=key).first():
@@ -617,6 +755,115 @@ def discover_new_sources_quarantined(db: Session, candidates: list[RawJobCandida
     return newly_quarantined
 
 
+def extract_jsonld_job_posting(html_text: str) -> dict[str, Any]:
+    """Safely extract Schema.org JobPosting fields from untrusted HTML without running scripts."""
+    import json
+
+    soup = BeautifulSoup(html_text, "html.parser")
+    for tag in soup.find_all("script", attrs={"type": re.compile(r"application/ld\+json", re.I)}):
+        raw = tag.string or tag.get_text() or ""
+        if not raw.strip() or len(raw) > 200_000:
+            continue
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        nodes = payload if isinstance(payload, list) else (payload.get("@graph", [payload]) if isinstance(payload, dict) else [])
+        for node in nodes:
+            if isinstance(node, dict) and node.get("@type") == "JobPosting":
+                org = node.get("hiringOrganization") or {}
+                emp_name = org.get("name", "") if isinstance(org, dict) else ""
+                loc_raw = ""
+                jloc = node.get("jobLocation")
+                if isinstance(jloc, list) and jloc:
+                    jloc = jloc[0]
+                if isinstance(jloc, dict):
+                    addr = jloc.get("address") or {}
+                    if isinstance(addr, dict):
+                        loc_raw = ", ".join(
+                            str(addr.get(k) or "")
+                            for k in ("addressLocality", "addressRegion", "addressCountry")
+                            if addr.get(k)
+                        )
+                if node.get("jobLocationType") == "TELECOMMUTE":
+                    loc_raw = f"Remote · {loc_raw}".strip(" ·")
+                return {
+                    "title": sanitize_untrusted_text(str(node.get("title") or ""), max_chars=240).clean_text,
+                    "employer_name": sanitize_untrusted_text(str(emp_name), max_chars=200).clean_text,
+                    "location_raw": sanitize_untrusted_text(loc_raw, max_chars=200).clean_text,
+                    "employment_type_hint": str(node.get("employmentType") or "")[:40],
+                    "description": sanitize_untrusted_text(str(node.get("description") or "")).clean_text,
+                    "valid_through": str(node.get("validThrough") or "")[:40],
+                }
+    return {}
+
+
+async def verify_employer_careers_link(
+    client: httpx.AsyncClient, employer_site_url: str, tenant_url: str
+) -> dict[str, Any]:
+    """Confirm whether an employer's own career page references the claimed recruiting tenant URL."""
+    validate_link(employer_site_url)
+    validate_link(tenant_url)
+    tenant_host = (urlparse(tenant_url).hostname or "").lower()
+    tenant_slug = urlparse(tenant_url).path.strip("/").split("/")[0].lower()
+    code, final_url, raw, _ = await safe_fetch_bytes(
+        client, employer_site_url, timeout=10.0, max_bytes=2 * 1024 * 1024
+    )
+    if code >= 400:
+        return {"verified": False, "http_status": code, "reason": f"HTTP {code}"}
+    html = raw.decode("utf-8", errors="replace").lower()
+    linked = tenant_host in html and (not tenant_slug or tenant_slug in html)
+    return {
+        "verified": linked,
+        "http_status": code,
+        "final_url": final_url,
+        "tenant_host": tenant_host,
+        "tenant_slug": tenant_slug,
+    }
+
+
+def find_ambiguous_job_merges(db: Session) -> list[dict[str, Any]]:
+    """Surface potential duplicate/cross-location openings for manual review (S10)."""
+    from careeros.db.models import JobCanonical
+
+    rows = (
+        db.query(JobCanonical)
+        .filter(JobCanonical.is_demo.is_(False))
+        .order_by(JobCanonical.id.desc())
+        .limit(250)
+        .all()
+    )
+    by_slug: dict[str, list[JobCanonical]] = {}
+    for r in rows:
+        slug = normalize_employer_slug(r.employer_name)
+        if slug != "unknown-employer":
+            by_slug.setdefault(slug, []).append(r)
+
+    candidates: list[dict[str, Any]] = []
+    for slug, group in by_slug.items():
+        for i in range(len(group)):
+            for j in range(i + 1, len(group)):
+                a, b = group[i], group[j]
+                t1 = set(re.findall(r"[a-z0-9]+", a.canonical_title.lower()))
+                t2 = set(re.findall(r"[a-z0-9]+", b.canonical_title.lower()))
+                if not t1 or not t2:
+                    continue
+                jaccard = len(t1 & t2) / len(t1 | t2)
+                if jaccard >= 0.75 and (
+                    a.requisition_id == b.requisition_id or not a.requisition_id or not b.requisition_id
+                ):
+                    candidates.append(
+                        {
+                            "employer_slug": slug,
+                            "similarity": round(jaccard, 2),
+                            "job_a": {"id": a.id, "title": a.canonical_title, "city": a.city or a.location_raw, "req": a.requisition_id, "url": a.official_apply_url},
+                            "job_b": {"id": b.id, "title": b.canonical_title, "city": b.city or b.location_raw, "req": b.requisition_id, "url": b.official_apply_url},
+                            "reason": "Shared requisition ID across locations" if (a.requisition_id and a.requisition_id == b.requisition_id) else "Similar title at same employer without shared requisition ID",
+                        }
+                    )
+    return candidates[:30]
+
+
 async def inspect_public_job_url(
     db: Session,
     *,
@@ -675,15 +922,17 @@ async def inspect_public_job_url(
         }
 
     host = urlparse(final_url).netloc or "Manual URL"
+    jsonld = extract_jsonld_job_posting(manual_description) if "<script" in (manual_description or "").lower() else {}
     cand = RawJobCandidate(
         source_key="manual_url_inspector",
         external_id=final_url,
         source_url=final_url,
         apply_url=final_url,
-        title=extracted_title or "Inspected Job Posting",
-        employer_name=employer_override or host,
-        location_raw=location_override,
-        description_html_or_text=extracted_desc,
+        title=extracted_title or jsonld.get("title") or "Inspected Job Posting",
+        employer_name=employer_override or jsonld.get("employer_name") or host,
+        location_raw=location_override or jsonld.get("location_raw") or "",
+        employment_type_hint=jsonld.get("employment_type_hint") or "",
+        description_html_or_text=jsonld.get("description") or extracted_desc,
         is_direct_ats=False,
         attribution_text="Manual URL Inspector",
     )

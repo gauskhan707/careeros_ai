@@ -64,6 +64,12 @@ class Settings(BaseSettings):
 
     adzuna_app_id: str = Field(default="")
     adzuna_app_key: str = Field(default="")
+    careeros_adzuna_countries: str = Field(default="in,gb,de,nl,ca,au,sg")
+    jooble_api_key: str = Field(default="", repr=False)
+    usajobs_api_key: str = Field(default="", repr=False)
+    usajobs_user_agent: str = Field(default="")
+    reed_api_key: str = Field(default="", repr=False)
+    norway_nav_token: str = Field(default="", repr=False)
     tavily_api_key: str = Field(default="", repr=False)
     brave_search_api_key: str = Field(default="", repr=False)
     careeros_brave_max_cost_per_request_usd: float | None = Field(default=None, ge=0.0)
@@ -121,6 +127,10 @@ class Settings(BaseSettings):
             "anthropic_llm": bool(self.anthropic_api_key.strip()),
             "gemini_llm": bool(self.gemini_api_key.strip()),
             "adzuna": bool(self.adzuna_app_id.strip() and self.adzuna_app_key.strip()),
+            "jooble": bool(self.jooble_api_key.strip()),
+            "usajobs": bool(self.usajobs_api_key.strip() and self.usajobs_user_agent.strip()),
+            "reed_uk": bool(self.reed_api_key.strip()),
+            "norway_nav": bool(self.norway_nav_token.strip()),
             "brave_search": bool(self.brave_search_api_key.strip()),
             "exa": bool(self.exa_api_key.strip()),
             "jsearch": bool(self.jsearch_api_key.strip()),

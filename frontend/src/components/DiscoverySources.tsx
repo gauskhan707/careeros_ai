@@ -19,6 +19,8 @@ export const DiscoverySources: React.FC<Props> = ({
   const [lastRun, setLastRun] = useState<Record<string, unknown> | null>(null);
   const [budgets, setBudgets] = useState<Record<string, unknown> | null>(null);
   const [recentRuns, setRecentRuns] = useState<Array<Record<string, unknown>>>([]);
+  const [planPreview, setPlanPreview] = useState<Record<string, unknown> | null>(null);
+  const [inventory, setInventory] = useState<Array<Record<string, unknown>>>([]);
   const [inspectUrl, setInspectUrl] = useState("");
   const [inspectEmployer, setInspectEmployer] = useState("");
   const [inspectTitle, setInspectTitle] = useState("");
@@ -36,7 +38,15 @@ export const DiscoverySources: React.FC<Props> = ({
       .listDiscoveryRuns()
       .then(setRecentRuns)
       .catch(() => {});
-  }, [sources.length, lastRun]);
+    void api
+      .previewDiscoveryPlan(workflowScope === "all" ? "india" : workflowScope)
+      .then(setPlanPreview)
+      .catch(() => {});
+    void api
+      .listSourceInventory()
+      .then((res) => setInventory(res.items || []))
+      .catch(() => {});
+  }, [sources.length, lastRun, workflowScope]);
 
   const handleRunLive = async () => {
     setRunning(true);
@@ -258,10 +268,26 @@ export const DiscoverySources: React.FC<Props> = ({
       <IndiaJobShortlist onCompleted={onDiscoveryCompleted} />
 
       {recentRuns.length > 0 && (
-        <section className="card" aria-label="Recent discovery runs and funnel">
+        <section className="card" aria-label="Coverage Funnel and Run Diagnostics">
           <h3 className="card-title" style={{ marginBottom: "8px" }}>
-            Recent Discovery Runs ({recentRuns.length})
+            Coverage Funnel & Recent Discovery Runs ({recentRuns.length})
           </h3>
+          {planPreview && (
+            <div
+              style={{
+                padding: "8px 10px",
+                marginBottom: "8px",
+                background: "var(--surface-muted)",
+                borderRadius: "8px",
+                fontSize: "0.83rem",
+              }}
+            >
+              <strong>Next Planned Rotation ({String(planPreview.workflow_scope)}):</strong>{" "}
+              Cities: {Array.isArray(planPreview.selected_cities) ? planPreview.selected_cities.join(", ") : ""} ·{" "}
+              Est. free calls: {String(planPreview.estimated_free_api_calls ?? 0)} ·{" "}
+              Pay-as-you-go: OFF
+            </div>
+          )}
           <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "0.84rem" }}>
             {recentRuns.slice(0, 4).map((run) => (
               <div
@@ -277,19 +303,59 @@ export const DiscoverySources: React.FC<Props> = ({
                 </strong>{" "}
                 — status: {String(run.status)}
                 {Array.isArray(run.provider_runs) && run.provider_runs.length > 0 && (
-                  <span>
-                    {" · "}
-                    {run.provider_runs
-                      .map(
-                        (pr: Record<string, unknown>) =>
-                          `${String(pr.source_key)} [${String(pr.status)}: ${String(pr.items_new ?? 0)} new / ${String(pr.items_deduped ?? 0)} dup]`,
-                      )
-                      .join(", ")}
-                  </span>
+                  <ul style={{ margin: "6px 0 0", paddingLeft: "18px" }}>
+                    {run.provider_runs.map((pr: Record<string, unknown>) => {
+                      const f = (pr.funnel as Record<string, unknown>) || {};
+                      return (
+                        <li key={String(pr.id)}>
+                          <strong>{String(pr.source_key)}</strong> [{String(f.status_label || pr.status)}]: raw{" "}
+                          {String(f.raw_returned ?? pr.items_fetched ?? 0)} → invalid{" "}
+                          {String(f.invalid_rejected ?? 0)} → dup{" "}
+                          {String(f.duplicates_merged ?? pr.items_deduped ?? 0)} → new{" "}
+                          {String(f.new_created ?? pr.items_new ?? 0)} ({String(pr.duration_ms ?? 0)} ms)
+                        </li>
+                      );
+                    })}
+                  </ul>
                 )}
               </div>
             ))}
           </div>
+        </section>
+      )}
+      {inventory.length > 0 && (
+        <section className="card" aria-label="Documented Source Inventory and Manual Search Links">
+          <details>
+            <summary style={{ cursor: "pointer", fontWeight: 700 }}>
+              Full Source Inventory & Manual Portals ({inventory.length} documented targets)
+            </summary>
+            <div style={{ marginTop: "10px", display: "flex", flexDirection: "column", gap: "6px", fontSize: "0.83rem" }}>
+              {inventory.map((item) => (
+                <div
+                  key={String(item.source_id)}
+                  style={{
+                    padding: "6px 10px",
+                    borderBottom: "1px solid var(--border)",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: "12px",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div>
+                    <strong>{String(item.source_id)} · {String(item.name)}</strong>{" "}
+                    <span className="badge badge-neutral">{String(item.access_method)}</span>
+                    <div style={{ color: "var(--text-muted)" }}>{String(item.status_reason || "")}</div>
+                  </div>
+                  {Boolean(item.manual_search_url) && (
+                    <a href={String(item.manual_search_url)} target="_blank" rel="noopener noreferrer">
+                      Open manual / docs link
+                    </a>
+                  )}
+                </div>
+              ))}
+            </div>
+          </details>
         </section>
       )}
 
@@ -380,7 +446,7 @@ export const DiscoverySources: React.FC<Props> = ({
           }}
         >
           <label className="field" style={{ flex: "1 1 260px" }}>
-            Employer board URL · Greenhouse, Lever, Ashby or SmartRecruiters
+            Employer board URL · Greenhouse, Lever, Ashby, SmartRecruiters, Workable or Workday
             <input
               required
               name="url"

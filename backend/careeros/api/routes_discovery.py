@@ -55,10 +55,104 @@ def add_board(payload: InspectUrlRequest, db: Session = Depends(get_db)):
     board = propose_board(db, payload.url)
     if not board:
         raise HTTPException(
-            422, "Use a new public job board URL from Greenhouse, Ashby, Lever or SmartRecruiters"
+            422,
+            "Use a new public job board URL from Greenhouse, Ashby, Lever, SmartRecruiters, Workable or Workday",
         )
     db.commit()
     return {"id": board.id, "status": board.status}
+
+
+@router.get("/inventory")
+def read_source_inventory(
+    role: str = "Data Scientist",
+    city: str = "Mumbai",
+) -> dict[str, Any]:
+    from careeros.agents.discovery.inventory import get_full_inventory
+
+    items = get_full_inventory(role=role, city=city)
+    return {"total": len(items), "role": role, "city": city, "items": items}
+
+
+class InventoryImportItem(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    url: str = Field(min_length=8, max_length=1000)
+    regions: list[str] = Field(default_factory=lambda: ["UNKNOWN"])
+    notes: str = Field(default="", max_length=400)
+
+
+@router.post("/inventory/import")
+def import_inventory_source(
+    payload: InventoryImportItem, db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    import hashlib
+    from careeros.agents.discovery.inventory import validate_imported_inventory_entry
+
+    try:
+        clean = validate_imported_inventory_entry(payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    key = "imported_" + hashlib.sha256(clean["base_url"].encode()).hexdigest()[:24]
+    existing = db.query(Source).filter_by(adapter_key=key).first()
+    if existing:
+        return {"id": existing.id, "status": existing.status, "created": False}
+    src = Source(
+        name=clean["name"],
+        adapter_key=key,
+        category="imported",
+        base_url=clean["base_url"],
+        regions_json=clean["regions_json"],
+        capabilities_json=["manual_only", "imported_inventory"],
+        access_method="quarantined",
+        status="quarantined",
+        approved_by_user=False,
+        requires_credentials=False,
+        credentials_configured=False,
+        cost_per_call_usd=0.0,
+        rate_limit_rpm=5,
+        attribution_required=True,
+        terms_notes=clean["terms_notes"],
+    )
+    db.add(src)
+    db.commit()
+    return {"id": src.id, "status": src.status, "created": True}
+
+
+@router.get("/plan/preview")
+def preview_rotation_plan(
+    workflow_scope: str = "india",
+    max_cities: int = 3,
+    batch_index: int = 0,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    from careeros.orchestrator.planner import build_rotation_plan
+
+    return build_rotation_plan(
+        db,
+        workflow_scope=workflow_scope,
+        max_cities_per_batch=max_cities,
+        batch_index=batch_index,
+    )
+
+
+@router.get("/geography/presets")
+def read_geography_presets(city: str = "") -> dict[str, Any]:
+    from careeros.agents.discovery.inventory import (
+        MARKET_CITY_PRESETS,
+        compute_city_distance_from_mumbai,
+    )
+
+    dist, note = compute_city_distance_from_mumbai(city) if city else (None, "Provide ?city= to check Mumbai distance")
+    return {
+        "markets": MARKET_CITY_PRESETS,
+        "distance_check": {"city": city, "distance_km": dist, "note": note},
+    }
+
+
+@router.get("/ambiguous-merges")
+def list_ambiguous_merges(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    from careeros.agents.discovery.workers import find_ambiguous_job_merges
+
+    return find_ambiguous_job_merges(db)
 
 
 @router.get("/sources")

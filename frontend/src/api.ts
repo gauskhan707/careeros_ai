@@ -106,6 +106,14 @@ export const api = {
     );
   },
   listSources: () => request<Array<Record<string, unknown>>>('/api/discovery/sources'),
+  listSourceInventory: (role = 'Data Scientist', city = 'Mumbai') =>
+    request<{ total: number; items: Array<Record<string, unknown>> }>(
+      `/api/discovery/inventory?role=${encodeURIComponent(role)}&city=${encodeURIComponent(city)}`,
+    ),
+  previewDiscoveryPlan: (workflowScope = 'india', batchIndex = 0) =>
+    request<Record<string, unknown>>(
+      `/api/discovery/plan/preview?workflow_scope=${encodeURIComponent(workflowScope)}&batch_index=${batchIndex}`,
+    ),
   listDiscoveryRuns: () => request<Array<Record<string, unknown>>>('/api/discovery/runs?limit=10'),
   getDiscoveryBudgets: () => request<Record<string, unknown>>('/api/discovery/budgets'),
   runDiscovery: (
