@@ -12,8 +12,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from careeros.agents.applications.comms_interviews import (
+    draft_reply_for_communication,
     execute_approved_outreach,
     record_inbound_communication,
+    relink_communication,
     request_outreach_approval,
     schedule_interview_with_prep,
 )
@@ -109,6 +111,15 @@ class InterviewCreateIn(BaseModel):
     scheduled_at: datetime | None = None
     mode: str = "video"
     meeting_link: str = ""
+    is_practice: bool | None = None
+    source_timezone: str = "Asia/Kolkata"
+    source_communication_id: int | None = None
+    invite_status: str | None = None
+
+
+class RelinkIn(BaseModel):
+    application_id: int | None = None
+    undo: bool = False
 
 
 @router.get("")
@@ -208,7 +219,13 @@ def list_applications(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
                         "id": iv.id,
                         "round_name": iv.round_name,
                         "scheduled_at": iv.scheduled_at,
+                        "source_timezone": iv.source_timezone,
+                        "scheduled_at_ist": iv.scheduled_at_ist,
                         "mode": iv.mode,
+                        "is_practice": iv.is_practice,
+                        "invite_status": iv.invite_status,
+                        "calendar_event_id": iv.calendar_event_id,
+                        "source_communication_id": iv.source_communication_id,
                         "prep_brief": iv.prep_brief_json,
                         "mock_questions": iv.mock_questions_json,
                         "status": iv.status,
@@ -427,11 +444,18 @@ def list_communications(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
         {
             "id": c.id,
             "application_id": c.application_id,
+            "previous_application_id": c.previous_application_id,
             "channel": c.channel,
             "direction": c.direction,
             "subject": c.subject,
             "counterparty": c.counterparty,
             "body_sanitized": c.body_sanitized,
+            "snippet": c.snippet,
+            "external_message_id": c.external_message_id,
+            "classification": c.classification,
+            "classification_confidence": c.classification_confidence,
+            "linkage_method": c.linkage_method,
+            "is_unread": c.is_unread,
             "approval_id": c.approval_id,
             "status": c.status,
             "occurred_at": c.occurred_at,
@@ -449,7 +473,38 @@ def ingest_inbound(payload: InboundCommIn, db: Session = Depends(get_db)) -> dic
         body_text=payload.body_text,
         external_thread_id=payload.external_thread_id,
     )
-    return {"id": c.id, "matched_application_id": c.application_id, "status": c.status}
+    return {
+        "id": c.id,
+        "matched_application_id": c.application_id,
+        "classification": c.classification,
+        "classification_confidence": c.classification_confidence,
+        "linkage_method": c.linkage_method,
+        "status": c.status,
+    }
+
+
+@router.post("/communications/{comm_id}/relink")
+def relink_comm(comm_id: int, payload: RelinkIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        c = relink_communication(
+            db, comm_id=comm_id, application_id=payload.application_id, undo=payload.undo
+        )
+        return {
+            "id": c.id,
+            "application_id": c.application_id,
+            "previous_application_id": c.previous_application_id,
+            "linkage_method": c.linkage_method,
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/communications/{comm_id}/draft-reply")
+def draft_reply(comm_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        return draft_reply_for_communication(db, comm_id=comm_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.post("/{app_id}/outreach/approval")
@@ -492,10 +547,18 @@ def create_interview(
             scheduled_at=payload.scheduled_at,
             mode=payload.mode,
             meeting_link=payload.meeting_link,
+            is_practice=payload.is_practice,
+            source_timezone=payload.source_timezone,
+            source_communication_id=payload.source_communication_id,
+            invite_status=payload.invite_status,
         )
         return {
             "id": iv.id,
             "round_name": iv.round_name,
+            "is_practice": iv.is_practice,
+            "source_timezone": iv.source_timezone,
+            "scheduled_at_ist": iv.scheduled_at_ist,
+            "invite_status": iv.invite_status,
             "prep_brief": iv.prep_brief_json,
             "mock_questions": iv.mock_questions_json,
             "status": iv.status,

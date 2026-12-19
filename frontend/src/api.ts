@@ -3,6 +3,7 @@ import type {
   CommunicationData,
   DailyBriefingData,
   JobItem,
+  OAuthConnectionData,
   ProfileData,
   ResumeVersion,
   SystemStatus,
@@ -295,12 +296,54 @@ export const api = {
     ),
   scheduleInterview: (
     appId: number,
-    payload: { round_name: string; mode: string; scheduled_at?: string; meeting_link?: string },
+    payload: {
+      round_name: string;
+      mode: string;
+      scheduled_at?: string;
+      meeting_link?: string;
+      is_practice?: boolean;
+      source_timezone?: string;
+    },
   ) =>
     request<Record<string, unknown>>(`/api/applications/${appId}/interviews`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+    }),
+  relinkCommunication: (commId: number, applicationId: number | null, undo = false) =>
+    post<Record<string, unknown>>(`/api/applications/communications/${commId}/relink`, {
+      application_id: applicationId,
+      undo,
+    }),
+  draftReply: (commId: number) =>
+    post<Record<string, unknown>>(`/api/applications/communications/${commId}/draft-reply`, {}),
+  getGoogleOAuthStatus: () =>
+    request<{
+      google_client_configured: boolean;
+      redirect_uri: string;
+      scope_options: Record<string, { service: string; scopes: string[]; tradeoff_note: string }>;
+      connections: OAuthConnectionData[];
+    }>('/api/integrations/google/oauth/status'),
+  startGoogleOAuth: (scopeMode: 'gmail_metadata' | 'gmail_readonly' | 'calendar_readonly') =>
+    post<Record<string, unknown>>('/api/integrations/google/oauth/start', { scope_mode: scopeMode }),
+  pauseGoogleOAuth: (connId: number, paused: boolean) =>
+    post<Record<string, unknown>>(`/api/integrations/google/oauth/${connId}/pause`, { paused }),
+  revokeGoogleOAuth: (connId: number, deleteRecord = false) =>
+    request<Record<string, unknown>>(
+      deleteRecord
+        ? `/api/integrations/google/oauth/${connId}`
+        : `/api/integrations/google/oauth/${connId}/revoke`,
+      { method: deleteRecord ? 'DELETE' : 'POST' },
+    ),
+  syncGmailConnection: (connectionId: number) =>
+    post<Record<string, unknown>>('/api/integrations/google/gmail/sync', {
+      connection_id: connectionId,
+      confirm_read: true,
+    }),
+  syncCalendarConnection: (connectionId: number) =>
+    post<Record<string, unknown>>('/api/integrations/google/calendar/sync', {
+      connection_id: connectionId,
+      confirm_read: true,
     }),
   getBriefings: () => request<DailyBriefingData[]>('/api/ops/briefings'),
   getSchedulerStatus: () => request<Record<string, unknown>>('/api/ops/scheduler'),

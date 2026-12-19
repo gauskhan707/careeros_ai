@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
-import { Calendar, Mail, Send } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Calendar, Link2, Mail, PauseCircle, PlayCircle, RefreshCw, Send, Shield, Trash2 } from 'lucide-react';
 import { api } from '../api';
-import type { ApplicationData, CommunicationData } from '../types';
+import type { ApplicationData, CommunicationData, OAuthConnectionData } from '../types';
 
 interface Props {
   applications: ApplicationData[];
@@ -22,8 +22,28 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
   const [error, setError] = useState('');
 
   const [when, setWhen] = useState('');
+  const [sourceTz, setSourceTz] = useState('Asia/Kolkata');
+  const [isPractice, setIsPractice] = useState(true);
+  const [oauthState, setOauthState] = useState<{
+    google_client_configured: boolean;
+    redirect_uri: string;
+    connections: OAuthConnectionData[];
+  } | null>(null);
+  const [oauthStartInfo, setOauthStartInfo] = useState<Record<string, unknown> | null>(null);
   const [preview, setPreview] = useState<Array<Record<string, string>> | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const loadOAuth = async () => {
+    try {
+      setOauthState(await api.getGoogleOAuthStatus());
+    } catch {
+      // keep UI clean when endpoint unavailable in isolated component test
+    }
+  };
+  useEffect(() => {
+    void loadOAuth();
+  }, []);
+
   const action = async (fn: () => Promise<void>) => {
     setBusy(true);
     setError('');
@@ -47,6 +67,8 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
         round_name: roundName,
         mode: 'video',
         scheduled_at: when ? new Date(when).toISOString() : undefined,
+        is_practice: when ? isPractice : true,
+        source_timezone: sourceTz,
       });
       await onRefresh();
       setMsg('Interview prep saved locally. No invitations sent.');
@@ -108,6 +130,169 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
           {msg}
         </div>
       )}
+
+      <section className="card" aria-labelledby="oauth-heading">
+        <div className="card-header">
+          <div>
+            <h2 id="oauth-heading" className="card-title">
+              <Shield size={16} style={{ verticalAlign: 'middle' }} /> Google OAuth PKCE & Read-Only Scopes
+            </h2>
+            <p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: '0.84rem' }}>
+              Narrow read-only authorization (`gmail.metadata` or `gmail.readonly`, plus separate
+              `calendar.readonly`). Never grants send, delete, or auto-RSVP write scopes.
+            </p>
+          </div>
+          <span className={`badge ${oauthState?.google_client_configured ? 'badge-live' : 'badge-warn'}`}>
+            {oauthState?.google_client_configured ? 'Client Configured' : 'Needs GOOGLE_CLIENT_ID'}
+          </span>
+        </div>
+        <div className="actions">
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() =>
+              void action(async () => {
+                setOauthStartInfo(await api.startGoogleOAuth('gmail_metadata'));
+                await loadOAuth();
+              })
+            }
+          >
+            Connect Gmail Metadata (Minimal)
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() =>
+              void action(async () => {
+                setOauthStartInfo(await api.startGoogleOAuth('gmail_readonly'));
+                await loadOAuth();
+              })
+            }
+          >
+            Connect Gmail Read-Only
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() =>
+              void action(async () => {
+                setOauthStartInfo(await api.startGoogleOAuth('calendar_readonly'));
+                await loadOAuth();
+              })
+            }
+          >
+            Connect Calendar Read-Only
+          </button>
+        </div>
+        {oauthStartInfo && (
+          <div style={{ marginTop: '8px', fontSize: '0.82rem', padding: '8px', background: 'var(--surface-muted)', borderRadius: '8px' }}>
+            <strong>Scope Note:</strong> {String(oauthStartInfo.tradeoff_note || '')}
+            <div style={{ wordBreak: 'break-all', marginTop: '4px' }}>
+              PKCE Challenge Ready ({String(oauthStartInfo.service)} · {String(oauthStartInfo.scope_mode)}).
+              {oauthStartInfo.requires_live_credentials
+                ? ' Configure GOOGLE_CLIENT_ID to open Google consent screen.'
+                : ' Open authorization URL to complete login.'}
+            </div>
+          </div>
+        )}
+        {(oauthState?.connections || []).length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '10px' }}>
+            {(oauthState?.connections || []).map((conn) => (
+              <div
+                key={conn.id}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '8px',
+                  border: '1px solid var(--border)',
+                  borderRadius: '8px',
+                  padding: '8px 10px',
+                  fontSize: '0.82rem',
+                }}
+              >
+                <div>
+                  <strong>
+                    #{conn.id} {conn.service} ({conn.scope_mode})
+                  </strong>{' '}
+                  · <span className="badge badge-neutral">{conn.status}</span>
+                  {conn.history_id && ` · Cursor ${conn.history_id}`}
+                </div>
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                  {conn.status === 'connected' && conn.service === 'gmail' && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy}
+                      onClick={() =>
+                        void action(async () => {
+                          const res = await api.syncGmailConnection(conn.id);
+                          await onRefresh();
+                          await loadOAuth();
+                          setMsg(`Synced Gmail: ${String(res.ingested)} ingested, ${String(res.deduped)} deduped.`);
+                        })
+                      }
+                    >
+                      <RefreshCw size={13} /> Sync Gmail
+                    </button>
+                  )}
+                  {conn.status === 'connected' && conn.service === 'calendar' && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={busy}
+                      onClick={() =>
+                        void action(async () => {
+                          const res = await api.syncCalendarConnection(conn.id);
+                          await onRefresh();
+                          await loadOAuth();
+                          setMsg(`Read Calendar (no auto-RSVP): ${String(res.events_count)} interview events.`);
+                        })
+                      }
+                    >
+                      <RefreshCw size={13} /> Sync Calendar
+                    </button>
+                  )}
+                  {conn.status !== 'revoked' && (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy}
+                      onClick={() =>
+                        void action(async () => {
+                          await api.pauseGoogleOAuth(conn.id, !conn.sync_paused);
+                          await loadOAuth();
+                        })
+                      }
+                    >
+                      {conn.sync_paused ? <PlayCircle size={13} /> : <PauseCircle size={13} />}{' '}
+                      {conn.sync_paused ? 'Resume' : 'Pause'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    disabled={busy}
+                    onClick={() =>
+                      void action(async () => {
+                        await api.revokeGoogleOAuth(conn.id, true);
+                        await loadOAuth();
+                        setMsg(`Revoked and wiped OAuth connection #${conn.id}.`);
+                      })
+                    }
+                  >
+                    <Trash2 size={13} /> Revoke & Wipe
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       <details className="card">
         <summary>Read-only Gmail & calendar previews</summary>
@@ -180,6 +365,26 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
                 Interview time (optional, local)
                 <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
               </label>
+              <div className="grid-2">
+                <label className="field">
+                  Invite timezone (converted to IST)
+                  <select value={sourceTz} onChange={(e) => setSourceTz(e.target.value)}>
+                    <option value="Asia/Kolkata">Asia/Kolkata (IST)</option>
+                    <option value="America/New_York">America/New_York (ET)</option>
+                    <option value="Europe/London">Europe/London (UK)</option>
+                    <option value="Europe/Berlin">Europe/Berlin (CET)</option>
+                    <option value="UTC">UTC</option>
+                  </select>
+                </label>
+                <label className="check" style={{ alignSelf: 'end' }}>
+                  <input
+                    type="checkbox"
+                    checked={when ? isPractice : true}
+                    onChange={(e) => setIsPractice(e.target.checked)}
+                  />
+                  Practice Prep Only (never mark confirmed)
+                </label>
+              </div>
               <button type="submit" className="btn btn-primary">
                 Generate Interview Brief
               </button>
@@ -314,8 +519,16 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
                 marginBottom: '8px',
               }}
             >
-              <strong>{iv.round_name}</strong> ({iv.mode}) ·{' '}
-              {iv.scheduled_at ? new Date(iv.scheduled_at).toLocaleString() : 'Practice only'}
+              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+                <div>
+                  <strong>{iv.round_name}</strong> ({iv.mode}) ·{' '}
+                  {iv.scheduled_at ? new Date(iv.scheduled_at).toLocaleString() : 'Practice only'}
+                  {iv.scheduled_at_ist ? ` (${iv.scheduled_at_ist})` : ''}
+                </div>
+                <span className={`badge ${iv.is_practice ? 'badge-warn' : 'badge-live'}`}>
+                  {iv.is_practice ? 'PRACTICE ONLY' : `CONFIRMED (${iv.invite_status || 'confirmed'})`}
+                </span>
+              </div>
               <p>
                 {String(iv.prep_brief?.role ?? '')} · {String(iv.prep_brief?.employer ?? '')}
               </p>
@@ -345,16 +558,79 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
               fontSize: '0.85rem',
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
               <span>
                 <strong>
                   [{c.direction}] {c.subject}
                 </strong>{' '}
                 — {c.counterparty}
               </span>
-              <span className="badge badge-neutral">{c.status}</span>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                {c.classification && c.classification !== 'unclassified' && (
+                  <span className="badge badge-neutral">
+                    {c.classification} ({Math.round((c.classification_confidence ?? 0) * 100)}%)
+                  </span>
+                )}
+                {c.linkage_method && (
+                  <span className="badge badge-neutral">linked: {c.linkage_method}</span>
+                )}
+                <span className="badge badge-neutral">{c.status}</span>
+              </div>
             </div>
             <p style={{ margin: '4px 0 0', color: 'var(--text-muted)' }}>{c.body_sanitized}</p>
+            {c.direction === 'inbound' && (
+              <div className="actions" style={{ marginTop: '6px' }}>
+                <select
+                  aria-label={`Relink communication ${c.id}`}
+                  value={c.application_id ?? ''}
+                  onChange={(e) => {
+                    const val = e.target.value ? Number(e.target.value) : null;
+                    void action(async () => {
+                      await api.relinkCommunication(c.id, val, false);
+                      await onRefresh();
+                      setMsg(val ? `Linked message #${c.id} to application #${val}.` : `Detached message #${c.id}.`);
+                    });
+                  }}
+                >
+                  <option value="">Unlinked</option>
+                  {applications.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      #{a.id} {a.job_title} ({a.employer_name})
+                    </option>
+                  ))}
+                </select>
+                {c.previous_application_id !== undefined && c.previous_application_id !== c.application_id && (
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() =>
+                      void action(async () => {
+                        await api.relinkCommunication(c.id, null, true);
+                        await onRefresh();
+                        setMsg(`Restored previous link on message #${c.id}.`);
+                      })
+                    }
+                  >
+                    <Link2 size={13} /> Undo Link
+                  </button>
+                )}
+                {c.application_id && (
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() =>
+                      void action(async () => {
+                        const res = await api.draftReply(c.id);
+                        await onRefresh();
+                        setMsg(`Drafted approval-gated reply #${String(res.communication_id)} (never auto-sent).`);
+                      })
+                    }
+                  >
+                    Draft Approval Reply
+                  </button>
+                )}
+              </div>
+            )}
             {c.status === 'draft' &&
               c.approval_id &&
               applications

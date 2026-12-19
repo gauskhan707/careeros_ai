@@ -729,12 +729,23 @@ class Communication(Base):
     application_id: Mapped[int | None] = mapped_column(
         ForeignKey("applications.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    previous_application_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     channel: Mapped[str] = mapped_column(String(32), nullable=False)
     direction: Mapped[str] = mapped_column(String(32), nullable=False)
     subject: Mapped[str] = mapped_column(String(300), default="", nullable=False)
     counterparty: Mapped[str] = mapped_column(String(240), default="", nullable=False)
     body_sanitized: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    snippet: Mapped[str] = mapped_column(Text, default="", nullable=False)
     external_thread_id: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    external_message_id: Mapped[str] = mapped_column(
+        String(160), default="", nullable=False, index=True
+    )
+    classification: Mapped[str] = mapped_column(
+        String(64), default="unclassified", nullable=False, index=True
+    )
+    classification_confidence: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    linkage_method: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    is_unread: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     requires_approval: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     approval_id: Mapped[int | None] = mapped_column(
         ForeignKey("approvals.id", ondelete="SET NULL"), nullable=True
@@ -754,9 +765,15 @@ class Interview(Base):
     )
     round_name: Mapped[str] = mapped_column(String(160), nullable=False)
     scheduled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    source_timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kolkata", nullable=False)
+    scheduled_at_ist: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     duration_minutes: Mapped[int] = mapped_column(Integer, default=45, nullable=False)
     mode: Mapped[str] = mapped_column(String(64), default="video", nullable=False)
     meeting_link: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    is_practice: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    invite_status: Mapped[str] = mapped_column(String(32), default="unconfirmed", nullable=False)
+    calendar_event_id: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    source_communication_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     prep_brief_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     mock_questions_json: Mapped[list[dict[str, str]]] = mapped_column(
         JSON, default=list, nullable=False
@@ -922,3 +939,37 @@ class SubmissionAttempt(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     application: Mapped[Application] = relationship(back_populates="submission_attempts")
+
+
+class OAuthConnection(Base):
+    """First-party desktop OAuth PKCE connection store with encrypted secrets and sync cursor."""
+
+    __tablename__ = "oauth_connections"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    profile_id: Mapped[int] = mapped_column(
+        ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    provider: Mapped[str] = mapped_column(String(32), default="google", nullable=False, index=True)
+    service: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    account_email: Mapped[str] = mapped_column(String(240), default="", nullable=False)
+    scope_mode: Mapped[str] = mapped_column(String(64), nullable=False)
+    scopes_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    state_token: Mapped[str] = mapped_column(String(128), default="", nullable=False, index=True)
+    pkce_verifier_enc: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    access_token_enc: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    refresh_token_enc: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    token_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    history_id: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False, index=True)
+    sync_paused: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    error_message: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )

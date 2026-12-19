@@ -212,7 +212,13 @@ export interface InterviewData {
   id: number;
   round_name: string;
   scheduled_at: string | null;
+  source_timezone?: string;
+  scheduled_at_ist?: string;
   mode: string;
+  is_practice?: boolean;
+  invite_status?: string;
+  calendar_event_id?: string;
+  source_communication_id?: number | null;
   prep_brief: Record<string, unknown>;
   mock_questions: Array<{ question: string; focus: string }>;
   status: string;
@@ -259,14 +265,38 @@ export interface ApplicationData {
 export interface CommunicationData {
   id: number;
   application_id: number | null;
+  previous_application_id?: number | null;
   channel: string;
   direction: string;
   subject: string;
   counterparty: string;
   body_sanitized: string;
+  snippet?: string;
+  external_message_id?: string;
+  classification?: string;
+  classification_confidence?: number;
+  linkage_method?: string;
+  is_unread?: boolean;
   approval_id: number | null;
   status: string;
   occurred_at: string;
+}
+
+export interface OAuthConnectionData {
+  id: number;
+  provider: string;
+  service: string;
+  account_email: string;
+  scope_mode: string;
+  scopes: string[];
+  status: string;
+  sync_paused: boolean;
+  history_id: string;
+  has_access_token: boolean;
+  has_refresh_token: boolean;
+  token_expires_at: string | null;
+  last_synced_at: string | null;
+  error_message: string;
 }
 
 export interface DailyBriefingData {

@@ -1,31 +1,48 @@
-"""Deliberate, read-only previews. No implicit profile edits or mailbox synchronization."""
+"""Deliberate read-only previews and first-party Google OAuth PKCE + Gmail/Calendar sync routes."""
+
+from __future__ import annotations
 
 from datetime import timedelta
 import json
-from typing import Literal
-from urllib.parse import urlparse
 import re
+from typing import Any, Literal
+from urllib.parse import urlparse
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
+from careeros.agents.applications.gmail_sync import (
+    sync_calendar_connection,
+    sync_gmail_connection,
+)
 from careeros.api.deps import verify_api_access
 from careeros.config import get_settings
+from careeros.db.base import get_db
 from careeros.db.models import utcnow
 from careeros.security.sanitizer import sanitize_untrusted_text
 from careeros.security.url_guard import safe_fetch_bytes, validate_link
+from careeros.services.google_oauth import (
+    OAuthFlowError,
+    complete_google_oauth_callback,
+    list_oauth_connections,
+    revoke_oauth_connection,
+    serialize_oauth_connection,
+    set_oauth_pause,
+    start_google_oauth,
+)
 
 router = APIRouter(
     prefix="/api/integrations", tags=["previews"], dependencies=[Depends(verify_api_access)]
 )
 
 
-def clean(value, limit=240):
+def clean(value: Any, limit: int = 240) -> str:
     return sanitize_untrusted_text(str(value or ""), max_chars=limit).clean_text
 
 
-async def read_json(client, url, params, token=""):
+async def read_json(client: httpx.AsyncClient, url: str, params: dict[str, Any], token: str = "") -> Any:
     try:
         code, _, body, _ = await safe_fetch_bytes(
             client,
@@ -47,7 +64,7 @@ class Portfolio(BaseModel):
 
 
 @router.post("/github")
-async def github_preview(request: Portfolio):
+async def github_preview(request: Portfolio) -> list[dict[str, Any]]:
     link = urlparse(request.url)
     username = link.path.strip("/")
     if (
@@ -81,7 +98,7 @@ class ReadConsent(BaseModel):
 
 
 @router.post("/google/{service}")
-async def google_preview(service: Literal["gmail", "calendar"], request: ReadConsent):
+async def google_preview(service: Literal["gmail", "calendar"], request: ReadConsent) -> list[dict[str, str]]:
     """Fetch only headers for recent job mail, or upcoming interview event summaries."""
     settings = get_settings()
     token = (
@@ -146,3 +163,120 @@ async def google_preview(service: Literal["gmail", "calendar"], request: ReadCon
                 }
             )
         return rows
+
+
+class OAuthStartIn(BaseModel):
+    scope_mode: Literal["gmail_metadata", "gmail_readonly", "calendar_readonly"]
+    client_id_override: str = Field(default="", max_length=240)
+
+
+class OAuthCallbackIn(BaseModel):
+    state: str = Field(..., min_length=8, max_length=200)
+    code: str = Field(default="", max_length=512)
+    scope: str = Field(default="", max_length=500)
+    error: str = Field(default="", max_length=200)
+    account_email: str = Field(default="", max_length=240)
+
+
+class OAuthPauseIn(BaseModel):
+    paused: bool
+
+
+class SyncRequestIn(BaseModel):
+    connection_id: int
+    max_messages: int = Field(default=25, ge=1, le=50)
+    confirm_read: Literal[True]
+
+
+@router.get("/google/oauth/status")
+def oauth_status(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return list_oauth_connections(db)
+
+
+@router.post("/google/oauth/start")
+def oauth_start(payload: OAuthStartIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        return start_google_oauth(
+            db,
+            scope_mode=payload.scope_mode,
+            client_id_override=payload.client_id_override,
+        )
+    except OAuthFlowError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/google/oauth/callback")
+async def oauth_callback_post(payload: OAuthCallbackIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        conn = await complete_google_oauth_callback(
+            db,
+            state=payload.state,
+            code=payload.code,
+            granted_scopes=payload.scope,
+            error=payload.error,
+            account_email=payload.account_email,
+        )
+        return serialize_oauth_connection(conn)
+    except OAuthFlowError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+@router.get("/google/oauth/callback")
+async def oauth_callback_get(
+    state: str = Query(default=""),
+    code: str = Query(default=""),
+    scope: str = Query(default=""),
+    error: str = Query(default=""),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        conn = await complete_google_oauth_callback(
+            db, state=state, code=code, granted_scopes=scope, error=error
+        )
+        return serialize_oauth_connection(conn)
+    except OAuthFlowError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+@router.post("/google/oauth/{conn_id}/pause")
+def oauth_pause(conn_id: int, payload: OAuthPauseIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        return serialize_oauth_connection(
+            set_oauth_pause(db, conn_id=conn_id, paused=payload.paused)
+        )
+    except OAuthFlowError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/google/oauth/{conn_id}/revoke")
+async def oauth_revoke(conn_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        return await revoke_oauth_connection(db, conn_id=conn_id, delete_record=False)
+    except OAuthFlowError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.delete("/google/oauth/{conn_id}")
+async def oauth_delete(conn_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        return await revoke_oauth_connection(db, conn_id=conn_id, delete_record=True)
+    except OAuthFlowError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/google/gmail/sync")
+async def gmail_sync(payload: SyncRequestIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        return await sync_gmail_connection(
+            db, conn_id=payload.connection_id, max_messages=payload.max_messages
+        )
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/google/calendar/sync")
+async def calendar_sync(payload: SyncRequestIn, db: Session = Depends(get_db)) -> dict[str, Any]:
+    try:
+        return await sync_calendar_connection(db, conn_id=payload.connection_id)
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
