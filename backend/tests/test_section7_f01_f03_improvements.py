@@ -244,3 +244,34 @@ def test_f03_traceable_confirmed_only_interview_brief(client: TestClient) -> Non
         "/api/ops/features",
         json={"daily_decision_brief": False, "learning_loop": False, "interview_brief": False},
     )
+
+
+def test_feature_flags_persist_across_app_restart(client: TestClient) -> None:
+    from careeros.config import get_settings
+    from careeros.main import create_app
+
+    data_dir = get_settings().data_dir
+    resp = client.put(
+        "/api/ops/features",
+        json={"daily_decision_brief": True, "learning_loop": True, "interview_brief": True},
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "daily_decision_brief": True,
+        "learning_loop": True,
+        "interview_brief": True,
+    }
+
+    get_settings.cache_clear()
+    get_settings().data_dir = data_dir
+    with TestClient(create_app()) as restarted:
+        reloaded = restarted.get("/api/ops/features").json()
+        assert reloaded == {
+            "daily_decision_brief": True,
+            "learning_loop": True,
+            "interview_brief": True,
+        }
+        restarted.put(
+            "/api/ops/features",
+            json={"daily_decision_brief": False, "learning_loop": False, "interview_brief": False},
+        )

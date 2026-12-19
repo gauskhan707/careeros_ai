@@ -1,6 +1,6 @@
 # Independent acceptance record
 
-The [subsequent live verification](LIVE_VERIFICATION.md) supersedes the older feed and Windows startup status below. Gmail access and renewal passed live checks. Longer observation and verified accuracy on real recruiting messages remain open. Calendar was left paused.
+The [subsequent live verification](LIVE_VERIFICATION.md) supersedes the older feed and Windows startup status below. Gmail access, Gmail token renewal, and read-only Calendar sync passed live checks (`0` upcoming interview events). Longer observation and verified accuracy on real recruiting messages remain open.
 
 See [the December 19 follow-up](FOLLOW_UP_REVIEW.md) for the latest local tests, migration evidence and unresolved gates. The historical results below do not imply that any provider returned live jobs during this review.
 

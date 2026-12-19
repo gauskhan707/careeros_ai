@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -24,6 +26,29 @@ from careeros.db.models import (
 )
 from careeros.services.audit_service import log_audit_event
 from careeros.services.profile_service import get_or_create_active_profile
+
+
+def _feature_flags_path() -> Path:
+    return get_settings().data_dir / ".feature_flags.json"
+
+
+def load_persisted_feature_flags() -> dict[str, bool]:
+    """Load persisted local F01-F03 overrides from data_dir if present."""
+    path = _feature_flags_path()
+    if path.is_file():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raw = {}
+        if isinstance(raw, dict):
+            s = get_settings()
+            if isinstance(raw.get("daily_decision_brief"), bool):
+                s.careeros_feature_daily_decision_brief = raw["daily_decision_brief"]
+            if isinstance(raw.get("learning_loop"), bool):
+                s.careeros_feature_learning_loop = raw["learning_loop"]
+            if isinstance(raw.get("interview_brief"), bool):
+                s.careeros_feature_interview_brief = raw["interview_brief"]
+    return get_feature_flags()
 
 
 def get_feature_flags() -> dict[str, bool]:
@@ -48,7 +73,13 @@ def set_feature_flags(
         s.careeros_feature_learning_loop = learning_loop
     if interview_brief is not None:
         s.careeros_feature_interview_brief = interview_brief
-    return get_feature_flags()
+    flags = get_feature_flags()
+    try:
+        s.ensure_directories()
+        _feature_flags_path().write_text(json.dumps(flags), encoding="utf-8")
+    except OSError:
+        pass
+    return flags
 
 
 # ---------------------------------------------------------------------------

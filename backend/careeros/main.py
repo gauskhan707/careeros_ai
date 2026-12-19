@@ -26,6 +26,7 @@ from careeros.config import ROOT_DIR, get_settings
 from careeros.db.base import Base, get_engine
 from careeros.orchestrator.scheduler import start_scheduler_if_enabled, stop_scheduler
 from careeros.security.redaction import SecretRedactingFilter
+from careeros.services.product_improvements import load_persisted_feature_flags
 
 
 def _configure_logging() -> None:
@@ -60,6 +61,7 @@ async def lifespan(_app: FastAPI):
     _configure_logging()
     settings = get_settings()
     settings.ensure_directories()
+    load_persisted_feature_flags()
     # Ensure schema exists when started without manual migration step (Alembic remains canonical)
     Base.metadata.create_all(bind=get_engine())
     start_scheduler_if_enabled()
