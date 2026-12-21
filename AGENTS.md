@@ -5,7 +5,7 @@ This repository implements **CareerOS AI** per `CareerOS_AI_Codex_Master_Prompt.
 ## Repository Layout
 - `backend/careeros/` — Python 3.12 FastAPI modular monolith:
   - `config.py` — Pydantic settings with safe local defaults (`127.0.0.1`, dry-run default, zero spend cap)
-  - `db/` — SQLAlchemy 2.0 models (27 tables including execution leases, request logs, submission attempts, and OAuth connections) & Alembic migrations (`17c8d98564bf`)
+  - `db/` — SQLAlchemy 2.0 models (30 tables including encrypted document copies, city overrides and workspace settings) and Alembic migrations (`9c33c49b16c2`)
   - `security/` — SSRF URL guard with DNS IP-pinning, HTML/scam/prompt-injection sanitizer, secret redactor, Fernet crypto, deterministic `ApprovalGate`
   - `orchestrator/` — Renewable `RunLease` locks, checkpoints, `Retry-After` bounded retries, kill switch, shared budget ledger, 6-window IST daily scheduler
   - `agents/` — Domain 1 (`discovery` incl. India, remote worldwide, disabled-default intl & Workable/Sweden/NAV/Jooble/USAJOBS/Reed/Adzuna adapters), Domain 2 (`matching` w/ junior full-time DS/ML default 30/25/20/15/10 preset), Domain 3 (`applications` w/ claim checks, typed connectors, Google PKCE OAuth, Gmail sync & 10-class classifier)

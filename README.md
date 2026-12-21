@@ -2,6 +2,10 @@
 
 A private, single-user career dashboard for searching public job feeds, reviewing eligibility and preparing applications. Runs on your own computer without Codex. Public searches need internet access. Profile editing, stored jobs, matching and document preparation work locally. No paid service or third-party login is required.
 
+## Hosted workspace
+
+The [Render guide](docs/OPERATIONS.md#render-cloud) covers access, backup and optional Google setup. The hosted workspace has its own database. It does not import personal files or Google connections from a Windows installation. Keep the access token private. See the [independent deployment review](docs/RENDER_REVIEW.md) for verification and limits.
+
 ## Start on Windows
 
 If automatic sign-in startup is already configured, just open [CareerOS](http://127.0.0.1:8000) after logging into Windows. You can close PowerShell. [Startup controls and optional Gmail setup](docs/OPERATIONS.md) and [live verification results](docs/LIVE_VERIFICATION.md) are available separately.
@@ -21,7 +25,7 @@ Optional reversible Windows logon startup helper (never installed by default; re
 .\scripts\manage_windows_task.ps1 -Action Uninstall
 ```
 
-The first run creates the virtual environment if needed, installs locked frontend packages and pinned Python dependencies, builds the UI and migrates the database across all 27 tables cleanly. Open [CareerOS AI](http://127.0.0.1:8000). Leave the window running. Ctrl+C stops the server and scheduler. No environment file is needed for local use (`$0` additional spend default, `dry_run_default=true`). Keep `data/` and any exported files private. See [operations](docs/OPERATIONS.md) before upgrading an existing database or enabling scheduling.
+The first run creates the virtual environment if needed, installs locked frontend packages and pinned Python dependencies, builds the UI and upgrades the database. Open [CareerOS AI](http://127.0.0.1:8000). Leave the window running. Ctrl+C stops the server and scheduler. No environment file is needed for local use (`$0` additional spend default, `dry_run_default=true`). Keep `data/` and any exported files private. See [operations](docs/OPERATIONS.md) before upgrading an existing database or enabling scheduling.
 
 ## First session
 

@@ -22,7 +22,9 @@ flowchart TD
 
 ## ADR 1 · One FastAPI application
 
-Serve the compiled React and TypeScript dashboard and authenticated REST endpoints from a single origin. Keep Python 3.12 and SQLAlchemy 2. SQLite with foreign keys and WAL is the tested local store. PostgreSQL is an optional untested Compose target. Alembic owns schema upgrades across 7 revisions up to `a1b2c3d4e5f6` (**27 tables** including `execution leases`, `request_log`, `submission_attempts`, and `oauth_connections`). See [models](../backend/careeros/db/models.py) and [migration history](../backend/careeros/db/migrations/versions). No external workflow engine or vector service is required.
+Serve the compiled React and TypeScript dashboard and authenticated REST endpoints from a single origin. Python 3.12 and SQLAlchemy 2 support SQLite with foreign keys and WAL locally and PostgreSQL on a hosted service. Alembic upgrades the [30 tables](../backend/careeros/db/models.py) to [9c33c49b16c2](../backend/careeros/db/migrations/versions). The local PostgreSQL check exercises production settings independently of Compose.
+
+In production with PostgreSQL, new uploads, document edits, generated exports and restored documents get an encrypted copy within their owning transaction. Database foreign keys cascade deletion. A missing file can be read from this copy. A changed file, symlink, invalid location, wrong encryption key or checksum mismatch blocks use. PostgreSQL holds city overrides per profile and feature settings per workspace. SQLite keeps its existing local file layout. There is no automatic replication between installations.
 
 ## ADR 2 · Three agents with explicit boundaries
 

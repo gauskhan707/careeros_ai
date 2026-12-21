@@ -1,5 +1,7 @@
 # Provider decisions and live measurement
 
+The 21 December limited active-default run used ten outbound requests. Himalayas contributed 25 rows, Greenhouse 25 and We Work Remotely two. The other seven adapters were budget-limited and Greenhouse was partial. The 52 records contained 25 feed-confirmed and 27 probable openings. Three met the historical automated screening proxy. This proxy does not certify a junior full-time match. Compare the different sample sizes and coverage before interpreting the older baseline below. See [release review](RENDER_REVIEW.md).
+
 See the [19 December activation checks](LIVE_VERIFICATION.md) for the later 15-feed read using a full-time DS/ML preference. The original benchmarks used different targets, limits and filters.
 
 The December 19 follow-up used synthetic responses only. In a fresh configuration the combined search plans ten public adapters. Arbeitnow belongs to the separately gated international workflow. Registry entries, employer boards, index queries and successful source reads are different counts. The 15 India portals are index targets. They do not imply 15 direct API integrations. No new live vacancy or pricing comparison was conducted.

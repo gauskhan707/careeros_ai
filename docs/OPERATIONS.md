@@ -6,7 +6,7 @@ When the sign-in task is running, open [the dashboard](http://127.0.0.1:8000) di
 
 From the project folder, run `.\scripts\manage_windows_task.ps1 -Action Status`. Replace `Status` with `Start`, `Stop` or `Uninstall` as needed. Pause the schedule in **Security & Ops** and let any active run finish before stopping. Uninstall removes automatic launch. Pause separately to keep the saved schedule off on future manual starts. For upgrades, stop the task first, run the normal launcher with `-CheckOnly`, then start the task. A second instance exits if the port is occupied.
 
-Before upgrading a populated installation, stop the app with Ctrl+C and keep a private copy of the entire data directory and encryption key. The launcher migrates to `17c8d98564bf` through the city and inbox revisions. If Windows PowerShell refuses the script, use the installed PowerShell 7 terminal. Keep the machine's script policy in place. For rollback, stop the app and restore the matching pre-upgrade code and private directory together. Avoid running older code against a newer schema.
+Before upgrading a populated installation, stop the app with Ctrl+C and keep a private copy of the entire data directory and encryption key. The launcher migrates to `9c33c49b16c2`. If Windows PowerShell refuses the script, use the installed PowerShell 7 terminal. Keep the machine's script policy in place. For rollback, stop the app and restore the matching pre-upgrade code and private directory together. Avoid running older code against a newer schema.
 
 From the repository, run `.\scripts\start_windows.ps1`. Use `-CheckOnly` to run dependency checks, build, migrations and configuration validation without starting a listener (set isolated `CAREEROS_DATABASE_URL` when testing against a temporary database so your local DB is untouched). Use `-RefreshDependencies` to reinstall after dependency changes. The application binds to `127.0.0.1:8000`. Use one server process and one database. Optional reversible logon startup scheduling is available ONLY via explicit user consent using `.\scripts\manage_windows_task.ps1 -Action Install -Consent` (inspect with `-Action Status`, remove anytime with `-Action Uninstall`).
 
@@ -40,16 +40,18 @@ No cloud resources were created. For budgeting, an [AWS Lightsail Linux instance
 2. Run `docker compose config --quiet` then `docker compose up -d --build`. Keep PostgreSQL private. The app port publishes on host loopback only. Use a private tunnel or authenticated TLS reverse proxy with an explicit CAREEROS_CORS_ORIGINS origin, restricted firewall, trusted proxy settings and request limits. Never publish raw HTTP.
 3. Unlock the dashboard, confirm health, upload and download synthetic data, verify persistence across a restart, check an isolated restore and inspect logs. Enable one scheduler only after that. Preserve named volumes. Use `docker compose stop` to pause.
 
-The Compose path is a deployment proposal. Docker, PostgreSQL and the hosted scheduler were not executed in this Windows environment.
+The Compose path remains unverified here. The [PostgreSQL smoke check](../scripts/verify_postgres.py) uses an isolated database with synthetic records.
 
-## Render Cloud (Free Tier · No Credit Card)
+## Render Cloud
 
-The repository includes [render.yaml](../render.yaml) and [Dockerfile](../Dockerfile) configured for Render's free Docker web service (`512 MB RAM`, `0.1 CPU`, spins down after 15 minutes of inactivity) plus Render's free PostgreSQL database (`expires after 30 days` — download an encrypted `.zip` backup before expiry or point `CAREEROS_DATABASE_URL` to another PostgreSQL provider).
+The [blueprint](../render.yaml) and [Dockerfile](../Dockerfile) use a free web service and free PostgreSQL. [Render documents](https://render.com/docs/free) a 15-minute idle timeout, temporary disk and expiry of a free database after 30 days. Check the database creation date in the dashboard. Download a full encrypted backup before expiry and keep the original encryption key separately in secure storage. New encrypted document copies survive web service restarts only while the database and key remain available. Pre-upgrade files already lost from disk must be supplied again. Scheduling on this plan depends on the service being awake. The local Windows schedule runs independently.
 
 1. **Push clean code to GitHub or GitLab** (`git status` / `.gitignore` and `.dockerignore` keep `.env`, `data/`, `*.db`, real resumes, and OAuth tokens off GitHub and out of the image).
 2. In the **Render Dashboard**, choose **New → Blueprint**, connect your repository, and apply `render.yaml`.
 3. Open your deployed `https://<service>.onrender.com` URL and enter the auto-generated `CAREEROS_AUTH_TOKEN` from Render's **Environment** settings in the Unlock prompt so strangers cannot access the API.
-4. Keep **Practice Mode (`CAREEROS_DRY_RUN_DEFAULT=true`)** and **`$0.00` monthly spend cap** enabled. If connecting Google Gmail/Calendar later, set `GOOGLE_REDIRECT_URI` to `https://<service>.onrender.com/api/integrations/google/callback` in Google Auth Platform.
+4. Keep Practice Mode and the zero monthly spending cap enabled. Set the [health check path](https://render.com/docs/health-checks) to `/readyz` on existing manually configured services. This endpoint probes the database without returning private data.
+5. To change a disclosed login token, replace only `CAREEROS_AUTH_TOKEN` with a new random value of at least 32 characters and redeploy. Keep `CAREEROS_SECRET_KEY` unchanged. Lock the workspace when finished.
+6. Optional hosted Gmail needs a [Google Web application client](https://developers.google.com/identity/protocols/oauth2/web-server) and the Gmail API. Register the exact HTTPS callback displayed in Inbox & Interviews. Render defaults to `https://<service>.onrender.com/api/integrations/google/callback`. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` privately in the web service environment. Set `GOOGLE_REDIRECT_URI` explicitly if using a custom domain. Sign in separately with the minimum scope. The desktop client stays local. Calendar requires separate consent.
 
 ## India shortlist search
 

@@ -1,5 +1,9 @@
 # CareerOS AI implementation ledger
 
+## Hosted review · 21 December 2026
+
+[Release report](docs/RENDER_REVIEW.md) and [hosted operations](docs/OPERATIONS.md#render-cloud) supersede earlier deployment assumptions. The public site initially showed a login failure inside the dashboard. Fixed sign-in, partial refresh, PostgreSQL budget release, hosted document persistence, preferences, Google setup and readiness. Local PostgreSQL 18, 115 offline tests including Chrome, one live feed test and 13 frontend tests passed. No paid services or real submissions. Next verify the deployed release and private workspace. Free web hosting does not guarantee scheduled uptime.
+
 ## Final verification & Calendar-active Google sync checkpoint · 19 December 2026
 
 - Finalized post-handoff Google OAuth verification and live Calendar activation: resumed **Calendar · read-only #4** after Calendar API enablement (`HTTP 200` read-only sync check, `0` upcoming interview events, zero writes/RSVPs), persisted `F01–F03` local smart feature flags (`data/.feature_flags.json` loaded in `main.py` `lifespan` + `product_improvements.py`), verified flag and Gmail/Calendar state across a live `CareerOS-AI-Local` Windows task restart, refreshed Decision Brief, and created an encrypted v2.0 full backup (`2,290,722` bytes in private `data/backups/`).
