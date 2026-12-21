@@ -33,6 +33,8 @@ def verify(tmp: Path, port: int, password: str) -> None:
     from fastapi.testclient import TestClient
 
     from careeros.db.base import get_engine, get_session_factory
+    from careeros.db.models import Artifact, DocumentCopy, ResumeVersion
+    from careeros.config import get_settings
     from careeros.main import create_app
     from careeros.orchestrator.ledger import reserve_batch_budget, settle_batch_budget
 
@@ -43,14 +45,59 @@ def verify(tmp: Path, port: int, password: str) -> None:
         assert client.get("/api/system/status").status_code == 401
         client.headers.update({"Authorization": f"Bearer {token}", "Origin": "https://check.example.org"})
         assert client.get("/api/system/status").json()["database_dialect"] == "postgresql"
+        content = b"Sample Candidate\nSkills: Python, SQL\nProjects: Mock recommendation model"
+        upload = client.post("/api/profile/resume/upload", files={"file": ("test.txt", content, "text/plain")})
+        upload.raise_for_status()
+        with get_session_factory()() as db:
+            resume = db.query(ResumeVersion).one()
+            original = Path(resume.stored_path)
+            assert original.parent == tmp / "app" / "uploads"
+            assert content not in db.query(DocumentCopy).one().encrypted
+            original.unlink()
+        client.post("/api/ops/backup/full").raise_for_status()
+        client.delete("/api/profile").raise_for_status()
+        with get_session_factory()() as db:
+            assert db.query(DocumentCopy).count() == 0
         client.post("/api/profile/demo-seed").raise_for_status()
+        client.put("/api/ops/features", json={"learning_loop": True}).raise_for_status()
         for path in ("profile", "jobs", "discovery/sources", "system/status", "profile/export"):
             client.get("/api/" + path).raise_for_status()
+        jobs = client.get("/api/jobs?target_only=true").json()["items"]
+        job = next(j for j in jobs if "Junior Generative" in j["canonical_title"])
+        draft = client.post("/api/applications/shortlist", json={"job_canonical_id": job["id"]})
+        draft.raise_for_status()
+        url = f"/api/applications/{draft.json()['id']}"
+        client.post(url + "/prepare").raise_for_status()
         with get_session_factory()() as db:
+            assert db.query(DocumentCopy).count() == 3
+            doc = db.query(Artifact).first()
+            path = Path(doc.file_path)
+            assert path.parent == tmp / "app" / "exports"
+            raw = path.read_bytes()
+            assert raw not in db.query(DocumentCopy).filter_by(artifact_id=doc.id).one().encrypted
+            download = f"{url}/artifacts/{doc.id}/download"
+            path.write_bytes(b"changed")
+            assert client.get(download).status_code == 409
+            path.unlink()
+            assert client.get(download).content == raw
             reservation = reserve_batch_budget(db, provider="mock", planned_requests=3, unit_cost_usd=0)
             assert reservation.ok
             result = settle_batch_budget(db, reservation=reservation, attempted_count=1)
             assert result["released_requests"] == 2
+        preferences = {"search_cities": ["Mumbai, India", "Pune, India"], "paused_search_cities": ["Pune, India"]}
+        client.put("/api/profile", json={"preferences": preferences}).raise_for_status()
+    get_settings().careeros_feature_learning_loop = False
+    with TestClient(create_app(), base_url="https://check.example.org") as client:
+        client.headers["Authorization"] = f"Bearer {token}"
+        assert client.get("/api/ops/features").json()["learning_loop"]
+        assert client.get("/api/profile").json()["preferences"]["paused_search_cities"] == ["Pune, India"]
+        assert client.get(download).content == raw
+        archive = client.post("/api/ops/backup/full")
+        archive.raise_for_status()
+        payload = client.get("/api/ops/backup/full/" + archive.json()["filename"] + "/download")
+        payload.raise_for_status()
+        client.post("/api/ops/restore-full", files={"file": ("test.zip", payload.content)}).raise_for_status()
+        assert client.get("/api/profile").json()["preferences"]["paused_search_cities"] == ["Pune, India"]
     get_engine().dispose()
     print("PostgreSQL production smoke check passed")
 

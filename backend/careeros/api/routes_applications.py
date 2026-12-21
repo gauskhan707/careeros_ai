@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -32,6 +31,7 @@ from careeros.agents.applications.engine import (
 )
 from careeros.api.deps import verify_api_access
 from careeros.db.base import get_db
+from careeros.services.document_store import read_document
 from careeros.db.models import (
     Application,
     Approval,
@@ -284,16 +284,10 @@ def download_artifact(
     art = db.get(Artifact, artifact_id)
     if art is None or art.application_id != app_id or not art.file_path:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact not found")
-    from careeros.config import get_settings
-    import hashlib
-
-    path = Path(art.file_path).resolve()
-    if (
-        not path.is_relative_to(get_settings().exports_dir.resolve())
-        or not path.is_file()
-        or hashlib.sha256(path.read_bytes()).hexdigest() != art.sha256
-    ):
-        raise HTTPException(409, "Artifact missing or changed")
+    try:
+        raw = read_document(db, art)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(409, "Artifact missing or changed") from exc
     if format == "txt":
         txt_report = verify_text_export(art.content_text)
         if not txt_report.get("ats_readable"):
@@ -306,11 +300,13 @@ def download_artifact(
                 "X-Content-SHA256": txt_report["sha256"],
             },
         )
-    if not path.exists():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Artifact file missing on disk"
-        )
-    return FileResponse(path=str(path), filename=path.name)
+    word = Path(art.file_path).suffix.lower() == ".docx"
+    mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document" if word else "application/pdf"
+    filename = f"document_{art.id}.{'docx' if word else 'pdf'}"
+    return Response(
+        content=raw, media_type=mime,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "X-Content-SHA256": art.sha256},
+    )
 
 
 @router.put("/{app_id}/artifacts/{artifact_id}/edit")

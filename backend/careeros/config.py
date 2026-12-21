@@ -132,6 +132,8 @@ class Settings(BaseSettings):
             origin.strip().rstrip("/") for origin in self.careeros_cors_origins.split(",") if origin.strip()
         ]
         render_url = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+        if self.careeros_env == "production" and "careeros_cors_origins" not in self.model_fields_set:
+            origins = []
         if render_url and render_url.startswith(("https://", "http://")) and render_url not in origins:
             origins.append(render_url)
         return origins
@@ -168,5 +170,12 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     settings = Settings()
+    public_url = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+    if (
+        settings.careeros_env == "production"
+        and public_url.startswith("https://")
+        and "google_redirect_uri" not in settings.model_fields_set
+    ):
+        settings.google_redirect_uri = public_url + "/api/integrations/google/callback"
     settings.ensure_directories()
     return settings

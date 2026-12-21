@@ -1200,7 +1200,7 @@ export const ProfileOnboarding: React.FC<Props> = ({ profile, onUpdated, onReloa
       <ConfirmDialog
         open={deleteDialogOpen}
         title="Delete Saved Profile"
-        description="Delete your saved profile, uploaded resumes, and personal records from this local workspace? This cannot be undone."
+        description="Delete your saved profile, uploaded resumes, and personal records from this workspace? This cannot be undone."
         confirmLabel="Confirm Delete"
         tone="danger"
         onCancel={() => setDeleteDialogOpen(false)}

@@ -42,7 +42,7 @@ def build_rotation_plan(
     pref = profile.preferences
     sources = ensure_default_sources(db)
     budgets = get_budget_snapshot(db)
-    geo_ovr = get_geo_overrides(profile.id)
+    geo_ovr = get_geo_overrides(profile.id, db)
     rotation = city_rotation(
         db,
         workflow_scope,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import json
 import re
+import secrets
 import socket
 import subprocess
 import sys
@@ -301,3 +302,77 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
         proc.terminate()
         proc.wait(timeout=5)
         log_file.close()
+
+
+@pytest.mark.e2e
+def test_production_access_in_chrome(tmp_path: Path) -> None:
+    if not (ROOT_DIR / "frontend/dist/index.html").exists():
+        pytest.skip("frontend/dist not built")
+    env = os.environ.copy()
+    for key in _PROVIDER_SECRET_KEYS:
+        env.pop(key, None)
+    token = secrets.token_urlsafe(36)
+    port = _find_free_port()
+    base = f"http://127.0.0.1:{port}"
+    env.update(
+        CAREEROS_DISABLE_DOTENV="1",
+        CAREEROS_ENV="production",
+        CAREEROS_AUTH_TOKEN=token,
+        CAREEROS_SECRET_KEY=secrets.token_urlsafe(36),
+        CAREEROS_SCHEDULER_ENABLED="false",
+        CAREEROS_DRY_RUN_DEFAULT="true",
+        CAREEROS_MAX_MONTHLY_USD_BUDGET="0",
+        CAREEROS_DATABASE_URL=f"sqlite:///{(tmp_path / 'cloud.db').as_posix()}",
+        DATA_DIR=str(tmp_path / "cloud"),
+        PYTHONPATH=str(ROOT_DIR / "backend"),
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "careeros.main:app", "--host", "127.0.0.1", "--port", str(port)],
+        env=env, cwd=ROOT_DIR, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        with httpx.Client(base_url=base, trust_env=False) as client:
+            for _ in range(60):
+                try:
+                    if client.get("/readyz").status_code == 200:
+                        break
+                except httpx.HTTPError:
+                    pass
+                time.sleep(.25)
+            else:
+                pytest.fail("Production test server did not become ready")
+        SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel=os.getenv("CAREEROS_BROWSER", "chrome"), headless=True)
+            page = browser.new_page()
+            requests = []
+            page.on("request", lambda request: requests.append(request.url) if "/api/" in request.url else None)
+            page.goto(base)
+            field = page.get_by_label("Access token")
+            field.wait_for()
+            assert requests == [base + "/api/system/status"]
+            assert not page.get_by_role("navigation").count()
+            axe = ROOT_DIR / "frontend/node_modules/axe-core/axe.min.js"
+            page.evaluate(axe.read_text(encoding="utf8") + "\nvoid 0")
+            for mode, width in (("desktop", 1440), ("mobile", 360)):
+                page.set_viewport_size({"width": width, "height": 800})
+                page.screenshot(path=str(SCREENSHOT_DIR / f"{mode}_access.png"), full_page=True)
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                assert page.evaluate("""async () => (await axe.run(document, {
+                    runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}
+                })).violations.map(v=>v.id)""") == []
+            field.fill("rejected")
+            field.press("Enter")
+            page.get_by_text("Token rejected", exact=False).wait_for()
+            field.fill(token)
+            field.press("Enter")
+            page.get_by_role("heading", name="Today's Overview").wait_for()
+            page.reload()
+            page.get_by_role("button", name="Lock workspace").click()
+            field.wait_for()
+            assert not page.get_by_role("navigation").count()
+            assert all(token not in url for url in requests)
+            browser.close()
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)

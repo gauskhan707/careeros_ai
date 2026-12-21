@@ -56,6 +56,22 @@ def test_render_runtime_origin_and_host_enforced_in_production(
             },
         )
         assert ok.status_code == 200
+        auth = {"Authorization": f"Bearer {'r' * 40}"}
+        google = tc.get("/api/integrations/google/oauth/status", headers=auth).json()
+        assert google["web_client_required"] and not google["google_client_configured"]
+        assert google["redirect_uri"] == "https://careeros-ai.onrender.com/api/integrations/google/callback"
+        start = "/api/integrations/google/oauth/start"
+        scope = {"scope_mode": "gmail_metadata"}
+        assert tc.post(start, headers=auth, json=scope).status_code == 400
+        settings = get_settings()
+        settings.google_client_id = "synthetic.apps.googleusercontent.com"
+        settings.google_client_secret = "not-a-real-secret"
+        response = tc.post(start, headers=auth, json=scope)
+        assert response.status_code == 200
+        assert "Secure" in response.headers["set-cookie"]
+        assert settings.google_client_secret not in response.text
+        assert "calendar" not in response.json()["authorization_url"]
+        assert tc.get("/api/system/status", headers={**auth, "Origin": "http://localhost:5173"}).status_code == 403
 
         # Untrusted external origin still blocked with HTTP 403
         blocked = tc.get(

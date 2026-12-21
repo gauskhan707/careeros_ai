@@ -6,7 +6,6 @@ import hashlib
 import re
 import secrets
 from datetime import timedelta, timezone
-from pathlib import Path
 from typing import Any
 
 from sqlalchemy import update
@@ -50,6 +49,7 @@ from careeros.security.approval_gate import (
     verify_and_consume_approval,
 )
 from careeros.services.audit_service import log_audit_event
+from careeros.services.document_store import keep_documents, read_document
 from careeros.services.profile_service import get_or_create_active_profile
 
 VALID_TRANSITIONS: dict[str, set[str]] = {
@@ -410,6 +410,7 @@ def prepare_application_package(db: Session, app_id: int) -> dict[str, Any]:
     )
     db.add_all([art_docx, art_pdf, art_cover])
     db.flush()
+    keep_documents(db, art_docx, art_pdf, art_cover)
 
     answers, unknowns = _build_screening_qa(db, profile, job)
     if app.screening_answers_json:
@@ -523,6 +524,7 @@ def edit_artifact_text(
     art.sha256 = ats_report["sha256"]
     art.content_text = cleaned
     art.ats_readability_report_json = ats_report
+    keep_documents(db, art)
     app.claims_verified = True
     app.verification_report_json = report
     app.status = "prepared"
@@ -615,12 +617,12 @@ def _artifact_hashes_for_app(db: Session, app: Application) -> dict[str, str]:
     hashes = {}
     for a in arts:
         meta = a.source_facts_json[-1] if a.source_facts_json else {}
-        path = Path(a.file_path).resolve()
+        try:
+            read_document(db, a)
+        except (OSError, ValueError) as exc:
+            raise ApprovalError("Package missing, stale, changed or unreadable. Prepare again.") from exc
         if (
-            not path.is_relative_to(get_export_dir().resolve())
-            or not path.is_file()
-            or hashlib.sha256(path.read_bytes()).hexdigest() != a.sha256
-            or meta.get("profile_version") != profile.version
+            meta.get("profile_version") != profile.version
             or meta.get("job_version") != job.content_version
             or not a.ats_readability_report_json.get("ats_readable")
         ):

@@ -33,6 +33,7 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
   const [isPractice, setIsPractice] = useState(true);
   const [oauthState, setOauthState] = useState<{
     google_client_configured: boolean;
+    web_client_required: boolean;
     redirect_uri: string;
     connections: OAuthConnectionData[];
   } | null>(null);
@@ -166,7 +167,20 @@ export const InterviewsCommsView: React.FC<Props> = ({ applications, communicati
             {oauthState?.google_client_configured ? 'Google client ready' : 'Setup required'}
           </span>
         </div>
-        {oauthState && !oauthState.google_client_configured && (
+        {oauthState?.web_client_required && !oauthState.google_client_configured && (
+          <div className="banner banner-info">
+            <div>
+              <strong>Gmail on this server is optional.</strong>
+              <p>Your computer’s Google connection stays on your computer. To connect here, create a Web application in{' '}
+                <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener noreferrer">
+                  Google Cloud
+                </a>, enable the Gmail API and register this exact redirect address.</p>
+              <code style={{ overflowWrap: 'anywhere' }}>{oauthState.redirect_uri}</code>
+              <p>Save <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code> privately in your server’s environment settings. Then sign in here.</p>
+            </div>
+          </div>
+        )}
+        {oauthState && !oauthState.web_client_required && !oauthState.google_client_configured && (
           <div className="form-group">
             <p>
               Enable the <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com"

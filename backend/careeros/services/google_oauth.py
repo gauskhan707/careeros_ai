@@ -188,6 +188,9 @@ def serialize_oauth_connection(conn: OAuthConnection) -> dict[str, Any]:
 def list_oauth_connections(db: Session) -> dict[str, Any]:
     profile = get_or_create_active_profile(db)
     settings = get_settings()
+    hosted = settings.careeros_env == "production"
+    client_id, secret = google_client()
+    configured = bool(client_id and (not hosted or (secret and settings.google_redirect_uri.startswith("https://"))))
     rows = (
         db.query(OAuthConnection)
         .filter(OAuthConnection.profile_id == profile.id)
@@ -196,7 +199,8 @@ def list_oauth_connections(db: Session) -> dict[str, Any]:
     )
     if not rows:
         return {
-            "google_client_configured": bool(google_client()[0]),
+            "google_client_configured": configured,
+            "web_client_required": hosted,
             "redirect_uri": settings.google_redirect_uri,
             "scope_options": SCOPE_MODES,
             "connections": [],
@@ -235,7 +239,8 @@ def list_oauth_connections(db: Session) -> dict[str, Any]:
             "last_synced_at": row.last_synced_at.replace(tzinfo=timezone.utc) if row.last_synced_at else None,
         })
     return {
-        "google_client_configured": bool(google_client()[0]),
+        "google_client_configured": configured,
+        "web_client_required": hosted,
         "redirect_uri": settings.google_redirect_uri,
         "scope_options": SCOPE_MODES,
         "connections": connections,
@@ -250,11 +255,15 @@ def start_google_oauth(
 ) -> dict[str, Any]:
     if scope_mode not in SCOPE_MODES:
         raise OAuthFlowError(f"Unsupported OAuth scope mode: {scope_mode}")
-    client_id = google_client()[0]
+    client_id, client_secret = google_client()
     if client_id_override.strip() and client_id_override.strip() != client_id:
         raise OAuthFlowError("Use the locally configured OAuth client.")
 
     settings = get_settings()
+    if settings.careeros_env == "production" and (
+        not client_id or not client_secret or not settings.google_redirect_uri.startswith("https://")
+    ):
+        raise OAuthFlowError("Configure a Google Web application client and HTTPS callback first.")
     spec = SCOPE_MODES[scope_mode]
     profile = get_or_create_active_profile(db)
     verifier, challenge = generate_pkce_pair()

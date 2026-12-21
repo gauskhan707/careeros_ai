@@ -358,6 +358,7 @@ export const api = {
   getGoogleOAuthStatus: () =>
     request<{
       google_client_configured: boolean;
+      web_client_required: boolean;
       redirect_uri: string;
       scope_options: Record<string, { service: string; scopes: string[]; tradeoff_note: string }>;
       connections: OAuthConnectionData[];

@@ -12,7 +12,7 @@ it('distinguishes Gmail verification, empty sync and paused Calendar, and cancel
     last_synced_at: '2026-12-19T09:45:00Z', last_sync_counts: { fetched: 25, ingested: 0, deduped: 0 },
   };
   vi.spyOn(api, 'getGoogleOAuthStatus').mockResolvedValue({
-    google_client_configured: true, redirect_uri: '', scope_options: {},
+    google_client_configured: true, web_client_required: false, redirect_uri: '', scope_options: {},
     connections: [
       { ...connection, id: 1, scope_mode: 'gmail_metadata' },
       { ...connection, id: 2, scope_mode: 'gmail_readonly' },
@@ -32,6 +32,23 @@ it('distinguishes Gmail verification, empty sync and paused Calendar, and cancel
     fireEvent.click(screen.getAllByRole('button', { name: 'Disconnect' })[0]);
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     expect(revoke).not.toHaveBeenCalled();
+  } finally {
+    unmount();
+    vi.restoreAllMocks();
+  }
+});
+
+it('shows the server callback and hides desktop credentials in production', async () => {
+  const redirect = 'https://work.example.org/api/integrations/google/callback';
+  vi.spyOn(api, 'getGoogleOAuthStatus').mockResolvedValue({
+    google_client_configured: false, web_client_required: true, redirect_uri: redirect,
+    scope_options: {}, connections: [],
+  });
+  const { unmount } = render(<InterviewsCommsView applications={[]} communications={[]}
+    onRefresh={async () => {}} />);
+  try {
+    expect(await screen.findByText(redirect)).toBeVisible();
+    expect(screen.queryByLabelText('Choose Google Desktop client JSON')).toBeNull();
   } finally {
     unmount();
     vi.restoreAllMocks();

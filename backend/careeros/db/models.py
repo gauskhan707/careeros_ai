@@ -8,11 +8,13 @@ from typing import Any
 from sqlalchemy import (
     JSON,
     Boolean,
+    CheckConstraint,
     DateTime,
     Float,
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -692,6 +694,37 @@ class Artifact(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
+
+
+class DocumentCopy(Base):
+    """Encrypted copy kept alongside its owner on hosted PostgreSQL."""
+
+    __tablename__ = "document_copies"
+    __table_args__ = (
+        CheckConstraint("(resume_id IS NULL) <> (artifact_id IS NULL)", name="one_document_owner"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    resume_id: Mapped[int | None] = mapped_column(
+        ForeignKey("resume_versions.id", ondelete="CASCADE"), unique=True
+    )
+    artifact_id: Mapped[int | None] = mapped_column(
+        ForeignKey("artifacts.id", ondelete="CASCADE"), unique=True
+    )
+    encrypted: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
+class SearchGeography(Base):
+    __tablename__ = "search_geography"
+
+    profile_id: Mapped[int] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"), primary_key=True)
+    overrides: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+
+
+class WorkspaceSettings(Base):
+    __tablename__ = "workspace_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    feature_flags: Mapped[dict[str, bool]] = mapped_column(JSON, nullable=False)
 
 
 class Approval(Base):

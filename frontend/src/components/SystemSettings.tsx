@@ -22,6 +22,7 @@ interface DailyRun {
 }
 
 export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, onRefresh }) => {
+  const hosted = status?.environment === 'production';
   const [opsMsg, setOpsMsg] = useState('');
   const [opsErr, setOpsErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -236,8 +237,9 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
               <CalendarClock size={16} style={{ verticalAlign: 'middle' }} /> Daily Auto-Search Schedule (IST)
             </h3>
             <p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-              Automatically searches for fresh jobs and updates your overview at your chosen time
-              in India Standard Time while CareerOS is open on your computer.
+              {hosted
+                ? 'Searches run while the server is awake. Free Render services sleep when idle. Use the Windows schedule for daily searches while your PC is awake. The two workspaces are separate.'
+                : 'Searches run at your chosen time in India Standard Time while CareerOS is running on your computer.'}
             </p>
           </div>
           <span className={`badge ${scheduleActive ? 'badge-live' : 'badge-neutral'}`}>
@@ -275,7 +277,7 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
             />
           </label>
           <label className="field">
-            If Computer Was Off
+            {hosted ? 'If Server Was Asleep' : 'If Computer Was Off'}
             <select name="missed" defaultValue={profile?.preferences.missed_run_policy}>
               <option value="run_once_on_startup">Catch up once when opened</option>
               <option value="skip_until_next_window">Wait until tomorrow</option>
@@ -366,6 +368,7 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
         <p style={{ margin: '0 0 12px', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
           Both downloads are encrypted ZIP backups. Restoring a backup pauses auto-search until you
           confirm your settings.
+          {hosted && ' Download a full backup before a database expires. Keep the original encryption key private and available for recovery.'}
         </p>
         <div className="grid-2">
           <div style={{ padding: '12px', background: 'var(--surface-muted)', borderRadius: '10px' }}>
@@ -553,7 +556,7 @@ export const SystemSettings: React.FC<Props> = ({ status, auditEvents, profile, 
         <details style={{ marginTop: 14 }}>
           <summary>Advanced System &amp; Connection Diagnostics</summary>
           <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>
-            Local database: <strong>{status.database_dialect}</strong> · External integrations configured:
+            Workspace database: <strong>{status.database_dialect}</strong> · External integrations configured:
           </p>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: 12 }}>
             {Object.entries(status.capabilities).map(([k, enabled]) => (

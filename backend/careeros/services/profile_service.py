@@ -28,6 +28,7 @@ from careeros.db.models import (
     Profile,
     ResumeVersion,
     SavedAnswer,
+    SearchGeography,
     SkillEvidence,
     Source,
     utcnow,
@@ -41,6 +42,7 @@ from careeros.schemas import (
 )
 from careeros.security.sanitizer import validate_upload_file
 from careeros.services.audit_service import log_audit_event
+from careeros.services.document_store import keep_documents
 from careeros.services.resume_parser import extract_text_from_resume, parse_resume_facts
 
 
@@ -48,8 +50,11 @@ def _geo_overrides_path(profile_id: int) -> Path:
     return get_settings().data_dir / f".geo_overrides_p{profile_id}.json"
 
 
-def get_geo_overrides(profile_id: int) -> dict[str, Any]:
-    """Load per-profile custom city pause and alias settings from data_dir without altering DB schema."""
+def get_geo_overrides(profile_id: int, db: Session | None = None) -> dict[str, Any]:
+    """Keep local file compatibility. Hosted searches read the database on each run."""
+    if db is not None and db.get_bind().dialect.name == "postgresql":
+        row = db.get(SearchGeography, profile_id)
+        return row.overrides if row else {"paused_search_cities": [], "city_aliases": {}}
     path = _geo_overrides_path(profile_id)
     if path.is_file():
         try:
@@ -70,17 +75,22 @@ def get_geo_overrides(profile_id: int) -> dict[str, Any]:
 def save_geo_overrides(
     profile_id: int,
     *,
+    db: Session,
     paused_search_cities: list[str],
     city_aliases: dict[str, list[str]],
 ) -> None:
-    """Persist per-profile paused search cities and city aliases inside local data_dir."""
+    """Persist pauses and aliases alongside the profile."""
     settings = get_settings()
     settings.ensure_directories()
     payload = {
         "paused_search_cities": list(dict.fromkeys(paused_search_cities)),
         "city_aliases": {k: list(dict.fromkeys(v)) for k, v in city_aliases.items() if v},
     }
-    _geo_overrides_path(profile_id).write_text(json.dumps(payload), encoding="utf-8")
+    if db.get_bind().dialect.name == "postgresql":
+        db.merge(SearchGeography(profile_id=profile_id, overrides=payload))
+        db.flush()
+    else:
+        _geo_overrides_path(profile_id).write_text(json.dumps(payload), encoding="utf-8")
 
 
 def _serialize_profile(db: Session, profile: Profile) -> ProfileOut:
@@ -90,7 +100,7 @@ def _serialize_profile(db: Session, profile: Profile) -> ProfileOut:
         db.add(pref)
         db.commit()
         db.refresh(pref)
-    geo_ovr = get_geo_overrides(profile.id)
+    geo_ovr = get_geo_overrides(profile.id, db)
 
     evidences = (
         db.query(SkillEvidence)
@@ -237,7 +247,7 @@ def get_active_profile_out(db: Session) -> ProfileOut:
     return _serialize_profile(db, profile)
 
 
-def _apply_preference_update(pref: Preference, upd: PreferenceUpdateIn) -> None:
+def _apply_preference_update(db: Session, pref: Preference, upd: PreferenceUpdateIn) -> None:
     if upd.target_roles is not None:
         pref.target_roles_json = upd.target_roles
     if upd.related_roles is not None:
@@ -261,7 +271,7 @@ def _apply_preference_update(pref: Preference, upd: PreferenceUpdateIn) -> None:
     if upd.search_cities is not None:
         pref.search_cities_json = upd.search_cities
     if upd.paused_search_cities is not None or upd.city_aliases is not None or upd.search_cities is not None:
-        current_ovr = get_geo_overrides(pref.profile_id)
+        current_ovr = get_geo_overrides(pref.profile_id, db)
         paused = (
             list(upd.paused_search_cities)
             if upd.paused_search_cities is not None
@@ -275,7 +285,7 @@ def _apply_preference_update(pref: Preference, upd: PreferenceUpdateIn) -> None:
             if upd.city_aliases is not None
             else current_ovr["city_aliases"]
         )
-        save_geo_overrides(pref.profile_id, paused_search_cities=paused, city_aliases=aliases)
+        save_geo_overrides(pref.profile_id, db=db, paused_search_cities=paused, city_aliases=aliases)
     if upd.mumbai_radius_km is not None:
         pref.mumbai_radius_km = upd.mumbai_radius_km
     if "salary_min" in upd.model_fields_set:
@@ -404,7 +414,7 @@ def update_profile(
         pref = profile.preferences or Preference(profile_id=profile.id)
         if pref.id is None:
             db.add(pref)
-        _apply_preference_update(pref, payload.preferences)
+        _apply_preference_update(db, pref, payload.preferences)
 
     if payload.skill_evidence is not None:
         _replace_skill_evidence(db, profile.id, payload.skill_evidence, resume_id)
@@ -506,6 +516,7 @@ def upload_and_parse_resume(
         status="parsed",
     )
     db.add(rv)
+    keep_documents(db, rv)
     db.commit()
     db.refresh(rv)
 

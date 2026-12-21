@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from careeros.agents.discovery.normalizer import matches_preset_filters, normalize_employer_slug
 from careeros.config import get_settings
+from careeros.db.base import get_session_factory
 from careeros.db.models import (
     Application,
     Communication,
@@ -22,6 +23,7 @@ from careeros.db.models import (
     JobCanonical,
     MatchAssessment,
     SkillEvidence,
+    WorkspaceSettings,
     utcnow,
 )
 from careeros.services.audit_service import log_audit_event
@@ -33,21 +35,24 @@ def _feature_flags_path() -> Path:
 
 
 def load_persisted_feature_flags() -> dict[str, bool]:
-    """Load persisted local F01-F03 overrides from data_dir if present."""
+    """Read one workspace's preferences from its persistent store."""
     path = _feature_flags_path()
-    if path.is_file():
+    s = get_settings()
+    raw = {}
+    if s.careeros_database_url.startswith("postgresql"):
+        with get_session_factory()() as db:
+            row = db.get(WorkspaceSettings, 1)
+            if row:
+                raw = row.feature_flags
+    elif path.is_file():
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             raw = {}
-        if isinstance(raw, dict):
-            s = get_settings()
-            if isinstance(raw.get("daily_decision_brief"), bool):
-                s.careeros_feature_daily_decision_brief = raw["daily_decision_brief"]
-            if isinstance(raw.get("learning_loop"), bool):
-                s.careeros_feature_learning_loop = raw["learning_loop"]
-            if isinstance(raw.get("interview_brief"), bool):
-                s.careeros_feature_interview_brief = raw["interview_brief"]
+    if isinstance(raw, dict):
+        for key in get_feature_flags():
+            if isinstance(raw.get(key), bool):
+                setattr(s, f"careeros_feature_{key}", raw[key])
     return get_feature_flags()
 
 
@@ -67,18 +72,22 @@ def set_feature_flags(
     interview_brief: bool | None = None,
 ) -> dict[str, bool]:
     s = get_settings()
-    if daily_decision_brief is not None:
-        s.careeros_feature_daily_decision_brief = daily_decision_brief
-    if learning_loop is not None:
-        s.careeros_feature_learning_loop = learning_loop
-    if interview_brief is not None:
-        s.careeros_feature_interview_brief = interview_brief
     flags = get_feature_flags()
-    try:
+    updates = dict(daily_decision_brief=daily_decision_brief, learning_loop=learning_loop,
+                   interview_brief=interview_brief)
+    flags.update({key: value for key, value in updates.items() if value is not None})
+    if s.careeros_database_url.startswith("postgresql"):
+        with get_session_factory()() as db:
+            db.merge(WorkspaceSettings(id=1, feature_flags=flags))
+            db.commit()
+    else:
         s.ensure_directories()
-        _feature_flags_path().write_text(json.dumps(flags), encoding="utf-8")
-    except OSError:
-        pass
+        path = _feature_flags_path()
+        pending = path.with_suffix(".tmp")
+        pending.write_text(json.dumps(flags), encoding="utf-8")
+        pending.replace(path)
+    for key, value in flags.items():
+        setattr(s, f"careeros_feature_{key}", value)
     return flags
 
 

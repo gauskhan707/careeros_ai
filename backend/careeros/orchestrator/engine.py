@@ -254,7 +254,7 @@ async def _discover(
             started_at=now,
         )
         db.add(task_run)
-    geo_ovr = get_geo_overrides(profile.id)
+    geo_ovr = get_geo_overrides(profile.id, db)
     rotation = (task_run.checkpoint_json or {}).get("rotation") or city_rotation(
         db,
         workflow_scope,

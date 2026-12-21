@@ -39,6 +39,7 @@ from careeros.db.models import (
 from careeros.security.crypto import decrypt_secret, encrypt_secret
 from careeros.security.redaction import redact_structure
 from careeros.services.audit_service import log_audit_event
+from careeros.services.document_store import keep_documents, read_document
 from careeros.services.product_improvements import get_feature_flags, set_feature_flags
 from careeros.services.profile_service import (
     get_geo_overrides,
@@ -225,7 +226,7 @@ def restore_from_snapshot(db: Session, snapshot: dict[str, Any]) -> dict[str, An
     )
     prefs.scheduler_enabled = False
     prefs.dry_run_default = True
-    _apply_preference_update(profile.preferences, prefs)
+    _apply_preference_update(db, profile.preferences, prefs)
     _replace_skill_evidence(db, profile.id, ev_list)
     db.query(Approval).filter(
         Approval.profile_id == profile.id, Approval.status.in_(["pending", "approved"])
@@ -269,22 +270,20 @@ def restore_from_snapshot(db: Session, snapshot: dict[str, Any]) -> dict[str, An
     return {"restored": True, "profile_id": profile.id, "evidence_count": len(ev_list)}
 
 
-def _pack_files(directory: Path, references: list[tuple[str, str]]) -> list[dict[str, Any]]:
+def _pack_files(db: Session, records: list[ResumeVersion] | list[Artifact]) -> list[dict[str, Any]]:
     """Only archive the active profile's referenced files. Fail on missing or altered bytes."""
     items = {}
     total = 0
-    for path, expected in references:
+    for record in records:
+        path = record.stored_path if isinstance(record, ResumeVersion) else record.file_path
         if not path:
             continue
         p = Path(path)
-        if p.is_symlink() or not p.is_file() or p.resolve().parent != directory.resolve():
-            raise ValueError("A referenced file is missing or outside the profile directory")
-        total += p.stat().st_size
+        raw = read_document(db, record)
+        total += len(raw)
         if total > 30 * 1024**2:
             raise ValueError("Profile files exceed the backup size limit")
-        raw = p.read_bytes()
-        if hashlib.sha256(raw).hexdigest() != expected:
-            raise ValueError("A stored file differs from its recorded checksum")
+        expected = hashlib.sha256(raw).hexdigest()
         items[p.name] = {"name": p.name, "sha256": expected, "b64": base64.b64encode(raw).decode("ascii")}
     return list(items.values())
 
@@ -356,7 +355,7 @@ def create_full_encrypted_backup(db: Session) -> dict[str, Any]:
     sources = db.query(Source).order_by(Source.id.asc()).all()
     task_runs = db.query(TaskRun).order_by(TaskRun.id.desc()).limit(50).all()
     audit_rows = db.query(AuditEvent).order_by(AuditEvent.id.desc()).limit(200).all()
-    geo_ovr = get_geo_overrides(profile.id)
+    geo_ovr = get_geo_overrides(profile.id, db)
     flags = get_feature_flags()
 
     bundle = {
@@ -590,8 +589,8 @@ def create_full_encrypted_backup(db: Session) -> dict[str, Any]:
             for oc in oauth_conns
         ],
         "files": {
-            "uploads": _pack_files(settings.uploads_dir, [(r.stored_path, r.file_hash_sha256) for r in resumes]),
-            "exports": _pack_files(settings.exports_dir, [(a.file_path, a.sha256) for a in arts]),
+            "uploads": _pack_files(db, resumes),
+            "exports": _pack_files(db, arts),
         },
         "operational_state": {
             "credentials_excluded": True,
@@ -805,7 +804,7 @@ def restore_full_encrypted_backup(db: Session, raw_zip: bytes) -> dict[str, Any]
         # Mandatory safety invariants on restore: dry-run ON, scheduler paused, approvals invalidated!
         prefs.scheduler_enabled = False
         prefs.dry_run_default = True
-        _apply_preference_update(profile.preferences, prefs)
+        _apply_preference_update(db, profile.preferences, prefs)
         _replace_skill_evidence(db, profile.id, ev_list)
 
         for r in bundle["resumes"]:
@@ -924,7 +923,9 @@ def restore_full_encrypted_backup(db: Session, raw_zip: bytes) -> dict[str, Any]
             )
 
         db.flush()
+        keep_documents(db, *db.query(ResumeVersion).filter_by(profile_id=profile.id).all())
         for artifact in db.query(Artifact).filter_by(profile_id=profile.id).order_by(Artifact.id):
+            keep_documents(db, artifact)
             if artifact.application_id:
                 app = db.get(Application, artifact.application_id)
                 if artifact.artifact_type == "tailored_resume_pdf":
@@ -1139,6 +1140,7 @@ def restore_full_encrypted_backup(db: Session, raw_zip: bytes) -> dict[str, Any]
         if isinstance(geo_data, dict):
             save_geo_overrides(
                 profile.id,
+                db=db,
                 paused_search_cities=[
                     str(c) for c in (geo_data.get("paused_search_cities") or []) if isinstance(c, str)
                 ],
@@ -1148,6 +1150,7 @@ def restore_full_encrypted_backup(db: Session, raw_zip: bytes) -> dict[str, Any]
                     if isinstance(vals, list)
                 },
             )
+            db.commit()
         flags_data = op_state.get("feature_flags")
         if isinstance(flags_data, dict):
             set_feature_flags(

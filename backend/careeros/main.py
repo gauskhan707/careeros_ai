@@ -65,9 +65,9 @@ async def lifespan(_app: FastAPI):
     _configure_logging()
     settings = get_settings()
     settings.ensure_directories()
-    load_persisted_feature_flags()
     # Ensure schema exists when started without manual migration step (Alembic remains canonical)
     Base.metadata.create_all(bind=get_engine())
+    load_persisted_feature_flags()
     start_scheduler_if_enabled()
     try:
         yield
