@@ -39,7 +39,8 @@ def test_render_runtime_origin_and_host_enforced_in_production(
 
     app = create_app()
     with TestClient(app, base_url="https://careeros-ai.onrender.com") as tc:
-        # Static root allows Render's healthCheckPath `/` without leaking API endpoints
+        assert tc.get("/readyz").json() == {"status": "ready"}
+        assert tc.get("/openapi.json").status_code == 404
         root_resp = tc.get("/")
         assert root_resp.status_code in {200, 404}
 
@@ -73,6 +74,16 @@ def test_render_runtime_origin_and_host_enforced_in_production(
         )
         assert bad_host.status_code == 400
 
+        from sqlalchemy.exc import OperationalError
+
+        def unavailable():
+            raise OperationalError("SELECT", {}, RuntimeError("private failure"))
+
+        monkeypatch.setattr("careeros.main.get_engine", unavailable)
+        failed = tc.get("/readyz")
+        assert failed.status_code == 503
+        assert failed.json() == {"status": "unavailable"}
+
 
 def test_render_blueprint_free_and_safe_defaults() -> None:
     render_file = Path(ROOT_DIR) / "render.yaml"
@@ -81,7 +92,7 @@ def test_render_blueprint_free_and_safe_defaults() -> None:
     raw = render_file.read_text(encoding="utf-8")
     assert "runtime: docker" in raw
     assert "plan: free" in raw
-    assert "healthCheckPath: /" in raw
+    assert "healthCheckPath: /readyz" in raw
     assert 'CAREEROS_ENV\n        value: production' in raw
     assert 'CAREEROS_DRY_RUN_DEFAULT\n        value: "true"' in raw
     assert 'CAREEROS_MAX_MONTHLY_USD_BUDGET\n        value: "0.0"' in raw

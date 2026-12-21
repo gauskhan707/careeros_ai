@@ -9,13 +9,27 @@ import type {
   SystemStatus,
 } from './types';
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export class LockedWorkspace extends Error {}
+
+async function authorizedFetch(path: string, init?: RequestInit) {
   const token = window.sessionStorage.getItem('careeros_auth_token') || '';
   const headers = new Headers(init?.headers || {});
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
   }
-  const resp = await fetch(path, { ...init, headers });
+  const resp = await fetch(path, { ...init, headers, redirect: 'error' });
+  if (resp.status === 401) {
+    if ((sessionStorage.getItem('careeros_auth_token') || '') === token) {
+      sessionStorage.removeItem('careeros_auth_token');
+      window.dispatchEvent(new CustomEvent('careeros-locked', { detail: Boolean(token) }));
+    }
+    throw new LockedWorkspace('Unlock your workspace to continue.');
+  }
+  return resp;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const resp = await authorizedFetch(path, init);
   if (!resp.ok) {
     const body = await resp.text();
     let msg = `Request failed (${resp.status})`;
@@ -23,7 +37,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       const parsed = JSON.parse(body);
       if (parsed?.detail) msg = String(parsed.detail);
     } catch {
-      if (body) msg = body;
+      if (body && !body.trimStart().startsWith('<')) msg = body.slice(0, 250);
     }
     throw new Error(msg);
   }
@@ -53,14 +67,11 @@ export const api = {
   proposeBoard: (url: string) => post('/api/discovery/boards', { url }),
   cancelRun: (id: number) => post('/api/discovery/runs/' + id + '/cancel', {}),
   download: async (app: number, id: number, name: string, format: 'binary' | 'txt' = 'binary') => {
-    const token = window.sessionStorage.getItem('careeros_auth_token');
     const url =
       format === 'txt'
         ? `/api/applications/${app}/artifacts/${id}/download?format=txt`
         : `/api/applications/${app}/artifacts/${id}/download`;
-    const response = await fetch(url, {
-      headers: token ? { Authorization: 'Bearer ' + token } : {},
-    });
+    const response = await authorizedFetch(url);
     if (!response.ok) throw new Error('File unavailable or changed. Prepare a new package.');
     const link = document.createElement('a');
     link.href = URL.createObjectURL(await response.blob());
@@ -387,10 +398,7 @@ export const api = {
       { method: 'POST' },
     ),
   downloadFullBackup: async (filename: string) => {
-    const token = window.sessionStorage.getItem('careeros_auth_token');
-    const resp = await fetch(`/api/ops/backup/full/${encodeURIComponent(filename)}/download`, {
-      headers: token ? { Authorization: 'Bearer ' + token } : {},
-    });
+    const resp = await authorizedFetch(`/api/ops/backup/full/${encodeURIComponent(filename)}/download`);
     if (!resp.ok) throw new Error('Full backup archive unavailable');
     const link = document.createElement('a');
     link.href = URL.createObjectURL(await resp.blob());

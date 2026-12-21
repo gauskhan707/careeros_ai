@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, update
+from sqlalchemy import case, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -308,6 +308,10 @@ def settle_batch_budget(
     released_provider_units = int(round(released_reqs * max(0.0, credits_unit)))
 
     if released_reqs > 0:
+        # Scalar max(a, b) is SQLite-only. CASE works on both managed Postgres and SQLite.
+        def remaining(column: Any, amount: float) -> Any:
+            return case((column < amount, 0), else_=column - amount)
+
         db.execute(
             update(Budget)
             .where(
@@ -315,8 +319,8 @@ def settle_batch_budget(
                 Budget.scope == "global_monthly",
             )
             .values(
-                spent_usd=func.max(0.0, Budget.spent_usd - released_usd),
-                used_calls=func.max(0, Budget.used_calls - released_reqs),
+                spent_usd=remaining(Budget.spent_usd, released_usd),
+                used_calls=remaining(Budget.used_calls, released_reqs),
             )
         )
         db.execute(
@@ -325,7 +329,7 @@ def settle_batch_budget(
                 Budget.period_key == reservation.day_key,
                 Budget.scope == "daily_provider_calls",
             )
-            .values(used_calls=func.max(0, Budget.used_calls - released_reqs))
+            .values(used_calls=remaining(Budget.used_calls, released_reqs))
         )
         db.execute(
             update(Budget)
@@ -334,8 +338,8 @@ def settle_batch_budget(
                 Budget.scope == reservation.provider_scope,
             )
             .values(
-                spent_usd=func.max(0.0, Budget.spent_usd - released_usd),
-                used_calls=func.max(0, Budget.used_calls - released_provider_units),
+                spent_usd=remaining(Budget.spent_usd, released_usd),
+                used_calls=remaining(Budget.used_calls, released_provider_units),
             )
         )
         db.commit()

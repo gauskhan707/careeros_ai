@@ -10,7 +10,7 @@ services:
     plan: free
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    healthCheckPath: /
+    healthCheckPath: /readyz
     envVars:
       - key: PORT
         value: 10000

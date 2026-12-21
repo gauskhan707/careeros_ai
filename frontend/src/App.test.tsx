@@ -104,4 +104,32 @@ describe('CareerOS App dashboard', () => {
     });
     vi.unstubAllGlobals();
   });
+
+  it('shows only sign-in before unlock, forgets rejected tokens and locks on demand', async () => {
+    const fetchMock = vi.fn(async (path: string, init?: RequestInit) => {
+      if (new Headers(init?.headers).get('Authorization') !== 'Bearer test-only') {
+        return new Response('{}', { status: 401 });
+      }
+      if (path.includes('/api/system/status')) return Response.json({ counts: {} });
+      if (path.includes('/api/profile')) return new Response('{}', { status: 503 });
+      return Response.json([]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    sessionStorage.clear();
+    render(<App />);
+    const token = await screen.findByLabelText('Access token');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('navigation')).toBeNull();
+    fireEvent.change(token, { target: { value: 'wrong' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock workspace' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Token rejected');
+    expect(sessionStorage.getItem('careeros_auth_token')).toBeNull();
+    fireEvent.change(token, { target: { value: ' test-only ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock workspace' }));
+    expect(await screen.findByText(/Could not refresh profile/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Lock workspace' }));
+    expect(screen.queryByRole('navigation')).toBeNull();
+    expect(sessionStorage.getItem('careeros_auth_token')).toBeNull();
+    vi.unstubAllGlobals();
+  });
 });

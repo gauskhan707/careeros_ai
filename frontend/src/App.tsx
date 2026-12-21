@@ -3,6 +3,7 @@ import {
   Briefcase,
   Compass,
   FileCheck2,
+  LockKeyhole,
   Menu,
   MessageSquareMore,
   Radar,
@@ -12,7 +13,8 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { api } from './api';
+import { api, LockedWorkspace } from './api';
+import { WorkspaceAccess } from './components/WorkspaceAccess';
 import { ApplicationsView } from './components/ApplicationsView';
 import { BriefingView } from './components/BriefingView';
 import { DiscoverySources } from './components/DiscoverySources';
@@ -32,11 +34,39 @@ import type {
 type Tab = 'briefing' | 'feed' | 'applications' | 'comms' | 'discovery' | 'profile' | 'settings';
 
 export function App() {
+  const [access, setAccess] = useState<'checking' | 'locked' | 'rejected' | 'offline' | 'open'>('checking');
+  const [initial, setInitial] = useState<SystemStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const checkAccess = useCallback(async () => {
+    setBusy(true);
+    try {
+      setInitial(await api.getStatus());
+      setAccess('open');
+    } catch (err) {
+      if (!(err instanceof LockedWorkspace)) setAccess('offline');
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+  useEffect(() => {
+    const lock = (event: Event) => {
+      setInitial(null);
+      setAccess((event as CustomEvent<boolean>).detail ? 'rejected' : 'locked');
+    };
+    window.addEventListener('careeros-locked', lock);
+    void checkAccess();
+    return () => window.removeEventListener('careeros-locked', lock);
+  }, [checkAccess]);
+  if (access === 'open' && initial) return <Workspace initial={initial} />;
+  return <WorkspaceAccess state={access} busy={busy} checkAccess={checkAccess} />;
+}
+
+function Workspace({ initial }: { initial: SystemStatus }) {
   const [tab, setTab] = useState<Tab>(() =>
     new URLSearchParams(window.location.search).get('connected') === 'google' ? 'comms' : 'briefing',
   );
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [status, setStatus] = useState<SystemStatus | null>(null);
+  const [status, setStatus] = useState<SystemStatus>(initial);
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [applications, setApplications] = useState<ApplicationData[]>([]);
@@ -120,12 +150,12 @@ export function App() {
     filters,
   ]);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (first = false) => {
     setLoading(true);
     setError('');
     try {
-      const [st, prof, jobResp, apps, comms, srcs, audits, brfs, metrics] = await Promise.all([
-        api.getStatus(),
+      const [st, prof, jobResp, apps, comms, srcs, audits, brfs, metrics] = await Promise.allSettled([
+        first ? initial : api.getStatus(),
         api.getProfile(),
         api.listJobs({ eligibility: 'eligible', target_only: true, limit: 5 }),
         api.listApplications(),
@@ -135,25 +165,33 @@ export function App() {
         api.getBriefings(),
         api.getMatchingMetrics(),
       ]);
-      setStatus(st);
-      setProfile(prof);
-      setBriefJobs(jobResp.items);
-      setMetrics({ eligible: jobResp.total, stretch: Number(metrics.stretch_roles || 0) });
+      const sections = ['status', 'profile', 'jobs', 'applications', 'inbox', 'sources', 'activity', 'briefings', 'matching'];
+      const failed = [st, prof, jobResp, apps, comms, srcs, audits, brfs, metrics]
+        .flatMap((result, i) => result.status === 'rejected' ? [sections[i]] : []);
+      if (failed.length) setError('Could not refresh ' + failed.join(', ') + '. Some information may be out of date.');
+      if (st.status === 'fulfilled') setStatus(st.value);
+      if (prof.status === 'fulfilled') setProfile(prof.value);
+      if (jobResp.status === 'fulfilled') setBriefJobs(jobResp.value.items);
+      setMetrics((prev) => ({
+        ...prev,
+        ...(jobResp.status === 'fulfilled' ? { eligible: jobResp.value.total } : {}),
+        ...(metrics.status === 'fulfilled' ? { stretch: Number(metrics.value.stretch_roles || 0) } : {}),
+      }));
       refresh((r) => r + 1);
-      setApplications(apps);
-      setCommunications(comms);
-      setSources(srcs);
-      setAuditEvents(audits);
-      setBriefings(brfs);
+      if (apps.status === 'fulfilled') setApplications(apps.value);
+      if (comms.status === 'fulfilled') setCommunications(comms.value);
+      if (srcs.status === 'fulfilled') setSources(srcs.value);
+      if (audits.status === 'fulfilled') setAuditEvents(audits.value);
+      if (brfs.status === 'fulfilled') setBriefings(brfs.value);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to connect to CareerOS API');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [initial]);
 
   useEffect(() => {
-    void loadAll();
+    void loadAll(true);
   }, [loadAll]);
 
   const hasActiveFeedFilter = Boolean(
@@ -340,6 +378,14 @@ export function App() {
               <h1 className="page-title">{activeNav.heading}</h1>
               <p className="page-subtitle">{activeNav.subtitle}</p>
             </div>
+            {sessionStorage.getItem('careeros_auth_token') && (
+              <button type="button" className="btn" aria-label="Lock workspace" onClick={() => {
+                sessionStorage.removeItem('careeros_auth_token');
+                window.dispatchEvent(new CustomEvent('careeros-locked'));
+              }}>
+                <LockKeyhole size={16} aria-hidden /> Lock
+              </button>
+            )}
           </div>
           {loading && !profile && (
             <div className="loading" role="status">
@@ -349,21 +395,6 @@ export function App() {
           {error && (
             <div className="banner banner-error" role="alert">
               <span>{error}</span>
-              {error.includes('authentication token') && (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    sessionStorage.setItem(
-                      'careeros_auth_token',
-                      String(new FormData(e.currentTarget).get('token')),
-                    );
-                    void loadAll();
-                  }}
-                >
-                  <input type="password" aria-label="Access token" name="token" required />
-                  <button className="btn">Unlock</button>
-                </form>
-              )}
               <button type="button" className="btn" onClick={() => void loadAll()}>
                 Retry
               </button>

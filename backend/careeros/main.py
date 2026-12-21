@@ -13,6 +13,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from urllib.parse import urlparse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from careeros import __version__
 from careeros.api.routes_applications import router as applications_router
@@ -25,6 +27,7 @@ from careeros.api.routes_profile import router as profile_router
 from careeros.api.routes_system import router as system_router
 from careeros.config import ROOT_DIR, get_settings
 from careeros.db.base import Base, get_engine
+from careeros.db.models import Profile
 from careeros.orchestrator.scheduler import start_scheduler_if_enabled, stop_scheduler
 from careeros.security.redaction import SecretRedactingFilter
 from careeros.services.product_improvements import load_persisted_feature_flags
@@ -79,6 +82,7 @@ def create_app() -> FastAPI:
         description="India-first personal career intelligence, global job discovery, matching, and application management.",
         version=__version__,
         lifespan=lifespan,
+        openapi_url=None if settings.careeros_env == "production" else "/openapi.json",
     )
     app.add_middleware(
         CORSMiddleware,
@@ -144,6 +148,16 @@ def create_app() -> FastAPI:
         response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
         response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
         return response
+
+    @app.get("/readyz", include_in_schema=False)
+    def readiness() -> JSONResponse:
+        # Render must be able to probe database readiness without a private token.
+        try:
+            with get_engine().connect() as connection:
+                connection.execute(select(Profile.id).limit(0))
+        except SQLAlchemyError:
+            return JSONResponse({"status": "unavailable"}, status_code=503)
+        return JSONResponse({"status": "ready"})
 
     app.include_router(system_router)
     app.include_router(integrations_router)
