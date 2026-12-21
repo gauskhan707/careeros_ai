@@ -140,6 +140,23 @@ def test_s08_yield_weighted_city_and_source_rotation(client: TestClient) -> None
         assert plan["active_sources_planned"][0] == "freehire"
 
 
+def test_ineligible_target_does_not_break_discovery_response(client: TestClient, monkeypatch) -> None:
+    """Previously committed the jobs, then failed building the final summary."""
+    class Restricted:
+        async def fetch_jobs(self, _, query):
+            job = _cand("restricted", "ML Engineer", "Mumbai, India")
+            job.description_html_or_text = "Python. Minimum 5 years of experience required. Full time."
+            return AdapterResult("freehire", "success", [job])
+
+    monkeypatch.setattr("careeros.orchestrator.engine.build_adapter_registry", lambda: {"freehire": Restricted()})
+    result = client.post("/api/discovery/run", json={"source_keys": ["freehire"]})
+    assert result.status_code == 200
+    summary = result.json()["summary"]["reconciliation"]
+    assert summary["ineligible"] == summary["accounted_total"] == 1
+    assert summary["disqualifier_breakdown"]
+    assert client.get("/api/discovery/runs").json()[0]["summary"]["reconciliation"] == summary
+
+
 def test_s09_discovery_funnel_reconciliation_accounts_all_outcomes(client: TestClient) -> None:
     client.put(
         "/api/profile",

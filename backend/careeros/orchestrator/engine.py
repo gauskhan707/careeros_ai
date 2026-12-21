@@ -656,6 +656,7 @@ def reconcile_task_run_funnel(db: Session, task_run_id: int | None) -> dict[str,
         for e in db.query(EligibilityAssessment)
         .filter(
             EligibilityAssessment.profile_id == profile.id,
+            EligibilityAssessment.profile_version == profile.version,
             EligibilityAssessment.job_canonical_id.in_(touched_ids),
         )
         .all()
@@ -705,7 +706,7 @@ def reconcile_task_run_funnel(db: Session, task_run_id: int | None) -> dict[str,
             counts["unknown_eligibility"] += 1
         else:
             counts["ineligible"] += 1
-            for r in (elig.reasons_json or ["ineligible"])[:2]:
+            for r in (elig.missing_requirements_json or ["ineligible"])[:2]:
                 label = str(r).split(":")[0][:60]
                 disqualifiers[label] = disqualifiers.get(label, 0) + 1
 
