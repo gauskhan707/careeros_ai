@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { api } from '../api';
 import type { JobItem } from '../types';
 import { OpportunityFeed } from './OpportunityFeed';
+import { PublicJobs } from './PublicJobs';
 
 const makeJob = (overrides: Partial<JobItem>): JobItem => ({
   id: 1,
@@ -40,6 +41,30 @@ const makeJob = (overrides: Partial<JobItem>): JobItem => ({
   eligibility: null,
   match: null,
   ...overrides,
+});
+
+it('filters public roles without exposing personal scores or mislabeling unverified jobs', async () => {
+  vi.spyOn(api, 'listSources').mockResolvedValue([]);
+  const query = vi.spyOn(api, 'listJobs').mockResolvedValue({
+    items: [makeJob({ verification_status: 'probably_open', verified_at: null, work_mode: 'remote',
+      remote_scope: 'unknown', official_apply_url: 'javascript:alert(1)' })],
+    total: 1, offset: 0, limit: 12,
+  });
+  const { unmount } = render(<PublicJobs />);
+  try {
+    expect(await screen.findByText('Likely open')).toBeVisible();
+    expect(screen.getByText(/Check India eligibility/)).toBeVisible();
+    expect(screen.queryByRole('link', { name: /Open application/ })).toBeNull();
+    expect(screen.queryByText('Verified open')).toBeNull();
+    expect(query).toHaveBeenCalledWith(expect.objectContaining({
+      target_only: true, include_demo: false, employment_type: 'full_time', junior_only: true,
+    }));
+    fireEvent.change(screen.getByLabelText('Location'), {target:{value:'3'}});
+    await waitFor(() => expect(query).toHaveBeenCalledWith(expect.objectContaining({geo_tier:'3'})));
+  } finally {
+    unmount();
+    vi.restoreAllMocks();
+  }
 });
 
 const sampleJobs: JobItem[] = [

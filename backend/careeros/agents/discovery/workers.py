@@ -8,6 +8,8 @@ from urllib.parse import urlparse
 
 import httpx
 from bs4 import BeautifulSoup
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from careeros.agents.discovery.normalizer import (
@@ -443,7 +445,8 @@ def ensure_default_sources(db: Session) -> list[Source]:
     """Ensure canonical source registry entries exist with accurate credential flags."""
     settings = get_settings()
     flags = settings.capability_flags()
-    rows: list[Source] = []
+    existing_sources = {row.adapter_key: row for row in db.query(Source).all()}
+    missing: list[dict[str, Any]] = []
     for entry in DEFAULT_SOURCES_CATALOG:
         if entry["adapter_key"] in {"remoteok", "workingnomads", "remotive", "jobicy"}:
             entry = {**entry, "status": "disabled"}
@@ -453,10 +456,10 @@ def ensure_default_sources(db: Session) -> list[Source]:
                 "terms_notes": "Keyed service. Automatic activation disabled. Verify terms and pricing before use.",
             }
         key = entry["adapter_key"]
-        existing = db.query(Source).filter(Source.adapter_key == key).first()
+        existing = existing_sources.get(key)
         creds_ok = True if not entry["requires_credentials"] else bool(flags.get(key, False))
         if existing is None:
-            src = Source(
+            missing.append(dict(
                 name=entry["name"],
                 adapter_key=key,
                 category=entry["category"],
@@ -472,15 +475,17 @@ def ensure_default_sources(db: Session) -> list[Source]:
                 attribution_required=entry["attribution_required"],
                 terms_notes=entry["terms_notes"],
                 approved_by_user=True,
-            )
-            db.add(src)
-            rows.append(src)
+            ))
         else:
             existing.credentials_configured = creds_ok
             if existing.requires_credentials:
                 existing.status = "disabled"
                 existing.terms_notes = entry["terms_notes"]
-            rows.append(existing)
+    if missing:
+        # Directory and plan previews may race on the first visit. Never reset
+        # an already configured source when another request inserts it first.
+        insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else pg_insert
+        db.execute(insert(Source).values(missing).on_conflict_do_nothing(index_elements=["adapter_key"]))
     db.commit()
     return db.query(Source).order_by(Source.id.asc()).all()
 

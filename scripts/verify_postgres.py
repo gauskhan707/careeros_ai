@@ -15,6 +15,7 @@ def verify(tmp: Path, port: int, password: str) -> None:
     token = secrets.token_urlsafe(32)
     os.environ.update(
         CAREEROS_ENV="production",
+        CAREEROS_JOBS_ONLY="false",
         CAREEROS_HOST="0.0.0.0",
         CAREEROS_AUTH_TOKEN=token,
         CAREEROS_SECRET_KEY=secrets.token_urlsafe(32),
@@ -98,6 +99,10 @@ def verify(tmp: Path, port: int, password: str) -> None:
         payload.raise_for_status()
         client.post("/api/ops/restore-full", files={"file": ("test.zip", payload.content)}).raise_for_status()
         assert client.get("/api/profile").json()["preferences"]["paused_search_cities"] == ["Pune, India"]
+        get_settings().careeros_jobs_only = True
+        assert client.get("/api/system/status").json()["jobs_only"]
+        assert client.get("/api/profile").status_code == 403
+        assert client.get("/api/jobs?target_only=true&junior_only=true&include_demo=true").json()["total"] == 0
     get_engine().dispose()
     print("PostgreSQL production smoke check passed")
 

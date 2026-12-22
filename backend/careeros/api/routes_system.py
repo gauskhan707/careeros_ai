@@ -26,6 +26,20 @@ def system_status(db: Session = Depends(get_db)) -> SystemStatusOut:
     settings = get_settings()
     profile = get_or_create_active_profile(db)
     pref = profile.preferences
+    if settings.careeros_jobs_only:
+        return SystemStatusOut(
+            jobs_only=True, status="ok", version=__version__, environment=settings.careeros_env,
+            database_dialect=db.get_bind().dialect.name, dry_run_default=True,
+            scheduler_enabled=False, timezone=settings.careeros_timezone,
+            monthly_budget_usd=0, capabilities={}, active_profile_id=None, active_profile_mode=None,
+            counts={
+                "sources": db.query(Source).count(),
+                "jobs_live": db.query(JobCanonical).filter(
+                    JobCanonical.is_demo.is_(False),
+                    JobCanonical.verification_status.notin_(["expired", "withdrawn"]),
+                ).count(),
+            },
+        )
     capabilities = settings.capability_flags()
     for (service,) in db.query(OAuthConnection.service).filter(
         OAuthConnection.profile_id == profile.id,

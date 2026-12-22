@@ -4,7 +4,7 @@ A private, single-user career dashboard for searching public job feeds, reviewin
 
 ## Hosted workspace
 
-The [Render guide](docs/OPERATIONS.md#render-cloud) covers access, backup and optional Google setup. The hosted workspace has its own database. It does not import personal files or Google connections from a Windows installation. Keep the access token private. See the [independent deployment review](docs/RENDER_REVIEW.md) for verification and limits.
+The [Render guide](docs/OPERATIONS.md#render-cloud) covers access and recovery. The default Render deployment is a private board for public job listings. It runs free searches on demand. Résumés, personal matching, Gmail, applications and scheduled searches stay on your PC. These workspaces use separate databases. Keep the access token private. See the [deployment review](docs/RENDER_REVIEW.md) for verification and limits.
 
 ## Start on Windows
 

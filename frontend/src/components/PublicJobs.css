@@ -1,0 +1,213 @@
+.public-board {
+  min-height: 100dvh;
+}
+.public-board header {
+  background: white;
+  border-bottom: 1px solid var(--border);
+}
+.public-board main,
+.board-top {
+  width: min(1120px, 94%);
+  margin: auto;
+}
+.board-top,
+.board-top nav,
+.board-hero,
+.posting-top,
+.posting-foot,
+.board-options,
+.board-pagination,
+.posting-terms,
+.board-kicker,
+.posting-location,
+.board-options label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.board-top,
+.board-hero,
+.posting-top,
+.posting-foot,
+.board-pagination {
+  justify-content: space-between;
+}
+.board-top {
+  padding: 14px 0;
+}
+.board-top nav {
+  gap: 4px;
+}
+.board-top .nav-btn {
+  min-height: 42px;
+  gap: 8px;
+}
+.board-top .nav-btn[aria-current="page"] {
+  background: var(--primary-soft);
+  color: var(--primary-hover);
+}
+.board-hero {
+  margin: 28px 0 20px;
+  gap: 18px;
+}
+.board-hero h1 {
+  font-size: clamp(1.55rem, 3.4vw, 2.15rem);
+  line-height: 1.16;
+  letter-spacing: -0.04em;
+  margin: 9px 0;
+}
+.board-hero p {
+  max-width: 65ch;
+  color: var(--text-muted);
+  margin: 0;
+  font-size: 0.94rem;
+}
+.board-kicker {
+  color: var(--primary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  gap: 6px;
+}
+.board-fields,
+.board-grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.board-fields {
+  grid-template-columns: 1.4fr 1fr 0.85fr;
+}
+.board-fields .field,
+.board-fields select,
+.board-fields input {
+  min-width: 0;
+  width: 100%;
+}
+.board-options {
+  margin-top: 14px;
+  gap: 10px 24px;
+  font-size: 0.89rem;
+}
+.board-options .btn {
+  margin-left: auto;
+}
+.board-options label {
+  cursor: pointer;
+  gap: 7px;
+  min-height: 36px;
+}
+.board-options input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--primary);
+  margin: 0;
+}
+.board-result {
+  font-size: 1.12rem;
+  margin: 24px 0 12px;
+}
+.public-board main {
+  padding-bottom: 40px;
+}
+.public-board .posting {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-wrap: anywhere;
+  padding: clamp(16px, 2.2vw, 24px);
+}
+.posting h3 {
+  font-size: 1.18rem;
+  line-height: 1.28;
+  margin: 0 0 4px;
+}
+.posting strong,
+.posting p {
+  font-size: 0.91rem;
+}
+.posting-top,
+.posting-foot,
+.posting-location,
+.posting p {
+  color: var(--text-muted);
+}
+.posting-top,
+.posting-foot,
+.posting-terms {
+  font-size: 0.82rem;
+}
+.posting-location {
+  font-size: 0.9rem;
+  gap: 6px;
+}
+.posting-terms {
+  gap: 7px;
+}
+.posting-terms span {
+  padding: 4px 9px;
+  background: var(--surface-muted);
+  border-radius: 6px;
+}
+.posting p {
+  margin: 0;
+}
+.posting details p {
+  margin-top: 10px;
+}
+.posting-copy {
+  white-space: pre-line;
+}
+.posting summary {
+  color: var(--primary);
+  font-weight: 600;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.posting-foot {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  margin-top: auto;
+}
+.posting-foot > span {
+  flex: 1 1 100px;
+}
+.posting-foot a {
+  text-decoration: none;
+}
+.board-pagination {
+  margin-top: 24px;
+}
+@media (max-width: 760px) {
+  .board-top nav {
+    order: 3;
+    flex-basis: 100%;
+  }
+  .board-top .nav-btn {
+    flex: 1;
+    justify-content: center;
+  }
+  .board-fields,
+  .board-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .board-options {
+    gap: 5px 14px;
+  }
+  .board-options .btn {
+    margin: 0;
+  }
+  .board-hero {
+    margin: 18px 0;
+  }
+  .board-fields input,
+  .board-fields select {
+    font-size: 1rem;
+  }
+  .board-hero .btn {
+    width: 100%;
+  }
+}

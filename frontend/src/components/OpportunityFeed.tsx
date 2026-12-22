@@ -40,7 +40,7 @@ interface Props {
 
 const GEO_TIER_LABELS: Record<number, string> = {
   1: 'Remote · India',
-  2: 'Global Remote (India Eligible)',
+  2: 'Global Remote (Check Location)',
   3: 'Mumbai / Navi Mumbai / Thane',
   4: 'Pune',
   5: 'Hyderabad',
@@ -149,8 +149,8 @@ export const OpportunityFeed: React.FC<Props> = ({
     if (job.geo_tier === 2) {
       if (job.remote_scope === 'country_restricted') return 'Global Remote · Country Restricted';
       if (job.remote_scope === 'timezone_restricted') return 'Global Remote · Timezone Restricted';
-      if (job.remote_scope === 'unknown') return 'Global Remote · Check Location Rule';
-      return 'Global Remote · India Eligible';
+      if (job.remote_scope === 'global_remote_india_eligible') return 'Global Remote · India Eligible';
+      return 'Global Remote · Check Location Rule';
     }
     return GEO_TIER_LABELS[job.geo_tier] || `Priority #${job.geo_tier}`;
   };
@@ -207,8 +207,8 @@ export const OpportunityFeed: React.FC<Props> = ({
                   marginBottom: '6px',
                 }}
               >
-                <span className={`badge ${job.is_demo ? 'badge-demo' : 'badge-live'}`}>
-                  {job.is_demo ? 'Sample' : 'Verified'}
+                <span className={`badge ${job.is_demo ? 'badge-demo' : job.verification_status === 'verified_open' ? 'badge-live' : 'badge-neutral'}`}>
+                  {job.is_demo ? 'Sample' : statusLabel}
                 </span>
                 {job.is_lead && <span className="badge badge-warn">Web Lead</span>}
                 {isSaved && <span className="badge badge-live">Saved</span>}
@@ -246,7 +246,7 @@ export const OpportunityFeed: React.FC<Props> = ({
                 </button>
               </h3>
               <small>
-                {statusLabel} ·{' '}
+                {job.is_demo && statusLabel + ' · '}
                 {job.posted_at
                   ? new Date(job.posted_at).toLocaleDateString('en-IN')
                   : 'Date unknown'}{' '}

@@ -305,7 +305,8 @@ def test_full_desktop_and_mobile_ui_e2e_workflow(tmp_path: Path) -> None:
 
 
 @pytest.mark.e2e
-def test_production_access_in_chrome(tmp_path: Path) -> None:
+@pytest.mark.parametrize("jobs_only", [False, True])
+def test_production_access_in_chrome(tmp_path: Path, jobs_only: bool) -> None:
     if not (ROOT_DIR / "frontend/dist/index.html").exists():
         pytest.skip("frontend/dist not built")
     env = os.environ.copy()
@@ -317,6 +318,7 @@ def test_production_access_in_chrome(tmp_path: Path) -> None:
     env.update(
         CAREEROS_DISABLE_DOTENV="1",
         CAREEROS_ENV="production",
+        CAREEROS_JOBS_ONLY=str(jobs_only),
         CAREEROS_AUTH_TOKEN=token,
         CAREEROS_SECRET_KEY=secrets.token_urlsafe(36),
         CAREEROS_SCHEDULER_ENABLED="false",
@@ -346,6 +348,9 @@ def test_production_access_in_chrome(tmp_path: Path) -> None:
             browser = playwright.chromium.launch(channel=os.getenv("CAREEROS_BROWSER", "chrome"), headless=True)
             page = browser.new_page()
             requests = []
+            failed_requests = []
+            page.on("response", lambda r: failed_requests.append((r.url, r.status))
+                    if r.status >= 400 and r.status != 401 and "/api/" in r.url else None)
             page.on("request", lambda request: requests.append(request.url) if "/api/" in request.url else None)
             page.goto(base)
             field = page.get_by_label("Access token")
@@ -366,7 +371,28 @@ def test_production_access_in_chrome(tmp_path: Path) -> None:
             page.get_by_text("Token rejected", exact=False).wait_for()
             field.fill(token)
             field.press("Enter")
-            page.get_by_role("heading", name="Today's Overview").wait_for()
+            if jobs_only:
+                page.get_by_role("heading", name="Data science & machine learning").wait_for()
+                page.get_by_text("0 openings", exact=True).wait_for()
+                assert not page.get_by_text("Setup Needed").count()
+                assert not any("/api/profile" in url or "/api/applications" in url for url in requests)
+                for mode, width in (("mobile", 360), ("desktop", 1440)):
+                    page.set_viewport_size({"width": width, "height": 820})
+                    for view in ("Jobs", "Job sources"):
+                        page.get_by_role("navigation", name="Public job search").get_by_role(
+                            "button", name=re.compile("^" + view)
+                        ).click()
+                        if view == "Job sources":
+                            page.get_by_text("Free public search · $0", exact=False).wait_for()
+                        page.screenshot(path=str(SCREENSHOT_DIR / f"{mode}_public_{view}.png"), full_page=True)
+                        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                        assert not failed_requests
+                        assert not page.get_by_role("alert").count()
+                        assert page.evaluate("""async () => (await axe.run(document, {
+                            runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}
+                        })).violations.map(v=>v.id)""") == []
+            else:
+                page.get_by_role("heading", name="Today's Overview").wait_for()
             page.reload()
             page.get_by_role("button", name="Lock workspace").click()
             field.wait_for()

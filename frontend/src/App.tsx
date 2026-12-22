@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { api, LockedWorkspace } from './api';
 import { WorkspaceAccess } from './components/WorkspaceAccess';
+import { PublicJobs } from './components/PublicJobs';
 import { ApplicationsView } from './components/ApplicationsView';
 import { BriefingView } from './components/BriefingView';
 import { DiscoverySources } from './components/DiscoverySources';
@@ -57,7 +58,7 @@ export function App() {
     void checkAccess();
     return () => window.removeEventListener('careeros-locked', lock);
   }, [checkAccess]);
-  if (access === 'open' && initial) return <Workspace initial={initial} />;
+  if (access === 'open' && initial) return initial.jobs_only ? <PublicJobs /> : <Workspace initial={initial} />;
   return <WorkspaceAccess state={access} busy={busy} checkAccess={checkAccess} />;
 }
 

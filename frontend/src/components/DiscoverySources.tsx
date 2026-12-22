@@ -6,11 +6,13 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { IndiaJobShortlist } from "./IndiaJobShortlist";
 
 interface Props {
+  jobsOnly?: boolean;
   sources: Array<Record<string, unknown>>;
   onDiscoveryCompleted: () => Promise<void>;
 }
 
 export const DiscoverySources: React.FC<Props> = ({
+  jobsOnly = false,
   sources,
   onDiscoveryCompleted,
 }) => {
@@ -70,15 +72,29 @@ export const DiscoverySources: React.FC<Props> = ({
   const handleRunLive = async () => {
     setRunning(true);
     setError("");
+    setInspectMsg("");
+    setLastRun(null);
+    const previousId = Number(recentRuns[0]?.id ?? 0);
     try {
       const res = await api.runDiscovery(undefined, 10, workflowScope);
       setLastRun(res);
+      if (res.status === "busy") setInspectMsg("A search is already running. Open Recent Searches for progress.");
       if (res.status === "disabled") {
         setInspectMsg(String(res.summary?.reason || "Selected workflow is currently disabled."));
       }
       await onDiscoveryCompleted();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Discovery run failed");
+      // A connection can end after commit. Read the ledger before suggesting a retry.
+      const history = await api.listDiscoveryRuns().catch(() => []);
+      const latest = history[0];
+      if (latest && Number(latest.id) > previousId && latest.workflow_scope === workflowScope) {
+        setRecentRuns(history);
+        setLastRun(latest);
+        setError("The search response was interrupted. Check the saved run below before retrying.");
+        await onDiscoveryCompleted().catch(() => {});
+      } else {
+        setError(err instanceof Error ? err.message : "Discovery run failed");
+      }
     } finally {
       setRunning(false);
     }
@@ -325,7 +341,7 @@ export const DiscoverySources: React.FC<Props> = ({
         )}
       </section>
 
-      <IndiaJobShortlist onCompleted={onDiscoveryCompleted} />
+      {!jobsOnly && <IndiaJobShortlist onCompleted={onDiscoveryCompleted} />}
 
       {recentRuns.length > 0 && (
         <section className="card" aria-label="Recent Search Results">
@@ -357,8 +373,8 @@ export const DiscoverySources: React.FC<Props> = ({
                   <div style={{ marginTop: "4px", color: "var(--text-muted)" }}>
                     Checked <strong>{String(rec.raw_fetched ?? 0)}</strong> listings ·{" "}
                     <strong>{String(rec.new_created ?? 0)}</strong> new jobs added ·{" "}
-                    <strong>{String(rec.duplicates_merged ?? 0)}</strong> already saved ·{" "}
-                    <strong>{String(rec.eligible ?? 0)}</strong> eligible matches
+                    <strong>{String(rec.duplicates_merged ?? 0)}</strong> already saved
+                    {!jobsOnly && <> · <strong>{String(rec.eligible ?? 0)}</strong> eligible matches</>}
                   </div>
                 )}
                 {Array.isArray(run.provider_runs) && run.provider_runs.length > 0 && (
@@ -434,7 +450,7 @@ export const DiscoverySources: React.FC<Props> = ({
         </section>
       )}
 
-      <details className="card">
+      {!jobsOnly && <details className="card">
         <summary style={{ fontSize: "1rem" }}>+ Import a Single Job Link Manually</summary>
         <p style={{ margin: "6px 0 12px", color: "var(--text-muted)", fontSize: "0.85rem" }}>
           Paste any job link or description to check your match score and add it to Jobs.
@@ -501,10 +517,10 @@ export const DiscoverySources: React.FC<Props> = ({
             </button>
           </div>
         </form>
-      </details>
+      </details>}
 
       <section className="card">
-        <form
+        {!jobsOnly && <form
           className="actions"
           style={{ marginBottom: 20 }}
           onSubmit={async (e) => {
@@ -531,7 +547,7 @@ export const DiscoverySources: React.FC<Props> = ({
             />
           </label>
           <button className="btn">Add for review</button>
-        </form>
+        </form>}
         <div className="target-heading" style={{ marginBottom: "12px" }}>
           <h3 className="card-title" aria-live="polite">
             Job Boards Directory ({visibleSources.length} of {sources.length})
@@ -652,7 +668,7 @@ export const DiscoverySources: React.FC<Props> = ({
                           {s.status === "active" ? "Disable" : "Enable"}
                         </button>
                       )}
-                    {s.status === "quarantined" && (
+                    {!jobsOnly && s.status === "quarantined" && (
                       <button
                         type="button"
                         className="btn"

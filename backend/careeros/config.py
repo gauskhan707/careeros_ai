@@ -52,6 +52,7 @@ class Settings(BaseSettings):
         return (init_settings, env_settings, dotenv_settings, file_secret_settings)
 
     careeros_env: str = Field(default="development")
+    careeros_jobs_only: bool = False
     careeros_host: str = Field(default="127.0.0.1")
     careeros_port: int = Field(default=8000)
     careeros_cors_origins: str = Field(default="http://localhost:5173,http://127.0.0.1:5173")
@@ -171,6 +172,12 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     settings = Settings()
     public_url = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+    if (
+        settings.careeros_env == "production"
+        and (public_url.endswith(".onrender.com") or os.getenv("RENDER") == "true")
+        and "careeros_jobs_only" not in settings.model_fields_set
+    ):
+        settings.careeros_jobs_only = True
     if (
         settings.careeros_env == "production"
         and public_url.startswith("https://")

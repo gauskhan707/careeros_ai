@@ -68,7 +68,8 @@ async def lifespan(_app: FastAPI):
     # Ensure schema exists when started without manual migration step (Alembic remains canonical)
     Base.metadata.create_all(bind=get_engine())
     load_persisted_feature_flags()
-    start_scheduler_if_enabled()
+    if not settings.careeros_jobs_only:
+        start_scheduler_if_enabled()
     try:
         yield
     finally:

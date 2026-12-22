@@ -1,5 +1,7 @@
 # Security boundary and remaining risks
 
+The default Render board retains bearer authentication while allowing only job-board operations. A server-side allowlist rejects personal profiles, résumé imports, Google authorization, application actions, paid research and backups. The PC dashboard stays separate. Switching modes does not migrate or delete existing data.
+
 Production uses one private bearer token. A lock action clears the tab and unmounts the dashboard. Replace a disclosed token in the hosting environment and redeploy. The separate encryption key must be preserved for data recovery. The public `/readyz` endpoint exposes only ready or unavailable. Production disables interactive schema docs. See the [hosted review](RENDER_REVIEW.md) for the specific database and browser checks.
 
 ## Independent follow-up

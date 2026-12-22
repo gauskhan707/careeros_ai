@@ -1,5 +1,15 @@
 # Independent hosted release review · 21 December 2026
 
+## Authenticated follow-up · 22 December
+
+The previous release loaded all seven dashboard pages on Render. A live free search saved 76 records from ten feeds. Lever had partial coverage and one feed returned zero postings. A subsequent HTTP 500 reproduced locally on an ineligible DS/ML posting. The summary referenced a nonexistent model field. The regression test now verifies the saved summary and response agree. The original 76 are total listings across sources before filtering and personal review.
+
+The new jobs-only configuration requires authentication and limits API routes to public discovery, status and the job feed. It serves no sample jobs, individual eligibility results or personal fit scores. Unverified remote eligibility is shown separately. The Windows app retains the full workflow. Concurrent first visits now initialize the source directory idempotently. Browser checks assert no failed dashboard requests and no error banner in the tested public views.
+
+Final local checks passed 118 offline tests, one free live-provider smoke test, 14 frontend tests and the isolated PostgreSQL 18 run. Browser coverage includes locked, personal and jobs-only views on desktop and mobile. No hosted Google connection, résumé upload or automated applications were used.
+
+## Original release
+
 This is the release comparison against the [original crosswalk](INDEPENDENT_AUDIT.md), [acceptance evidence](ACCEPTANCE.md) and [historical provider benchmark](PROVIDER_AUDIT.md). The starting GitHub revision was `ca46b64`. The public Render page woke and loaded, but displayed a dashboard with setup warnings and an invalid-token error before sign-in. Server-side authentication was working. A successful page load alone gave no evidence of database or scheduler health.
 
 ## Master plan comparison

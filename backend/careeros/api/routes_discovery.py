@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from careeros.agents.discovery.workers import ensure_default_sources, inspect_public_job_url
 from careeros.agents.matching.engine import run_matching_for_active_profile
 from careeros.api.deps import verify_api_access
+from careeros.config import get_settings
 from careeros.db.base import get_db
 from careeros.db.models import ProviderRun, Source, TaskRun
 from careeros.orchestrator.engine import (
@@ -212,6 +213,8 @@ def update_source_status(
     ):
         raise HTTPException(403, "Restricted or metered sources cannot be enabled here")
     if payload.action == "approve_quarantined":
+        if get_settings().careeros_jobs_only:
+            raise HTTPException(403, "Only previously approved free feeds are available.")
         if src.status != "quarantined":
             raise HTTPException(403, "Expected quarantined source")
         if payload.approval_id is None:
@@ -289,7 +292,7 @@ async def trigger_discovery(
         max_per_source=payload.max_per_source,
         trigger="manual",
     )
-    if res["status"] in {"busy", "cancelled", "disabled"}:
+    if get_settings().careeros_jobs_only or res["status"] in {"busy", "cancelled", "disabled"}:
         return res
     match_res = run_matching_for_active_profile(db)
     res["matching"] = match_res

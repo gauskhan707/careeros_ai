@@ -175,6 +175,7 @@ export interface JobItem {
 }
 
 export interface SystemStatus {
+  jobs_only?: boolean;
   status: string;
   version: string;
   environment: string;

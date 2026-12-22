@@ -1,5 +1,9 @@
 # CareerOS AI implementation ledger
 
+## Jobs-only hosted deployment · 22 December 2026
+
+The [authenticated follow-up](docs/RENDER_REVIEW.md) covers the discovery summary failure, the public board and Windows separation. The production build, 118 offline tests, one live test, 14 frontend tests, PostgreSQL smoke and Ruff passed. Keep the hosted API token protected and run private workflows locally. Confirm a new public search returns normally after deployment.
+
 ## Hosted review · 21 December 2026
 
 [Release report](docs/RENDER_REVIEW.md) and [hosted operations](docs/OPERATIONS.md#render-cloud) supersede earlier deployment assumptions. The public site initially showed a login failure inside the dashboard. Fixed sign-in, partial refresh, PostgreSQL budget release, hosted document persistence, preferences, Google setup and readiness. Local PostgreSQL 18, 115 offline tests including Chrome, one live feed test and 13 frontend tests passed. No paid services or real submissions. Next verify the deployed release and private workspace. Free web hosting does not guarantee scheduled uptime.

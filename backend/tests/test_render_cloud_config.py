@@ -30,6 +30,7 @@ def test_render_runtime_origin_and_host_enforced_in_production(
     isolated_env: Path, monkeypatch
 ) -> None:
     monkeypatch.setenv("CAREEROS_ENV", "production")
+    monkeypatch.setenv("CAREEROS_JOBS_ONLY", "false")
     monkeypatch.setenv("CAREEROS_HOST", "0.0.0.0")
     monkeypatch.setenv("CAREEROS_AUTH_TOKEN", "r" * 40)
     monkeypatch.setenv("CAREEROS_SECRET_KEY", "s" * 40)
@@ -99,6 +100,59 @@ def test_render_runtime_origin_and_host_enforced_in_production(
         failed = tc.get("/readyz")
         assert failed.status_code == 503
         assert failed.json() == {"status": "unavailable"}
+
+
+def test_cloud_public_board_restricts_private_operations(isolated_env: Path, monkeypatch) -> None:
+    from careeros.agents.discovery.base import AdapterResult
+    from careeros.agents.discovery.normalizer import RawJobCandidate
+    from careeros.db.base import get_session_factory
+    from careeros.db.models import EligibilityAssessment, JobCanonical
+
+    monkeypatch.setenv("CAREEROS_ENV", "production")
+    monkeypatch.delenv("CAREEROS_JOBS_ONLY", raising=False)
+    monkeypatch.setenv("CAREEROS_AUTH_TOKEN", "b" * 40)
+    monkeypatch.setenv("CAREEROS_SECRET_KEY", "c" * 40)
+    monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://board.onrender.com")
+    get_settings.cache_clear()
+
+    class PublicFeed:
+        async def fetch_jobs(self, _, query):
+            jobs = []
+            for n, (title, description) in enumerate([
+                ("Junior Data Scientist", "Full time. Python and modelling."),
+                ("ML Engineer", "Full time. Minimum 5 years of experience required."),
+                ("Data Scientist - Intern", "Internship"),
+                ("Senior ML Engineer", "Full time"),
+            ]):
+                url = f"https://jobs.example.invalid/open/{n}"
+                jobs.append(RawJobCandidate("freehire", str(n), url, url, title, "Test company",
+                                            "Mumbai, India", description_html_or_text=description))
+            return AdapterResult("freehire", "success", jobs)
+
+    monkeypatch.setattr("careeros.orchestrator.engine.build_adapter_registry", lambda: {"freehire": PublicFeed()})
+    with TestClient(create_app(), base_url="https://board.onrender.com") as tc:
+        assert tc.get("/api/jobs").status_code == 401
+        tc.headers["Authorization"] = "Bearer " + "b" * 40
+        state = tc.get("/api/system/status").json()
+        assert state["jobs_only"] and not state["scheduler_enabled"]
+        assert state["active_profile_id"] is None
+        for path in ("profile", "applications", "applications/communications", "integrations/google/oauth/status",
+                     "ops/scheduler", "system/audit", "profile/export"):
+            assert tc.get("/api/" + path).status_code == 403
+        for path in ("profile/demo-seed", "integrations/google/oauth/start", "ops/backup/full",
+                     "discovery/india-shortlist/search", "applications/shortlist", "profile/resume/upload"):
+            assert tc.post("/api/" + path, json={}).status_code == 403
+        assert tc.get("/api/discovery/plan/preview?workflow_scope=all").status_code == 200
+        for _ in range(2):
+            response = tc.post("/api/discovery/run", json={"source_keys": ["freehire"]})
+            response.raise_for_status()
+            assert "matching" not in response.json()
+        hits = tc.get("/api/jobs?junior_only=true&target_only=true&employment_type=full_time").json()
+        assert [row["canonical_title"] for row in hits["items"]] == ["Junior Data Scientist"]
+        assert hits["items"][0]["match"] is hits["items"][0]["eligibility"] is None
+        with get_session_factory()() as db:
+            assert db.query(EligibilityAssessment).count() == 0
+            assert db.query(JobCanonical).count() == 4
 
 
 def test_render_blueprint_free_and_safe_defaults() -> None:

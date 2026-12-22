@@ -16,6 +16,8 @@ services:
         value: 10000
       - key: CAREEROS_ENV
         value: production
+      - key: CAREEROS_JOBS_ONLY
+        value: "true"
       - key: CAREEROS_HOST
         value: 0.0.0.0
       - key: CAREEROS_TIMEZONE

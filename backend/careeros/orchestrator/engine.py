@@ -690,7 +690,7 @@ def reconcile_task_run_funnel(db: Session, task_run_id: int | None) -> dict[str,
             description=job.description_sanitized,
             skills=job.required_skills_json or [],
         )
-        elig = elig_map.get(job.id)
+        elig = None if get_settings().careeros_jobs_only else elig_map.get(job.id)
         if not in_preset and (elig is None or elig.status == "ineligible"):
             counts["preset_excluded"] += 1
             key = reason or "preset_excluded"

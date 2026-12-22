@@ -25,7 +25,7 @@ export function WorkspaceAccess({ state, busy, checkAccess }: Props) {
         ) : (
           <>
             <h1 id="access-title">Unlock your workspace</h1>
-            <p>Enter your private access token to see your matches, applications and interviews.</p>
+            <p>Enter your private access token to open your job search.</p>
             <form onSubmit={(e) => {
               e.preventDefault();
               const input = e.currentTarget.elements.namedItem('token') as HTMLInputElement;

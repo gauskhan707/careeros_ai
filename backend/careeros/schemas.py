@@ -265,6 +265,7 @@ class ConfirmResumeFactsIn(BaseModel):
 
 
 class SystemStatusOut(BaseModel):
+    jobs_only: bool = False
     status: str
     version: str
     environment: str

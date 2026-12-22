@@ -6,12 +6,13 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session, selectinload
-from sqlalchemy import case
+from sqlalchemy import case, func, or_
 from datetime import timedelta
 from careeros.db.models import utcnow
 from careeros.agents.discovery.persistence import refresh_expiry
 
 from careeros.api.deps import verify_api_access
+from careeros.config import get_settings
 from careeros.db.base import get_db
 from careeros.db.models import (
     EligibilityAssessment,
@@ -37,6 +38,7 @@ def list_jobs(
     salary_known: bool = False,
     verified_only: bool = False,
     target_only: bool = False,
+    junior_only: bool = False,
     include_closed: bool = False,
     queue: str = Query(default="all", pattern="^(all|india|remote_worldwide|international|leads)$"),
     sort_by: str = Query(default="geo_priority"),
@@ -45,6 +47,10 @@ def list_jobs(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     profile = get_or_create_active_profile(db)
+    jobs_only = get_settings().careeros_jobs_only
+    if jobs_only:
+        include_demo = include_closed = False
+        eligibility = None
     refresh_expiry(db)
     query = (
         db.query(JobCanonical, EligibilityAssessment, MatchAssessment)
@@ -59,7 +65,7 @@ def list_jobs(
     if not include_closed:
         query = query.filter(JobCanonical.verification_status.notin_(["expired", "withdrawn"]))
     if target_only and profile.preferences:
-        from sqlalchemy import not_, or_
+        from sqlalchemy import not_
         from careeros.agents.discovery.normalizer import target_families
 
         roles = list(profile.preferences.target_roles_json or []) + list(
@@ -104,6 +110,17 @@ def list_jobs(
                 )
             else:
                 query = query.filter(not_(JobCanonical.canonical_title.icontains(k, autoescape=True)))
+    if junior_only:
+        # Accept missing year limits for review but never advertise them as confirmed junior roles.
+        title = func.lower(JobCanonical.canonical_title)
+        query = query.filter(
+            or_(JobCanonical.experience_min_years.is_(None), JobCanonical.experience_min_years <= 2),
+            ~title.regexp_match(
+                r"(^|[^a-z0-9])(interns?|internships?|senior|sr|staff|principal|lead|director|head|"
+                r"manager|architect|analysts?|contract|freelance|part[ -]?time|unpaid)([^a-z0-9]|$)"
+            ),
+            JobCanonical.employment_type.in_(["full_time", "unknown"]),
+        )
     if queue == "india":
         query = query.filter(JobCanonical.geo_tier.in_([1, 3, 4, 5, 6, 7, 8]), JobCanonical.is_lead.is_(False))
     elif queue == "remote_worldwide":
@@ -151,6 +168,13 @@ def list_jobs(
         if sort_by == "relevance"
         else [case((rank <= 1, 0), else_=rank), JobCanonical.geo_tier, rank, fit, recency]
     )
+    if jobs_only:
+        # Do not use profile scores from earlier deployments to order public postings.
+        unknown_remote = (JobCanonical.geo_tier == 2) & (
+            JobCanonical.remote_scope != "global_remote_india_eligible"
+        )
+        geography = case((unknown_remote, 10), else_=JobCanonical.geo_tier)
+        order = [recency, geography] if sort_by == "newest" else [geography, recency]
     total = query.count()
     rows = (
         query.options(selectinload(JobCanonical.source_evidences))
@@ -220,7 +244,7 @@ def list_jobs(
                         "uncertain_fields": elig.uncertain_fields_json,
                         "assessed_at": elig.assessed_at,
                     }
-                    if elig
+                    if elig and not jobs_only
                     else None
                 ),
                 "match": (
@@ -243,7 +267,7 @@ def list_jobs(
                         "interview_topics": match.interview_topics_json,
                         "next_action": match.next_action,
                     }
-                    if match
+                    if match and not jobs_only
                     else None
                 ),
             }
