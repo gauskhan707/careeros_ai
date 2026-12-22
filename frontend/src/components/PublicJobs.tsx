@@ -82,6 +82,10 @@ function PublicPosting({ job }: { job: JobItem }) {
         {job.location_raw || locations[job.geo_tier] || "Check location"}
         {job.work_mode === "remote" &&
           (indiaRemote ? " · Remote from India" : " · Check India eligibility")}
+        {job.geo_tier === 9 &&
+          (job.legal_eligibility?.visa_sponsorship?.status === "confirmed"
+            ? " · Sponsorship mentioned · Check conditions"
+            : " · Relocation mentioned · Check visa requirements")}
       </div>
       <div className="posting-terms">
         <span>
@@ -132,7 +136,7 @@ function PublicPosting({ job }: { job: JobItem }) {
             target="_blank"
             rel="noopener noreferrer"
             aria-label={
-              "Open application for " +
+              "View opening for " +
               job.canonical_title +
               " at " +
               job.employer_name
@@ -272,7 +276,7 @@ export function PublicJobs() {
             </h1>
             <p>
               {showSources
-                ? "Check free sources and review coverage. Daily searches run separately on your PC."
+                ? "Search totals include leads and listings outside your filters. Daily searches run separately on your PC."
                 : "Your résumé and Gmail stay on your PC. These listings are filtered by role and location, without a personal match score."}
             </p>
           </div>

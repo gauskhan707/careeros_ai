@@ -2,7 +2,7 @@
 
 ## Jobs-only hosted deployment · 22 December 2026
 
-The [authenticated follow-up](docs/RENDER_REVIEW.md) covers the discovery summary failure, the public board and Windows separation. The production build, 118 offline tests, one live test, 14 frontend tests, PostgreSQL smoke and Ruff passed. Keep the hosted API token protected and run private workflows locally. Confirm a new public search returns normally after deployment.
+The [authenticated follow-up](docs/RENDER_REVIEW.md) covers the discovery summary failure, the public board and Windows separation. The hosted search completed across ten feeds at $0 and added 16 listings. Public counts now exclude hiring leads, country-restricted remote jobs and international addresses without evidence of sponsorship or relocation. The production build, 118 offline tests, one live test, 15 frontend tests, PostgreSQL smoke and Ruff passed. Keep the hosted API token protected and run private workflows locally.
 
 ## Hosted review · 21 December 2026
 

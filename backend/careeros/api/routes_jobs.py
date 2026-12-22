@@ -169,6 +169,20 @@ def list_jobs(
         else [case((rank <= 1, 0), else_=rank), JobCanonical.geo_tier, rank, fit, recency]
     )
     if jobs_only:
+        # Apply these before counting and paging. A hiring thread is a lead,
+        # and a foreign address alone isn't evidence of a relocation offer.
+        axes = JobCanonical.legal_eligibility_json
+        visa = axes[("visa_sponsorship", "status")].as_string()
+        relocation = axes[("relocation", "status")].as_string()
+        query = query.filter(
+            JobCanonical.is_lead.is_(False),
+            JobCanonical.remote_scope != "country_restricted",
+            or_(
+                JobCanonical.geo_tier != 9,
+                visa == "confirmed",
+                (relocation == "confirmed") & (func.coalesce(visa, "unknown") == "unknown"),
+            ),
+        )
         # Do not use profile scores from earlier deployments to order public postings.
         unknown_remote = (JobCanonical.geo_tier == 2) & (
             JobCanonical.remote_scope != "global_remote_india_eligible"

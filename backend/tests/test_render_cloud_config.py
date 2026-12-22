@@ -153,6 +153,29 @@ def test_cloud_public_board_restricts_private_operations(isolated_env: Path, mon
         with get_session_factory()() as db:
             assert db.query(EligibilityAssessment).count() == 0
             assert db.query(JobCanonical).count() == 4
+            # A community lead, a restricted remote role and an overseas listing
+            # without relocation evidence must not count as public openings.
+            for i, (tier, scope, lead, axes) in enumerate([
+                (3, "not_remote", True, {}),
+                (2, "country_restricted", False, {}),
+                (9, "not_remote", False, {}),
+                (9, "not_remote", False, {"visa_sponsorship": {"status": "confirmed"}}),
+                (9, "not_remote", False, {"relocation": {"status": "confirmed"}}),
+                (9, "not_remote", False, {"relocation": {"status": "confirmed"},
+                                           "visa_sponsorship": {"status": "ruled_out"}}),
+            ]):
+                url = f"https://example.invalid/postings/{i}"
+                db.add(JobCanonical(
+                    dedup_fingerprint=f"test-{i}", employer_name=f"Example {i}",
+                    canonical_title="Junior Data Scientist", canonical_url=url, official_apply_url=url,
+                    employment_type="full_time", geo_tier=tier, is_lead=lead, remote_scope=scope,
+                    legal_eligibility_json=axes,
+                ))
+            db.commit()
+        page = tc.get("/api/jobs?junior_only=true&target_only=true&limit=1").json()
+        assert page["total"] == 3 and page["items"][0]["geo_tier"] == 3
+        overseas = tc.get("/api/jobs?geo_tier=9&junior_only=true").json()
+        assert {row["employer_name"] for row in overseas["items"]} == {"Example 3", "Example 4"}
 
 
 def test_render_blueprint_free_and_safe_defaults() -> None:

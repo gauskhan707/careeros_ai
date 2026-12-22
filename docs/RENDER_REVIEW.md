@@ -2,11 +2,15 @@
 
 ## Authenticated follow-up · 22 December
 
+After deployment of `18fc375`, the authenticated jobs-only view loaded and the India and global remote search completed normally. Ten free feeds checked 81 listings, saved 16 new records and recognized 65 duplicates. Nine feeds returned records. We Work Remotely completed empty. The ledger showed 41 of 100 free requests used and $0 spent. Lever recovered from its earlier timeout. This measures one run and counts source feeds, including two Freehire queries, rather than distinct websites.
+
+The initial nine full-time DS/ML results included a US-only hiring discussion. The follow-up filter excludes community leads and country-blocked remote roles before counting and pagination. International relocation requires sponsorship evidence or a relocation mention with no known sponsorship conflict. The board distinguishes these cases. Experience can still be unknown. A saved record does not establish that the employer will accept a particular application.
+
 The previous release loaded all seven dashboard pages on Render. A live free search saved 76 records from ten feeds. Lever had partial coverage and one feed returned zero postings. A subsequent HTTP 500 reproduced locally on an ineligible DS/ML posting. The summary referenced a nonexistent model field. The regression test now verifies the saved summary and response agree. The original 76 are total listings across sources before filtering and personal review.
 
 The new jobs-only configuration requires authentication and limits API routes to public discovery, status and the job feed. It serves no sample jobs, individual eligibility results or personal fit scores. Unverified remote eligibility is shown separately. The Windows app retains the full workflow. Concurrent first visits now initialize the source directory idempotently. Browser checks assert no failed dashboard requests and no error banner in the tested public views.
 
-Final local checks passed 118 offline tests, one free live-provider smoke test, 14 frontend tests and the isolated PostgreSQL 18 run. Browser coverage includes locked, personal and jobs-only views on desktop and mobile. No hosted Google connection, résumé upload or automated applications were used.
+Final local checks passed 118 offline tests, one free live-provider smoke test, 15 frontend tests and the isolated PostgreSQL 18 run. Browser coverage includes locked, personal and jobs-only views on desktop and mobile. No hosted Google connection, résumé upload or automated applications were used.
 
 ## Original release
 

@@ -54,13 +54,32 @@ it('filters public roles without exposing personal scores or mislabeling unverif
   try {
     expect(await screen.findByText('Likely open')).toBeVisible();
     expect(screen.getByText(/Check India eligibility/)).toBeVisible();
-    expect(screen.queryByRole('link', { name: /Open application/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: /View opening/ })).toBeNull();
     expect(screen.queryByText('Verified open')).toBeNull();
     expect(query).toHaveBeenCalledWith(expect.objectContaining({
       target_only: true, include_demo: false, employment_type: 'full_time', junior_only: true,
     }));
     fireEvent.change(screen.getByLabelText('Location'), {target:{value:'3'}});
     await waitFor(() => expect(query).toHaveBeenCalledWith(expect.objectContaining({geo_tier:'3'})));
+  } finally {
+    unmount();
+    vi.restoreAllMocks();
+  }
+});
+
+it('distinguishes a relocation mention from a visa offer on the public board', async () => {
+  vi.spyOn(api, 'listSources').mockResolvedValue([]);
+  vi.spyOn(api, 'listJobs').mockResolvedValue({
+    items: [makeJob({ geo_tier: 9, location_raw: 'London, UK',
+      legal_eligibility: { relocation: {status: 'confirmed'}, visa_sponsorship: {status: 'unknown'} } })],
+    total: 1, offset: 0, limit: 12,
+  });
+  const { unmount } = render(<PublicJobs />);
+  try {
+    expect(await screen.findByText(/Relocation mentioned · Check visa requirements/)).toBeVisible();
+    expect(screen.queryByText(/Sponsorship mentioned/)).toBeNull();
+    expect(screen.getByRole('link', { name: /View opening for Junior ML Engineer/ }))
+      .toHaveAttribute('href', 'https://jobs.example.invalid/1/apply');
   } finally {
     unmount();
     vi.restoreAllMocks();
